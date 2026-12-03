@@ -65,7 +65,7 @@ export function Footer({ onShowIntro, className = "" }: FooterProps) {
             <Link href="/performance" className="hover:text-black transition-colors">
               {t.navPerformance}
             </Link>
-            <Link href="/taller" className="hover:text-black transition-colors">
+            <Link href="/ubicacion" className="hover:text-black transition-colors">
               {t.navWorkshop}
             </Link>
             <Link href="/barrialcr" className="hover:text-black transition-colors">

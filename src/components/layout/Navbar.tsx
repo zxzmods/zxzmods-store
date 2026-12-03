@@ -131,7 +131,7 @@ export function Navbar() {
 
             {/* At-Home Installation Service Button */}
             <Link
-              href="/instalacion-domicilio"
+              href="/servicios?service=installation"
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-all ${
                 !isSolid
                   ? "bg-white/15 hover:bg-white/25 border-white/30 text-white backdrop-blur-sm"
@@ -145,7 +145,7 @@ export function Navbar() {
 
             {/* Delivery Quotation Service Button */}
             <Link
-              href="/cotizar-envio"
+              href="/servicios?service=delivery"
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-all ${
                 !isSolid
                   ? "bg-white/15 hover:bg-white/25 border-white/30 text-white backdrop-blur-sm"
@@ -159,7 +159,7 @@ export function Navbar() {
 
             {/* UTV Pick-Up Service Button */}
             <Link
-              href="/recogida-utv"
+              href="/servicios?service=pickup"
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-all ${
                 !isSolid
                   ? "bg-[#C02030]/30 hover:bg-[#C02030]/45 border-[#C02030]/60 text-white backdrop-blur-sm"
@@ -508,7 +508,7 @@ export function Navbar() {
                 {lang === "es" ? "Servicios Especializados" : "Specialized Services"}
               </p>
               <Link
-                href="/instalacion-domicilio"
+                href="/servicios?service=installation"
                 onClick={() => setMobileMenuOpen(false)}
                 className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-gray-50 border border-gray-200/90 text-xs font-semibold text-gray-800 hover:bg-gray-100 transition"
               >
@@ -516,7 +516,7 @@ export function Navbar() {
                 <span>{t.navHomeInstallation}</span>
               </Link>
               <Link
-                href="/cotizar-envio"
+                href="/servicios?service=delivery"
                 onClick={() => setMobileMenuOpen(false)}
                 className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-gray-50 border border-gray-200/90 text-xs font-semibold text-gray-800 hover:bg-gray-100 transition"
               >
@@ -524,7 +524,7 @@ export function Navbar() {
                 <span>{t.navDeliveryQuote}</span>
               </Link>
               <Link
-                href="/recogida-utv"
+                href="/servicios?service=pickup"
                 onClick={() => setMobileMenuOpen(false)}
                 className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-red-50/70 border border-red-200/90 text-xs font-semibold text-[#C02030] hover:bg-red-100/70 transition"
               >
