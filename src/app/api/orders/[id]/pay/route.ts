@@ -209,15 +209,20 @@ export async function POST(
       targetStatus = "CONFIRM_SERVICE_PAYMENT";
       serviceDocs.servicePaymentRejected = false;
       serviceDocs.servicePaymentReceiptUrl = paymentProofUrl ? String(paymentProofUrl) : order.servicePaymentProofUrl;
+      if (paymentProofUrl) serviceDocs.servicePaymentProofSubmittedAt = new Date().toISOString();
       updatePayload.servicePaymentProofUrl = serviceDocs.servicePaymentReceiptUrl;
     } else if (rejectionType === "INSTALLATION") {
       targetStatus = "INSTALLATION_PAYMENT";
       serviceDocs.installationPaymentRejected = false;
       serviceDocs.installationPaymentReceiptUrl = paymentProofUrl ? String(paymentProofUrl) : order.installationPaymentProofUrl;
+      if (paymentProofUrl) serviceDocs.installationPaymentProofSubmittedAt = new Date().toISOString();
       updatePayload.installationPaymentProofUrl = serviceDocs.installationPaymentReceiptUrl;
     } else {
       // Primary order payment / quotation conversion
       serviceDocs.orderPaymentRejected = false;
+      if (paymentProofUrl && String(paymentProofUrl).trim()) {
+        serviceDocs.paymentProofSubmittedAt = new Date().toISOString();
+      }
       updatePayload.paymentProofUrl =
         paymentProofUrl !== undefined ? (paymentProofUrl ? String(paymentProofUrl) : null) : order.paymentProofUrl;
 

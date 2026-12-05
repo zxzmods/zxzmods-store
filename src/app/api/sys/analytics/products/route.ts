@@ -3,6 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { getStealthSession } from "@/lib/stealthAuth";
 import { computeProductLivePricing } from "@/lib/productPricing";
 import { getLiveExchangeRate } from "@/lib/exchangeRate";
+import { extractSplitPayment, isRemaining30Confirmed } from "@/lib/splitPayment";
+import { resolvePrimaryPaymentDate } from "@/lib/paymentDates";
 
 export const dynamic = "force-dynamic";
 
@@ -91,12 +93,11 @@ export async function GET(request: Request) {
       prisma.order.findMany({
         where: {
           status: {
-            notIn: ["CANCELLED", "PENDING", "PAYMENT_REJECTED", "COTIZACION"],
+            notIn: ["CANCELLED", "PENDING", "PAYMENT_CONFIRMATION", "PAYMENT_REJECTED", "COTIZACION"],
           },
           NOT: {
             orderNumber: { startsWith: "GAR-" },
           },
-          ...(startDate ? { createdAt: { gte: startDate } } : {}),
         },
         select: {
           id: true,
@@ -104,6 +105,8 @@ export async function GET(request: Request) {
           status: true,
           itemsJson: true,
           totalCRC: true,
+          paymentProofUrl: true,
+          serviceDocumentsJson: true,
           createdAt: true,
         },
       }),
@@ -188,6 +191,27 @@ export async function GET(request: Request) {
 
     for (const order of confirmedOrders) {
       if (!order.itemsJson) continue;
+      let parsedDoc: any = {};
+      if (order.serviceDocumentsJson) {
+        try {
+          parsedDoc =
+            typeof order.serviceDocumentsJson === "string"
+              ? JSON.parse(order.serviceDocumentsJson)
+              : order.serviceDocumentsJson;
+        } catch {}
+      }
+
+      // Filter by the date the payment proof was sent (not quotation creation date)
+      if (startDate) {
+        const payDate = resolvePrimaryPaymentDate(order, parsedDoc);
+        if (payDate < startDate) continue;
+      }
+
+      // If 70%/30% split order and 30% is NOT yet confirmed, only count 70% of revenue
+      const splitPayment = extractSplitPayment(order);
+      const paidRatio =
+        splitPayment && !isRemaining30Confirmed(order) ? 0.7 : 1;
+
       let itemsList: any[] = [];
       try {
         itemsList = typeof order.itemsJson === "string" ? JSON.parse(order.itemsJson) : order.itemsJson;
@@ -199,7 +223,7 @@ export async function GET(request: Request) {
       for (const it of itemsList) {
         const qty = Math.max(1, Number(it.quantity) || 1);
         const itemPrice = Math.max(0, Number(it.priceCRC) || 0);
-        const revenue = itemPrice * qty;
+        const revenue = Math.round(itemPrice * qty * paidRatio);
 
         totalUnitsSold += qty;
         totalRevenueCRC += revenue;

@@ -4,6 +4,14 @@ import path from "path";
 import { prisma } from "@/lib/prisma";
 import { requireStealthSession } from "@/lib/stealthAuth";
 import { computeProductLivePricing } from "@/lib/productPricing";
+import { extractSplitPayment, isRemaining30Confirmed } from "@/lib/splitPayment";
+import {
+  resolvePrimaryPaymentDate,
+  resolveRemaining30PaymentDate,
+  resolveServicePaymentDate,
+  resolveInstallPaymentDate,
+  toCostaRicaDateParts,
+} from "@/lib/paymentDates";
 
 export const dynamic = "force-dynamic";
 
@@ -178,9 +186,10 @@ export async function GET() {
       delivery: { count: 0, revenueCRC: 0 },
     };
 
-    // Time-series buckets initialization
+    // Time-series buckets initialization (Costa Rica local calendar UTC-6)
     const now = new Date();
-    const currentYear = now.getFullYear();
+    const nowCr = toCostaRicaDateParts(now);
+    const currentYear = nowCr.year;
 
     const monthNamesEs = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
     const monthNamesEn = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -205,19 +214,19 @@ export async function GET() {
       unitsSold: 0,
     }));
 
-    // 2. Daily buckets (last 14 days ending today)
+    // 2. Daily buckets (last 14 days ending today in Costa Rica local time)
     const dailyBuckets: TimeBucketStat[] = [];
     const dailyMap = new Map<string, TimeBucketStat>();
     for (let i = 13; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-      const yyyy = d.getFullYear();
-      const mm = String(d.getMonth() + 1).padStart(2, "0");
-      const dd = String(d.getDate()).padStart(2, "0");
+      const d = new Date(Date.UTC(nowCr.year, nowCr.month, nowCr.day - i));
+      const yyyy = d.getUTCFullYear();
+      const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+      const dd = String(d.getUTCDate()).padStart(2, "0");
       const dateKey = `${yyyy}-${mm}-${dd}`;
       const bucket: TimeBucketStat = {
         key: dateKey,
-        labelEs: `${d.getDate()} ${monthNamesEs[d.getMonth()]}`,
-        labelEn: `${monthNamesEn[d.getMonth()]} ${d.getDate()}`,
+        labelEs: `${d.getUTCDate()} ${monthNamesEs[d.getUTCMonth()]}`,
+        labelEn: `${monthNamesEn[d.getUTCMonth()]} ${d.getUTCDate()}`,
         subLabel: dateKey,
         grossOrdersCRC: 0,
         ordersProfitCRC: 0,
@@ -430,9 +439,11 @@ export async function GET() {
       // =====================================================================
 
       // 1. Parts Payment: Requires order.paymentProofUrl and non-pending confirmed status
+      //    Supports 70%/30% Split Payment: only count 70% until the remaining 30% is also paid & confirmed!
       const hasPartsProof = Boolean(order.paymentProofUrl && order.paymentProofUrl.trim().length > 0);
       const isPartsConfirmed =
         hasPartsProof &&
+        statusUpper !== "COTIZACION" &&
         statusUpper !== "PENDING" &&
         statusUpper !== "PAYMENT_PENDING" &&
         statusUpper !== "PAYMENT_CONFIRMATION" &&
@@ -440,9 +451,59 @@ export async function GET() {
         statusUpper !== "CANCELLED" &&
         statusUpper !== "REJECTED";
 
-      const effectiveGrossPartsCRC = isPartsConfirmed ? orderGrossPartsCRC : 0;
-      const effectiveNetOrderProfitCRC = isPartsConfirmed ? netOrderProfitCRC : 0;
-      const effectivePartsCostCRC = isPartsConfirmed ? orderItemsCostCRC : 0;
+      const splitPayment = extractSplitPayment(order);
+      const is30Confirmed = Boolean(splitPayment && isRemaining30Confirmed(order));
+      const fullTaxCRC = Number(order.taxCRC) || 0;
+
+      // Primary slice (either 100% full order OR 70% upfront deposit)
+      let slice1GrossPartsCRC = 0;
+      let slice1ProfitCRC = 0;
+      let slice1PartsCostCRC = 0;
+      let slice1TaxCRC = 0;
+      let slice1DiscountCRC = 0;
+
+      // Secondary slice (30% remaining balance, ONLY when 30% payment is confirmed)
+      let slice2GrossPartsCRC = 0;
+      let slice2ProfitCRC = 0;
+      let slice2PartsCostCRC = 0;
+      let slice2TaxCRC = 0;
+      let slice2DiscountCRC = 0;
+
+      if (isPartsConfirmed) {
+        if (splitPayment) {
+          const initial70Gross = Math.min(
+            orderGrossPartsCRC,
+            Math.max(0, Number(splitPayment.initial70AmountCRC) || Math.round(orderGrossPartsCRC * 0.7))
+          );
+          const ratio70 = orderGrossPartsCRC > 0 ? initial70Gross / orderGrossPartsCRC : 0.7;
+
+          slice1GrossPartsCRC = initial70Gross;
+          slice1ProfitCRC = Math.round(netOrderProfitCRC * ratio70);
+          slice1PartsCostCRC = Math.round(orderItemsCostCRC * ratio70);
+          slice1TaxCRC = Math.round(fullTaxCRC * ratio70);
+          slice1DiscountCRC = Math.round(discountCRC * ratio70);
+
+          if (is30Confirmed) {
+            slice2GrossPartsCRC = Math.max(0, orderGrossPartsCRC - slice1GrossPartsCRC);
+            slice2ProfitCRC = Math.max(0, netOrderProfitCRC - slice1ProfitCRC);
+            slice2PartsCostCRC = Math.max(0, orderItemsCostCRC - slice1PartsCostCRC);
+            slice2TaxCRC = Math.max(0, fullTaxCRC - slice1TaxCRC);
+            slice2DiscountCRC = Math.max(0, discountCRC - slice1DiscountCRC);
+          }
+        } else {
+          slice1GrossPartsCRC = orderGrossPartsCRC;
+          slice1ProfitCRC = netOrderProfitCRC;
+          slice1PartsCostCRC = orderItemsCostCRC;
+          slice1TaxCRC = fullTaxCRC;
+          slice1DiscountCRC = discountCRC;
+        }
+      }
+
+      const effectiveGrossPartsCRC = slice1GrossPartsCRC + slice2GrossPartsCRC;
+      const effectiveNetOrderProfitCRC = slice1ProfitCRC + slice2ProfitCRC;
+      const effectivePartsCostCRC = slice1PartsCostCRC + slice2PartsCostCRC;
+      const effectiveTaxCRC = slice1TaxCRC + slice2TaxCRC;
+      const effectiveDiscountCRC = slice1DiscountCRC + slice2DiscountCRC;
       const effectiveUnitsSold = isPartsConfirmed ? orderUnitsCount : 0;
 
       // 2. Service Payment: Requires servicePaymentProofUrl or schedule proof and confirmed status
@@ -501,8 +562,8 @@ export async function GET() {
         grossServiceIncomeCRC += effectiveServiceCRC;
         totalPickupGasExpenseCRC += effectivePickupGasExpenseCRC;
         grossInstallationIncomeCRC += effectiveInstallCRC;
-        totalTaxCRC += isPartsConfirmed ? (Number(order.taxCRC) || 0) : 0;
-        totalDiscountCRC += isPartsConfirmed ? discountCRC : 0;
+        totalTaxCRC += effectiveTaxCRC;
+        totalDiscountCRC += effectiveDiscountCRC;
         totalUnitsSold += effectiveUnitsSold;
 
         // Service distribution (only if service or installation confirmed)
@@ -523,63 +584,103 @@ export async function GET() {
           }
         }
 
-        // Bucket into Month, Day, Hour (using local Date of order.createdAt)
-        const createdDate = new Date(order.createdAt);
-        const orderYear = createdDate.getFullYear();
-        const orderMonth = createdDate.getMonth();
-        const orderHour = createdDate.getHours();
-        const dateKey = `${orderYear}-${String(orderMonth + 1).padStart(2, "0")}-${String(
-          createdDate.getDate()
-        ).padStart(2, "0")}`;
+        // Helper to bucket income & activity into the exact Costa Rica local date the payment proof was sent
+        const applyToTimeBuckets = (
+          targetDate: Date,
+          delta: {
+            grossOrdersCRC?: number;
+            ordersProfitCRC?: number;
+            partsCostCRC?: number;
+            grossServiceCRC?: number;
+            grossInstallationCRC?: number;
+            pickupGasExpenseCRC?: number;
+            totalProfitCRC?: number;
+            totalGrossCRC?: number;
+            ordersCount?: number;
+            unitsSold?: number;
+            ordersInProgress?: number;
+            ordersCompleted?: number;
+          }
+        ) => {
+          const cr = toCostaRicaDateParts(targetDate);
+          const targets: TimeBucketStat[] = [];
+          if (cr.year === currentYear && monthlyBuckets[cr.month]) {
+            targets.push(monthlyBuckets[cr.month]);
+          }
+          const db = dailyMap.get(cr.dateKey);
+          if (db) targets.push(db);
+          if (hourlyBuckets[cr.hour]) targets.push(hourlyBuckets[cr.hour]);
 
-        if (orderYear === currentYear && monthlyBuckets[orderMonth]) {
-          const mb = monthlyBuckets[orderMonth];
-          mb.grossOrdersCRC += effectiveGrossPartsCRC;
-          mb.ordersProfitCRC += effectiveNetOrderProfitCRC;
-          mb.partsCostCRC += effectivePartsCostCRC;
-          mb.grossServiceCRC += effectiveServiceCRC;
-          mb.grossInstallationCRC += effectiveInstallCRC;
-          mb.pickupGasExpenseCRC += effectivePickupGasExpenseCRC;
-          mb.totalProfitCRC += orderTotalProfitCRC;
-          mb.totalGrossCRC += orderTotalGrossCRC;
-          mb.ordersCount += 1;
-          mb.unitsSold += effectiveUnitsSold;
-          if (isInProgress) mb.ordersInProgress += 1;
-          if (isCompleted) mb.ordersCompleted += 1;
+          for (const b of targets) {
+            if (delta.grossOrdersCRC) b.grossOrdersCRC += delta.grossOrdersCRC;
+            if (delta.ordersProfitCRC) b.ordersProfitCRC += delta.ordersProfitCRC;
+            if (delta.partsCostCRC) b.partsCostCRC += delta.partsCostCRC;
+            if (delta.grossServiceCRC) b.grossServiceCRC += delta.grossServiceCRC;
+            if (delta.grossInstallationCRC) b.grossInstallationCRC += delta.grossInstallationCRC;
+            if (delta.pickupGasExpenseCRC) b.pickupGasExpenseCRC += delta.pickupGasExpenseCRC;
+            if (delta.totalProfitCRC) b.totalProfitCRC += delta.totalProfitCRC;
+            if (delta.totalGrossCRC) b.totalGrossCRC += delta.totalGrossCRC;
+            if (delta.ordersCount) b.ordersCount += delta.ordersCount;
+            if (delta.unitsSold) b.unitsSold += delta.unitsSold;
+            if (delta.ordersInProgress) b.ordersInProgress += delta.ordersInProgress;
+            if (delta.ordersCompleted) b.ordersCompleted += delta.ordersCompleted;
+          }
+        };
+
+        // 1. Primary payment proof date (or order.createdAt if no payment proof yet)
+        const primaryPayDate = isPartsConfirmed
+          ? resolvePrimaryPaymentDate(order, parsedDoc)
+          : new Date(order.createdAt);
+
+        applyToTimeBuckets(primaryPayDate, {
+          grossOrdersCRC: slice1GrossPartsCRC,
+          ordersProfitCRC: slice1ProfitCRC,
+          partsCostCRC: slice1PartsCostCRC,
+          totalProfitCRC: slice1ProfitCRC,
+          totalGrossCRC: slice1GrossPartsCRC,
+          ordersCount: 1,
+          unitsSold: effectiveUnitsSold,
+          ordersInProgress: isInProgress ? 1 : 0,
+          ordersCompleted: isCompleted ? 1 : 0,
+        });
+
+        // 2. Remaining 30% split payment proof date (only when 30% is confirmed)
+        if (slice2GrossPartsCRC > 0) {
+          const remaining30Date = resolveRemaining30PaymentDate(order, parsedDoc, splitPayment);
+          applyToTimeBuckets(remaining30Date, {
+            grossOrdersCRC: slice2GrossPartsCRC,
+            ordersProfitCRC: slice2ProfitCRC,
+            partsCostCRC: slice2PartsCostCRC,
+            totalProfitCRC: slice2ProfitCRC,
+            totalGrossCRC: slice2GrossPartsCRC,
+          });
         }
 
-        const db = dailyMap.get(dateKey);
-        if (db) {
-          db.grossOrdersCRC += effectiveGrossPartsCRC;
-          db.ordersProfitCRC += effectiveNetOrderProfitCRC;
-          db.partsCostCRC += effectivePartsCostCRC;
-          db.grossServiceCRC += effectiveServiceCRC;
-          db.grossInstallationCRC += effectiveInstallCRC;
-          db.pickupGasExpenseCRC += effectivePickupGasExpenseCRC;
-          db.totalProfitCRC += orderTotalProfitCRC;
-          db.totalGrossCRC += orderTotalGrossCRC;
-          db.ordersCount += 1;
-          db.unitsSold += effectiveUnitsSold;
-          if (isInProgress) db.ordersInProgress += 1;
-          if (isCompleted) db.ordersCompleted += 1;
+        // 3. Service / Transport payment proof date
+        if (effectiveServiceCRC > 0) {
+          const servicePayDate = resolveServicePaymentDate(order, parsedDoc, matchedSched);
+          applyToTimeBuckets(servicePayDate, {
+            grossServiceCRC: effectiveServiceCRC,
+            pickupGasExpenseCRC: effectivePickupGasExpenseCRC,
+            totalProfitCRC: effectiveServiceProfitCRC,
+            totalGrossCRC: effectiveServiceCRC,
+          });
         }
 
-        if (hourlyBuckets[orderHour]) {
-          const hb = hourlyBuckets[orderHour];
-          hb.grossOrdersCRC += effectiveGrossPartsCRC;
-          hb.ordersProfitCRC += effectiveNetOrderProfitCRC;
-          hb.partsCostCRC += effectivePartsCostCRC;
-          hb.grossServiceCRC += effectiveServiceCRC;
-          hb.grossInstallationCRC += effectiveInstallCRC;
-          hb.pickupGasExpenseCRC += effectivePickupGasExpenseCRC;
-          hb.totalProfitCRC += orderTotalProfitCRC;
-          hb.totalGrossCRC += orderTotalGrossCRC;
-          hb.ordersCount += 1;
-          hb.unitsSold += effectiveUnitsSold;
-          if (isInProgress) hb.ordersInProgress += 1;
-          if (isCompleted) hb.ordersCompleted += 1;
+        // 4. Installation payment proof date
+        if (effectiveInstallCRC > 0) {
+          const installPayDate = resolveInstallPaymentDate(order, parsedDoc);
+          applyToTimeBuckets(installPayDate, {
+            grossInstallationCRC: effectiveInstallCRC,
+            totalProfitCRC: effectiveInstallCRC,
+            totalGrossCRC: effectiveInstallCRC,
+          });
         }
       }
+
+      const displayActivityDate = isPartsConfirmed
+        ? resolvePrimaryPaymentDate(order, parsedDoc)
+        : order.createdAt;
 
       enrichedOrders.push({
         id: order.id,
@@ -602,7 +703,7 @@ export async function GET() {
         totalProfitCRC: orderTotalProfitCRC,
         itemsCount: orderUnitsCount,
         firstItemTitle: itemsList[0]?.title || itemsList[0]?.name || `Orden #${order.orderNumber}`,
-        createdAt: order.createdAt.toISOString(),
+        createdAt: displayActivityDate.toISOString(),
         updatedAt: order.updatedAt.toISOString(),
         isInstallationPaymentConfirmed: isInstallConfirmed,
       });
@@ -620,8 +721,8 @@ export async function GET() {
         ? Math.round((totalProfitCRC / totalConsolidatedGrossCRC) * 1000) / 10
         : 0;
 
-    // Month-over-month comparison
-    const curMonthIdx = now.getMonth();
+    // Month-over-month comparison (Costa Rica local month)
+    const curMonthIdx = nowCr.month;
     const prevMonthIdx = curMonthIdx > 0 ? curMonthIdx - 1 : 11;
     const curMonthGross = monthlyBuckets[curMonthIdx]?.totalGrossCRC || 0;
     const prevMonthGross = monthlyBuckets[prevMonthIdx]?.totalGrossCRC || 0;

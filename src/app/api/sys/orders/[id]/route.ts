@@ -250,6 +250,17 @@ export async function PATCH(
     }
     if (body.paymentProofUrl !== undefined) {
       updateData.paymentProofUrl = body.paymentProofUrl ? String(body.paymentProofUrl) : null;
+      if (body.paymentProofUrl && String(body.paymentProofUrl).trim() && body.paymentProofUrl !== existingOrder.paymentProofUrl) {
+        let currentDocs: any = {};
+        try {
+          const baseDoc = updateData.serviceDocumentsJson || existingOrder.serviceDocumentsJson;
+          currentDocs = typeof baseDoc === "string" ? JSON.parse(baseDoc) : (baseDoc || {});
+        } catch {}
+        if (!currentDocs.paymentProofSubmittedAt) {
+          currentDocs.paymentProofSubmittedAt = new Date().toISOString();
+          updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
+        }
+      }
     } else if (body.bacAuthorizationCode) {
       updateData.paymentProofUrl = `BAC_COMPRA_CLICK_AUTH: ${String(body.bacAuthorizationCode).trim()}`;
     }
