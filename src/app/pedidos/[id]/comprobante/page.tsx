@@ -20,6 +20,8 @@ import {
   hasAnyConfirmedPayment,
   canGenerateProformaReceipt,
   extractProformaConfig,
+  extractElectronicInvoice,
+  computeIncludedVatBreakdown,
   resolveDeliveryEstimateLabel,
   getProformaStatusLabel,
   generateProformaTextSummary,
@@ -104,6 +106,7 @@ export default function OrderReceiptPage() {
   const canProforma = useMemo(() => (order ? canGenerateProformaReceipt(order) : false), [order]);
   const splitPayment = useMemo(() => (order ? extractSplitPayment(order) : null), [order]);
   const proformaCfg = useMemo(() => (order ? extractProformaConfig(order) : {}), [order]);
+  const facturaData = useMemo(() => (order ? extractElectronicInvoice(order) : null), [order]);
   const deliveryEstimate = useMemo(
     () => (order ? resolveDeliveryEstimateLabel(order, selectedLang) : ""),
     [order, selectedLang]
@@ -648,6 +651,53 @@ export default function OrderReceiptPage() {
           </div>
         </div>
 
+        {/* Factura Electrónica Block (Hacienda CR) */}
+        {facturaData && (
+          <div className="px-3 sm:px-4 py-2.5 border-b border-blue-200 bg-blue-50/70 text-[10.5px] text-slate-900">
+            <div className="text-[9px] font-black uppercase tracking-wider text-[#1E3A8A] mb-1.5">
+              {isEs
+                ? "Factura Electrónica Solicitada (Hacienda CR • IVA 13% Incluido)"
+                : "Electronic Invoice Requested (Hacienda CR • 13% VAT Included)"}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
+              <div>
+                <span className="text-slate-500">{isEs ? "Razón Social / Nombre: " : "Legal Name: "}</span>
+                <span className="font-bold text-slate-900">{facturaData.companyName}</span>
+              </div>
+              <div>
+                <span className="text-slate-500">
+                  {isEs ? "Identificación" : "Tax ID"} ({facturaData.idType}):{" "}
+                </span>
+                <span className="font-bold font-mono text-slate-900">{facturaData.idNumber}</span>
+              </div>
+              {facturaData.email && (
+                <div>
+                  <span className="text-slate-500">{isEs ? "Correo Facturación: " : "Billing Email: "}</span>
+                  <span className="font-semibold text-slate-900">{facturaData.email}</span>
+                </div>
+              )}
+              {facturaData.phone && (
+                <div>
+                  <span className="text-slate-500">{isEs ? "Teléfono: " : "Phone: "}</span>
+                  <span className="font-semibold font-mono text-slate-900">{facturaData.phone}</span>
+                </div>
+              )}
+              {facturaData.economicActivity && (
+                <div className="sm:col-span-2">
+                  <span className="text-slate-500">{isEs ? "Actividad Económica: " : "Economic Activity: "}</span>
+                  <span className="font-semibold text-slate-900">{facturaData.economicActivity}</span>
+                </div>
+              )}
+              {facturaData.details && (
+                <div className="sm:col-span-2">
+                  <span className="text-slate-500">{isEs ? "Notas: " : "Notes: "}</span>
+                  <span className="text-slate-800">{facturaData.details}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Itemized Table */}
         <div className="p-3 sm:p-4">
           <h4 className="text-[10px] font-extrabold uppercase tracking-wider text-neutral-700 mb-2">
@@ -848,6 +898,21 @@ export default function OrderReceiptPage() {
             <div className="text-[10px] text-neutral-500 text-right font-medium">
               {secondaryPrice(displayTotalCRC)}
             </div>
+            {facturaData && activeType !== "INSTALLATION" && (() => {
+              const { netCRC, vatCRC } = computeIncludedVatBreakdown(displayTotalCRC);
+              return (
+                <div className="mt-2 pt-1.5 border-t border-dashed border-slate-300 space-y-0.5 text-[10px] text-slate-600">
+                  <div className="flex justify-between">
+                    <span>{isEs ? "Base Imponible (sin IVA):" : "Net Taxable Base (excl. VAT):"}</span>
+                    <span className="font-mono font-semibold text-slate-800">{formatPrice(netCRC)}</span>
+                  </div>
+                  <div className="flex justify-between font-bold text-[#1E3A8A]">
+                    <span>{isEs ? "IVA (13% incluido):" : "VAT (13% included):"}</span>
+                    <span className="font-mono">{formatPrice(vatCRC)}</span>
+                  </div>
+                </div>
+              );
+            })()}
             {isProformaView && splitPayment && (
               <div className="mt-2 p-2.5 rounded-lg border bg-slate-50 border-slate-200 text-slate-900 text-[10px] space-y-1">
                 <div className="text-[9px] font-black uppercase tracking-wider text-[#1E3A8A]">

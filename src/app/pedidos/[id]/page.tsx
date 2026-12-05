@@ -21,6 +21,7 @@ import { useLanguage } from "@/context/LanguageContext";
 import { getWhatsAppUrl } from "@/config/company";
 import { formatCRC, formatUSD, convertCRCToUSD } from "@/lib/i18n";
 import { hasAnyConfirmedPayment } from "@/lib/orderReceipt";
+import { OrderElectronicInvoiceCard } from "@/components/orders/OrderElectronicInvoiceCard";
 import {
   FileText,
   Clock,
@@ -1649,86 +1650,24 @@ export default function OrderDetailPage() {
                   )}
                 </div>
 
-                {/* Factura Electrónica Details Card (Hacienda CR) */}
-                {order.requiresElectronicInvoice && electronicInvoice && (
-                  <div className="bg-white rounded-3xl border border-[#C2DBFE] p-6 sm:p-7 shadow-xs space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-gray-100 gap-2">
-                      <h2 className="text-sm font-extrabold uppercase tracking-wider text-gray-900 flex items-center gap-2">
-                        <Receipt className="w-4 h-4 text-[#0052CC]" />
-                        <span>{t.orderFacturaDetailsTitle}</span>
-                      </h2>
-                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0052CC] bg-[#EBF3FC] px-2.5 py-1 rounded-full border border-[#C2DBFE] self-start sm:self-auto">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>{t.checkoutFacturaTaxBadge}</span>
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                      {/* Razón Social */}
-                      <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-0.5">
-                        <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                          {t.orderFacturaCompany}
-                        </span>
-                        <span className="font-bold text-gray-900 text-sm block">
-                          {electronicInvoice.companyName}
-                        </span>
-                      </div>
-
-                      {/* Cédula */}
-                      <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-0.5">
-                        <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                          {t.orderFacturaId} ({electronicInvoice.idType || "ID"})
-                        </span>
-                        <span className="font-bold font-mono text-gray-900 text-sm block">
-                          {electronicInvoice.idNumber}
-                        </span>
-                      </div>
-
-                      {/* Correo Electrónico */}
-                      <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-0.5">
-                        <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block flex items-center gap-1">
-                          <Mail className="w-3 h-3 text-[#0052CC]" />
-                          <span>{t.orderFacturaEmail}</span>
-                        </span>
-                        <span className="font-semibold text-gray-800 truncate block">
-                          {electronicInvoice.email}
-                        </span>
-                      </div>
-
-                      {/* Teléfono de Facturación */}
-                      <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-0.5">
-                        <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block flex items-center gap-1">
-                          <Phone className="w-3 h-3 text-[#0052CC]" />
-                          <span>{t.orderFacturaPhone}</span>
-                        </span>
-                        <span className="font-semibold font-mono text-gray-800 block">
-                          {electronicInvoice.phone}
-                        </span>
-                      </div>
-
-                      {/* Actividad Económica */}
-                      <div className="sm:col-span-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-0.5">
-                        <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                          {t.orderFacturaEconomicActivity}
-                        </span>
-                        <span className="font-medium text-gray-800 block">
-                          {electronicInvoice.economicActivity}
-                        </span>
-                      </div>
-
-                      {/* Señas Fiscales si existen */}
-                      {electronicInvoice.details && (
-                        <div className="sm:col-span-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-0.5">
-                          <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                            {t.orderFacturaNotes}
-                          </span>
-                          <span className="text-gray-600 block">
-                            {electronicInvoice.details}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                {/* Factura Electrónica (Hacienda CR) — Editable by Client in COTIZACION and all active states */}
+                {order && String(order.status || "").toUpperCase() !== "CANCELLED" && (
+                  <OrderElectronicInvoiceCard
+                    order={order as any}
+                    mode="client"
+                    onSaved={(updated) => {
+                      setOrder((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              requiresElectronicInvoice: Boolean(updated.requiresElectronicInvoice),
+                              electronicInvoiceJson: updated.electronicInvoiceJson ?? null,
+                              taxCRC: updated.taxCRC ?? 0,
+                            }
+                          : prev
+                      );
+                    }}
+                  />
                 )}
 
                 {/* Uploaded Payment Proofs Section - Always accessible for Client (Requirement #1) */}

@@ -12,6 +12,7 @@ import {
 } from "@/lib/splitPayment";
 import { extractProformaConfig } from "@/lib/orderReceipt";
 import { OrderProformaCard } from "@/components/dev/OrderProformaCard";
+import { OrderElectronicInvoiceCard } from "@/components/orders/OrderElectronicInvoiceCard";
 import {
   Search,
   RefreshCw,
@@ -2990,6 +2991,18 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
               })()}
             </div>
 
+            {/* Factura Electrónica Card (Quotation) */}
+            {editingQuoteOrder && (
+              <OrderElectronicInvoiceCard
+                order={editingQuoteOrder as any}
+                mode="staff"
+                onSaved={(updated) => {
+                  setEditingQuoteOrder((prev) => (prev ? { ...prev, ...updated } : prev));
+                  setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
+                }}
+              />
+            )}
+
             {/* Pre-Purchase / Proforma Receipt Card (Quotation) */}
             {editingQuoteOrder && (
               <OrderProformaCard
@@ -4883,6 +4896,18 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                 </div>
               );
             })()}
+
+            {/* Factura Electrónica Card (Active Order) */}
+            {managingOrder && (
+              <OrderElectronicInvoiceCard
+                order={managingOrder as any}
+                mode="staff"
+                onSaved={(updated) => {
+                  setManagingOrder((prev) => (prev ? { ...prev, ...updated } : prev));
+                  setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
+                }}
+              />
+            )}
 
             {/* Pre-Purchase / Proforma Receipt Card (Active Order) */}
             {managingOrder && (

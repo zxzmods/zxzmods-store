@@ -431,8 +431,9 @@ export async function PATCH(
     }
 
     const isOwner = Boolean(customerSession && existingOrder.userId === customerSession.userId);
+    const isGuestOrder = !existingOrder.userId;
 
-    if (!isOwner && !isStaff) {
+    if (!isOwner && !isStaff && !isGuestOrder) {
       return NextResponse.json(
         { success: false, error: "No autorizado para modificar esta orden" },
         { status: 403 }
@@ -466,6 +467,48 @@ export async function PATCH(
     }
     if (body.installationPaymentProofUrl !== undefined && isStaff) {
       updateData.installationPaymentProofUrl = body.installationPaymentProofUrl ? String(body.installationPaymentProofUrl) : null;
+    }
+
+    // Factura Electrónica (Hacienda CR) — allowed in COTIZACION and any active non-cancelled state
+    if (body.requiresElectronicInvoice !== undefined) {
+      if (String(existingOrder.status || "").toUpperCase() === "CANCELLED") {
+        return NextResponse.json(
+          { success: false, error: "No se puede modificar la factura electrónica de una orden cancelada." },
+          { status: 400 }
+        );
+      }
+      const reqFactura = Boolean(body.requiresElectronicInvoice);
+      updateData.requiresElectronicInvoice = reqFactura;
+      if (reqFactura) {
+        const raw =
+          typeof body.electronicInvoice === "object" && body.electronicInvoice !== null
+            ? body.electronicInvoice
+            : null;
+        if (!raw || !String(raw.companyName || "").trim() || !String(raw.idNumber || "").trim()) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: "Debes ingresar al menos la Razón Social / Nombre y el número de cédula para Factura Electrónica.",
+            },
+            { status: 400 }
+          );
+        }
+        const sanitized = {
+          companyName: String(raw.companyName || "").trim().slice(0, 180),
+          idType: String(raw.idType || "JURIDICA").trim().toUpperCase().slice(0, 20),
+          idNumber: String(raw.idNumber || "").trim().slice(0, 40),
+          email: String(raw.email || "").trim().slice(0, 160),
+          phone: String(raw.phone || "").trim().slice(0, 40),
+          economicActivity: String(raw.economicActivity || "").trim().slice(0, 180) || null,
+          details: String(raw.details || "").trim().slice(0, 500) || null,
+        };
+        updateData.electronicInvoiceJson = JSON.stringify(sanitized);
+        const effectiveTotal = Math.max(0, Number(existingOrder.totalCRC) || 0);
+        updateData.taxCRC = Math.round(effectiveTotal - effectiveTotal / 1.13);
+      } else {
+        updateData.electronicInvoiceJson = null;
+        updateData.taxCRC = 0;
+      }
     }
 
     const updated = await prisma.order.update({

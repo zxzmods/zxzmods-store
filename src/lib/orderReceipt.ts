@@ -31,6 +31,16 @@ export interface ProformaConfig {
   lastSentTo?: string | null;
 }
 
+export interface ElectronicInvoiceData {
+  companyName: string;
+  idType: string;
+  idNumber: string;
+  email: string;
+  phone: string;
+  economicActivity?: string | null;
+  details?: string | null;
+}
+
 export interface ReceiptOrderData {
   id: string;
   orderNumber: string;
@@ -54,6 +64,8 @@ export interface ReceiptOrderData {
   discountReason?: string | null;
   discountCRC?: number;
   taxCRC?: number;
+  requiresElectronicInvoice?: boolean;
+  electronicInvoiceJson?: string | Record<string, any> | null;
   paymentProofUrl?: string | null;
   servicePaymentProofUrl?: string | null;
   installationPaymentProofUrl?: string | null;
@@ -93,6 +105,46 @@ export interface GenerateReceiptOptions {
 export function canGenerateProformaReceipt(order: ReceiptOrderData): boolean {
   const s = String(order?.status || "").toUpperCase();
   return Boolean(s) && s !== "CANCELLED";
+}
+
+/**
+ * Safely extracts Factura Electrónica (Hacienda CR) data from an order.
+ */
+export function extractElectronicInvoice(
+  order: { requiresElectronicInvoice?: boolean; electronicInvoiceJson?: string | Record<string, any> | null } | null | undefined
+): ElectronicInvoiceData | null {
+  if (!order?.requiresElectronicInvoice || !order.electronicInvoiceJson) return null;
+  try {
+    const parsed =
+      typeof order.electronicInvoiceJson === "string"
+        ? JSON.parse(order.electronicInvoiceJson)
+        : order.electronicInvoiceJson;
+    if (!parsed || typeof parsed !== "object") return null;
+    const companyName = String(parsed.companyName || "").trim();
+    const idNumber = String(parsed.idNumber || "").trim();
+    if (!companyName && !idNumber) return null;
+    return {
+      companyName,
+      idType: String(parsed.idType || "JURIDICA").trim().toUpperCase(),
+      idNumber,
+      email: String(parsed.email || "").trim(),
+      phone: String(parsed.phone || "").trim(),
+      economicActivity: parsed.economicActivity ? String(parsed.economicActivity).trim() : null,
+      details: parsed.details ? String(parsed.details).trim() : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Computes the 13% VAT breakdown already included in Costa Rica final prices.
+ */
+export function computeIncludedVatBreakdown(totalCRC: number): { netCRC: number; vatCRC: number } {
+  const safeTotal = Math.max(0, Math.round(Number(totalCRC) || 0));
+  const netCRC = Math.round(safeTotal / 1.13);
+  const vatCRC = Math.max(0, safeTotal - netCRC);
+  return { netCRC, vatCRC };
 }
 
 /**
@@ -193,6 +245,7 @@ export function generateProformaTextSummary(
   const isEs = lang === "es";
   const splitPayment = extractSplitPayment(order);
   const proformaCfg = extractProformaConfig(order);
+  const facturaData = extractElectronicInvoice(order);
   const deliveryEstimate = resolveDeliveryEstimateLabel(order, lang);
   const items = extractReceiptItems(order);
   const currency = String(order.paidCurrency || "CRC").toUpperCase() === "USD" ? "USD" : "CRC";
@@ -251,6 +304,11 @@ export function generateProformaTextSummary(
     lines.push(`${isEs ? "Descuento" : "Discount"}: -${formatCRC(order.discountCRC || 0)}`);
   }
   const totalCRC = splitPayment ? splitPayment.totalOrderCRC : order.totalCRC;
+  if (facturaData) {
+    const { netCRC, vatCRC } = computeIncludedVatBreakdown(totalCRC);
+    lines.push(`${isEs ? "Subtotal Neto (sin IVA)" : "Net Subtotal (excl. VAT)"}: ${formatCRC(netCRC)}`);
+    lines.push(`${isEs ? "IVA (13% incluido)" : "VAT (13% included)"}: ${formatCRC(vatCRC)}`);
+  }
   lines.push(`${isEs ? "Total (100%, IVA incluido)" : "Total (100%, VAT included)"}: ${fmt(totalCRC)}`);
   if (splitPayment) {
     lines.push(`${isEs ? "Plan de Pago" : "Payment Plan"}: ${isEs ? "Adelanto 70% / Saldo 30%" : "70% Deposit / 30% Balance"}`);
@@ -258,6 +316,21 @@ export function generateProformaTextSummary(
     lines.push(`  • ${isEs ? "Saldo Restante (30%)" : "Remaining Balance (30%)"}: ${fmt(splitPayment.remaining30AmountCRC)}`);
   } else {
     lines.push(`${isEs ? "Plan de Pago" : "Payment Plan"}: ${isEs ? "Pago Único 100%" : "Single 100% Payment"}`);
+  }
+
+  if (facturaData) {
+    lines.push("");
+    lines.push(isEs ? "FACTURA ELECTRÓNICA (HACIENDA CR):" : "ELECTRONIC INVOICE (HACIENDA CR):");
+    lines.push(`• ${isEs ? "Razón Social / Nombre" : "Legal Name"}: ${facturaData.companyName}`);
+    lines.push(`• ${isEs ? "Identificación" : "Tax ID"} (${facturaData.idType}): ${facturaData.idNumber}`);
+    if (facturaData.email) lines.push(`• ${isEs ? "Correo Facturación" : "Billing Email"}: ${facturaData.email}`);
+    if (facturaData.phone) lines.push(`• ${isEs ? "Teléfono" : "Phone"}: ${facturaData.phone}`);
+    if (facturaData.economicActivity) {
+      lines.push(`• ${isEs ? "Actividad Económica" : "Economic Activity"}: ${facturaData.economicActivity}`);
+    }
+    if (facturaData.details) {
+      lines.push(`• ${isEs ? "Notas" : "Notes"}: ${facturaData.details}`);
+    }
   }
 
   lines.push("");
@@ -415,6 +488,7 @@ export function generateReceiptHtml(
   const servicePaid = isServicePaymentConfirmed(order);
   const splitPayment = extractSplitPayment(order);
   const proformaCfg = extractProformaConfig(order);
+  const facturaData = extractElectronicInvoice(order);
   const deliveryEstimate = resolveDeliveryEstimateLabel(order, lang);
 
   // If no payment confirmed at all AND not requesting a PROFORMA receipt, return the unconfirmed state notice
@@ -912,6 +986,50 @@ export function generateReceiptHtml(
 
   const paymentMethodLabel = isEs ? "Transferencia Bancaria (IBAN)" : "Bank Wire Transfer (IBAN)";
 
+  const vatBreakdownHtml =
+    facturaData && effectiveType !== "INSTALLATION"
+      ? (() => {
+          const vatBaseTotal = effectiveType === "PROFORMA"
+            ? (splitPayment ? splitPayment.totalOrderCRC : order.totalCRC)
+            : totalAmountCRC;
+          const { netCRC, vatCRC } = computeIncludedVatBreakdown(vatBaseTotal);
+          return `
+            <div style="margin-top: 6px; padding-top: 5px; border-top: 1px dashed #cbd5e1; font-size: 9.5px; color: #475569;">
+              <div style="display:flex; justify-content:space-between; margin-bottom: 2px;">
+                <span>${isEs ? "Base Imponible (sin IVA):" : "Net Taxable Base (excl. VAT):"}</span>
+                <span>${formatPrice(netCRC)}</span>
+              </div>
+              <div style="display:flex; justify-content:space-between; font-weight: 700; color: #1e3a8a;">
+                <span>${isEs ? "IVA (13% incluido):" : "VAT (13% included):"}</span>
+                <span>${formatPrice(vatCRC)}</span>
+              </div>
+            </div>
+          `;
+        })()
+      : "";
+
+  const facturaBlockHtml = facturaData
+    ? `
+    <div style="margin: 0; padding: 9px 18px; border-bottom: 1px solid #bfdbfe; background-color: #eff6ff; font-size: 10.5px; color: #0f172a;">
+      <div style="font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #1e3a8a; margin-bottom: 4px;">
+        ${isEs ? "Factura Electrónica Solicitada (Hacienda CR • IVA 13% Incluido)" : "Electronic Invoice Requested (Hacienda CR • 13% VAT Included)"}
+      </div>
+      <div style="display: table; width: 100%;">
+        <div style="display: table-cell; width: 50%; vertical-align: top; padding-right: 10px;">
+          <div style="margin-bottom: 2px;"><span style="color: #475569;">${isEs ? "Razón Social / Nombre:" : "Legal Name:"}</span> <strong>${escapeReceiptHtml(facturaData.companyName)}</strong></div>
+          <div style="margin-bottom: 2px;"><span style="color: #475569;">${isEs ? "Identificación" : "Tax ID"} (${escapeReceiptHtml(facturaData.idType)}):</span> <strong style="font-family: monospace;">${escapeReceiptHtml(facturaData.idNumber)}</strong></div>
+          ${facturaData.economicActivity ? `<div><span style="color: #475569;">${isEs ? "Actividad Económica:" : "Economic Activity:"}</span> <strong>${escapeReceiptHtml(facturaData.economicActivity)}</strong></div>` : ""}
+        </div>
+        <div style="display: table-cell; width: 50%; vertical-align: top;">
+          ${facturaData.email ? `<div style="margin-bottom: 2px;"><span style="color: #475569;">${isEs ? "Correo Facturación:" : "Billing Email:"}</span> <strong>${escapeReceiptHtml(facturaData.email)}</strong></div>` : ""}
+          ${facturaData.phone ? `<div style="margin-bottom: 2px;"><span style="color: #475569;">${isEs ? "Teléfono:" : "Phone:"}</span> <strong>${escapeReceiptHtml(facturaData.phone)}</strong></div>` : ""}
+          ${facturaData.details ? `<div><span style="color: #475569;">${isEs ? "Notas:" : "Notes:"}</span> <span>${escapeReceiptHtml(facturaData.details)}</span></div>` : ""}
+        </div>
+      </div>
+    </div>
+    `
+    : "";
+
   return `
 <!DOCTYPE html>
 <html lang="${lang}">
@@ -1202,6 +1320,8 @@ export function generateReceiptHtml(
       </div>
     </div>
 
+    ${facturaBlockHtml}
+
     <!-- Table of Items -->
     <div class="table-container">
       <div class="table-title">${isProforma ? (isEs ? "Detalle de Artículos Cotizados" : "Breakdown of Quoted Items") : (isEs ? "Detalle del Pago y Conceptos Acreditados" : "Breakdown of Paid & Confirmed Items")}</div>
@@ -1224,6 +1344,7 @@ export function generateReceiptHtml(
     <div class="summary-section">
       <div class="summary-box">
         ${summaryRowsHtml}
+        ${vatBreakdownHtml}
       </div>
     </div>
 
