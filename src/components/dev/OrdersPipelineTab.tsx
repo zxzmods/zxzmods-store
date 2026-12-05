@@ -10,6 +10,8 @@ import {
   computeSplitPaymentAmounts,
   PaymentPlanType,
 } from "@/lib/splitPayment";
+import { extractProformaConfig } from "@/lib/orderReceipt";
+import { OrderProformaCard } from "@/components/dev/OrderProformaCard";
 import {
   Search,
   RefreshCw,
@@ -346,6 +348,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
   const [quoteDiscountReason, setQuoteDiscountReason] = useState("");
   const [quoteMasterPassword, setQuoteMasterPassword] = useState("");
   const [quotePaymentPlan, setQuotePaymentPlan] = useState<PaymentPlanType>("FULL_100");
+  const [quoteProformaDeliveryEstimate, setQuoteProformaDeliveryEstimate] = useState("");
+  const [quoteProformaCustomConditions, setQuoteProformaCustomConditions] = useState("");
 
   // Transport Service configuration modal (User Requirement: same as /servicios in a tab)
   const [isTransportModalOpen, setIsTransportModalOpen] = useState(false);
@@ -422,6 +426,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     orderPartsCostCRC: string;
     purchaseProofUrls: string[];
     paymentPlan: PaymentPlanType;
+    proformaDeliveryEstimate: string;
+    proformaCustomConditions: string;
   }>({
     status: "",
     serviceType: "",
@@ -435,6 +441,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     orderPartsCostCRC: "",
     purchaseProofUrls: [],
     paymentPlan: "FULL_100",
+    proformaDeliveryEstimate: "",
+    proformaCustomConditions: "",
   });
 
   // Payment proof preview lightbox & upload states
@@ -1583,6 +1591,9 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     setQuoteDiscountReason(order.discountReason || "");
     setQuoteMasterPassword("");
     setQuotePaymentPlan(isSplitPaymentOrder(order) ? "SPLIT_70_30" : "FULL_100");
+    const quoteProforma = extractProformaConfig(order);
+    setQuoteProformaDeliveryEstimate(quoteProforma.deliveryEstimate || "");
+    setQuoteProformaCustomConditions(quoteProforma.customConditions || "");
     setQuoteItemSearch("");
     setIsQuoteSearchOpen(false);
 
@@ -1686,6 +1697,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
           notes: quoteForm.notes.trim() || null,
           staffNotes: quoteForm.staffNotes.trim() || null,
           paymentPlan: quotePaymentPlan,
+          proformaDeliveryEstimate: quoteProformaDeliveryEstimate.trim(),
+          proformaCustomConditions: quoteProformaCustomConditions.trim(),
         }),
       });
 
@@ -1782,6 +1795,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
       orderPartsCostCRC: initialPartsCost,
       purchaseProofUrls: initialPurchaseProofs,
       paymentPlan: isSplitPaymentOrder(order) ? "SPLIT_70_30" : "FULL_100",
+      proformaDeliveryEstimate: extractProformaConfig(order).deliveryEstimate || "",
+      proformaCustomConditions: extractProformaConfig(order).customConditions || "",
     });
     setFeedback(null);
   };
@@ -1944,6 +1959,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
           orderPartsCostCRC: manageForm.orderPartsCostCRC !== "" ? Math.max(0, Math.round(Number(manageForm.orderPartsCostCRC) || 0)) : undefined,
           purchaseProofUrls: manageForm.purchaseProofUrls,
           paymentPlan: manageForm.paymentPlan,
+          proformaDeliveryEstimate: manageForm.proformaDeliveryEstimate.trim(),
+          proformaCustomConditions: manageForm.proformaCustomConditions.trim(),
         }),
       });
 
@@ -2972,6 +2989,22 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                 );
               })()}
             </div>
+
+            {/* Pre-Purchase / Proforma Receipt Card (Quotation) */}
+            {editingQuoteOrder && (
+              <OrderProformaCard
+                order={editingQuoteOrder as any}
+                deliveryEstimate={quoteProformaDeliveryEstimate}
+                onDeliveryEstimateChange={setQuoteProformaDeliveryEstimate}
+                customConditions={quoteProformaCustomConditions}
+                onCustomConditionsChange={setQuoteProformaCustomConditions}
+                defaultRecipientEmail={quoteForm.guestEmail || editingQuoteOrder.guestEmail || editingQuoteOrder.user?.email || ""}
+                onOrderUpdated={(updated) => {
+                  setEditingQuoteOrder((prev) => (prev ? { ...prev, ...updated } : prev));
+                  setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
+                }}
+              />
+            )}
           </div>
         </div>
 
@@ -4851,6 +4884,26 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
               );
             })()}
 
+            {/* Pre-Purchase / Proforma Receipt Card (Active Order) */}
+            {managingOrder && (
+              <OrderProformaCard
+                order={managingOrder as any}
+                deliveryEstimate={manageForm.proformaDeliveryEstimate}
+                onDeliveryEstimateChange={(val) =>
+                  setManageForm((prev) => ({ ...prev, proformaDeliveryEstimate: val }))
+                }
+                customConditions={manageForm.proformaCustomConditions}
+                onCustomConditionsChange={(val) =>
+                  setManageForm((prev) => ({ ...prev, proformaCustomConditions: val }))
+                }
+                defaultRecipientEmail={managingOrder.guestEmail || managingOrder.user?.email || ""}
+                onOrderUpdated={(updated) => {
+                  setManagingOrder((prev) => (prev ? { ...prev, ...updated } : prev));
+                  setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
+                }}
+              />
+            )}
+
             {/* Client Payment Proof Card */}
             <div className="p-5 bg-white rounded-3xl border border-slate-200 shadow-xs space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-2">
@@ -6559,6 +6612,20 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                           </label>
                         )}
                       </div>
+                    )}
+
+                    {/* PRE-PURCHASE / PROFORMA RECEIPT QUICK BUTTON (COTIZACION and all active states) */}
+                    {String(order.status || "").toUpperCase() !== "CANCELLED" && (
+                      <a
+                        href={`/pedidos/${order.id}/comprobante?type=PROFORMA&lang=${lang}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="bg-white hover:bg-blue-50 text-[#1E3A8A] border border-blue-200 text-xs font-bold px-2.5 py-2 rounded-xl flex items-center gap-1 transition shadow-2xs"
+                        title={t.orderProformaReceipt}
+                      >
+                        <FileText className="w-3.5 h-3.5 text-[#1E3A8A]" />
+                        <span className="hidden sm:inline">{lang === "es" ? "Proforma" : "Proforma"}</span>
+                      </a>
                     )}
 
                     {/* EDIT BUTTON: If COTIZACION -> Edit Quote; Else -> Manage Order */}

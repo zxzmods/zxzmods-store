@@ -18,7 +18,17 @@ export interface ReceiptItem {
   installationPriceCRC?: number;
   withInstallation?: boolean;
   freeInstallation?: boolean;
+  supplierLeadDaysMin?: number | null;
+  supplierLeadDaysMax?: number | null;
   selectedParameters?: Array<{ name: string; value: string }>;
+}
+
+export interface ProformaConfig {
+  deliveryEstimate?: string | null;
+  customConditions?: string | null;
+  updatedAt?: string | null;
+  lastSentAt?: string | null;
+  lastSentTo?: string | null;
 }
 
 export interface ReceiptOrderData {
@@ -58,11 +68,224 @@ export interface ReceiptOrderData {
   } | null;
 }
 
-export type ReceiptPaymentType = "ORDER" | "REMAINING_30" | "INSTALLATION" | "SERVICE" | "COMPLETE";
+export type ReceiptPaymentType = "PROFORMA" | "ORDER" | "REMAINING_30" | "INSTALLATION" | "SERVICE" | "COMPLETE";
 
 export interface GenerateReceiptOptions {
   isEmail?: boolean;
   receiptType?: ReceiptPaymentType;
+  sellRate?: number;
+}
+
+/**
+ * Checks whether an order is eligible for a Pre-Purchase / Proforma receipt.
+ * Available in COTIZACION and all subsequent active states (everything except CANCELLED).
+ */
+export function canGenerateProformaReceipt(order: ReceiptOrderData): boolean {
+  const s = String(order?.status || "").toUpperCase();
+  return Boolean(s) && s !== "CANCELLED";
+}
+
+/**
+ * Extracts editable proforma metadata (delivery estimate, custom conditions, send history)
+ * persisted inside Order.serviceDocumentsJson.proforma.
+ */
+export function extractProformaConfig(order: ReceiptOrderData | { serviceDocumentsJson?: string | Record<string, any> | null }): ProformaConfig {
+  if (!order?.serviceDocumentsJson) return {};
+  try {
+    const parsed =
+      typeof order.serviceDocumentsJson === "string"
+        ? JSON.parse(order.serviceDocumentsJson)
+        : order.serviceDocumentsJson;
+    if (parsed?.proforma && typeof parsed.proforma === "object") {
+      return {
+        deliveryEstimate: typeof parsed.proforma.deliveryEstimate === "string" ? parsed.proforma.deliveryEstimate : null,
+        customConditions: typeof parsed.proforma.customConditions === "string" ? parsed.proforma.customConditions : null,
+        updatedAt: typeof parsed.proforma.updatedAt === "string" ? parsed.proforma.updatedAt : null,
+        lastSentAt: typeof parsed.proforma.lastSentAt === "string" ? parsed.proforma.lastSentAt : null,
+        lastSentTo: typeof parsed.proforma.lastSentTo === "string" ? parsed.proforma.lastSentTo : null,
+      };
+    }
+  } catch {}
+  return {};
+}
+
+/**
+ * Resolves the delivery estimate for a Pre-Purchase / Proforma receipt.
+ * Uses staff custom date/window if set, otherwise auto-computes from item lead times (default 7 - 21 days).
+ */
+export function resolveDeliveryEstimateLabel(order: ReceiptOrderData, lang: "es" | "en" = "es"): string {
+  const isEs = lang === "es";
+  const cfg = extractProformaConfig(order);
+  if (cfg.deliveryEstimate && cfg.deliveryEstimate.trim().length > 0) {
+    return cfg.deliveryEstimate.trim();
+  }
+
+  const items = extractReceiptItems(order);
+  let minDays: number | null = null;
+  let maxDays: number | null = null;
+  for (const it of items) {
+    const dMin = Number(it.supplierLeadDaysMin);
+    const dMax = Number(it.supplierLeadDaysMax);
+    if (Number.isFinite(dMin) && dMin > 0) {
+      minDays = minDays === null ? dMin : Math.max(minDays, dMin);
+    }
+    if (Number.isFinite(dMax) && dMax > 0) {
+      maxDays = maxDays === null ? dMax : Math.max(maxDays, dMax);
+    }
+  }
+
+  if (minDays !== null && maxDays !== null && maxDays >= minDays) {
+    return isEs ? `${minDays} a ${maxDays} días` : `${minDays} to ${maxDays} days`;
+  }
+  return isEs ? "7 a 21 días" : "7 to 21 days";
+}
+
+/**
+ * Returns a clean status label for the Pre-Purchase / Proforma receipt badge.
+ */
+export function getProformaStatusLabel(order: ReceiptOrderData, lang: "es" | "en" = "es"): string {
+  const isEs = lang === "es";
+  const s = String(order?.status || "").toUpperCase();
+  if (s === "COTIZACION") {
+    return isEs ? "Cotización Formal • Pre-Compra" : "Formal Quotation • Pre-Purchase";
+  }
+  if (s === "PENDING" || s === "PAYMENT_CONFIRMATION") {
+    return isEs ? "Comprobante Previo • Pago en Revisión" : "Pre-Purchase Receipt • Payment Review";
+  }
+  if (s === "PAYMENT_REJECTED") {
+    return isEs ? "Comprobante Previo • Pago Pendiente" : "Pre-Purchase Receipt • Payment Pending";
+  }
+  return isEs ? "Comprobante Previo & Condiciones" : "Pre-Purchase Receipt & Terms";
+}
+
+/**
+ * Escapes HTML special characters for safe embedding of staff custom notes/conditions.
+ */
+function escapeReceiptHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Generates a clean, structured plain-text summary of the Pre-Purchase / Proforma receipt
+ * ready to copy & paste into WhatsApp, email, or client chat.
+ */
+export function generateProformaTextSummary(
+  order: ReceiptOrderData,
+  lang: "es" | "en" = "es",
+  sellRate: number = 455.21,
+  shareUrl?: string
+): string {
+  const isEs = lang === "es";
+  const splitPayment = extractSplitPayment(order);
+  const proformaCfg = extractProformaConfig(order);
+  const deliveryEstimate = resolveDeliveryEstimateLabel(order, lang);
+  const items = extractReceiptItems(order);
+  const currency = String(order.paidCurrency || "CRC").toUpperCase() === "USD" ? "USD" : "CRC";
+  const fmt = (crc: number) =>
+    currency === "USD"
+      ? `${formatUSD(convertCRCToUSD(crc, sellRate))} (${formatCRC(crc)})`
+      : `${formatCRC(crc)} (≈ ${formatUSD(convertCRCToUSD(crc, sellRate))})`;
+
+  const customerName =
+    order.customerName || order.user?.displayName || (isEs ? "Cliente" : "Customer");
+  const deliveryMode = getServiceTypeLabel(order.serviceType, lang);
+
+  let vehicleStr = "";
+  if (order.serviceDocumentsJson) {
+    try {
+      const d =
+        typeof order.serviceDocumentsJson === "string"
+          ? JSON.parse(order.serviceDocumentsJson)
+          : order.serviceDocumentsJson;
+      if (d?.vehicle) {
+        vehicleStr = `${d.vehicle.make || ""} ${d.vehicle.model || ""} ${d.vehicle.year || ""}`.trim();
+      }
+    } catch {}
+  }
+
+  const lines: string[] = [];
+  lines.push(
+    isEs
+      ? `ZXZ MODS COSTA RICA — COMPROBANTE PREVIO DE COMPRA / COTIZACIÓN FORMAL`
+      : `ZXZ MODS COSTA RICA — PRE-PURCHASE RECEIPT / FORMAL QUOTATION`
+  );
+  lines.push(`${isEs ? "Orden / Cotización" : "Order / Quote"}: #${order.orderNumber}`);
+  lines.push(`${isEs ? "Cliente" : "Customer"}: ${customerName}`);
+  if (vehicleStr) lines.push(`${isEs ? "Vehículo" : "Vehicle"}: ${vehicleStr}`);
+  lines.push(`${isEs ? "Modalidad" : "Delivery Mode"}: ${deliveryMode}`);
+  lines.push("");
+
+  lines.push(isEs ? "DETALLE DE ARTÍCULOS:" : "ITEMS BREAKDOWN:");
+  if (items.length > 0) {
+    items.forEach((it, idx) => {
+      const name = isEs
+        ? it.nameEs || it.title || it.name || it.nameEn || `Artículo ${idx + 1}`
+        : it.nameEn || it.title || it.name || it.nameEs || `Item ${idx + 1}`;
+      const qty = Math.max(1, Number(it.quantity) || 1);
+      const unitCost = Number(it.unitPriceCRC || it.priceCRC || it.price || 0);
+      lines.push(`• ${qty}x ${name} — ${formatCRC(unitCost * qty)}`);
+    });
+  } else {
+    lines.push(isEs ? "• Artículos incluidos según cotización." : "• Items included per quotation.");
+  }
+
+  lines.push("");
+  lines.push(isEs ? "RESUMEN FINANCIERO:" : "FINANCIAL SUMMARY:");
+  if ((order.discountCRC || 0) > 0) {
+    lines.push(`${isEs ? "Subtotal" : "Subtotal"}: ${formatCRC(order.partsSubtotalCRC || order.totalCRC)}`);
+    lines.push(`${isEs ? "Descuento" : "Discount"}: -${formatCRC(order.discountCRC || 0)}`);
+  }
+  const totalCRC = splitPayment ? splitPayment.totalOrderCRC : order.totalCRC;
+  lines.push(`${isEs ? "Total (100%, IVA incluido)" : "Total (100%, VAT included)"}: ${fmt(totalCRC)}`);
+  if (splitPayment) {
+    lines.push(`${isEs ? "Plan de Pago" : "Payment Plan"}: ${isEs ? "Adelanto 70% / Saldo 30%" : "70% Deposit / 30% Balance"}`);
+    lines.push(`  • ${isEs ? "Adelanto (70%)" : "Deposit (70%)"}: ${fmt(splitPayment.initial70AmountCRC)}`);
+    lines.push(`  • ${isEs ? "Saldo Restante (30%)" : "Remaining Balance (30%)"}: ${fmt(splitPayment.remaining30AmountCRC)}`);
+  } else {
+    lines.push(`${isEs ? "Plan de Pago" : "Payment Plan"}: ${isEs ? "Pago Único 100%" : "Single 100% Payment"}`);
+  }
+
+  lines.push("");
+  lines.push(isEs ? "ENTREGA, GARANTÍAS Y CONDICIONES:" : "DELIVERY, WARRANTIES & CONDITIONS:");
+  lines.push(
+    isEs
+      ? `• Tiempo / Fecha Estimada de Entrega: ${deliveryEstimate}. Si el tiempo de entrega excede los 28 días, se emitirá un descuento compensatorio.`
+      : `• Estimated Delivery Time / Date: ${deliveryEstimate}. If delivery time exceeds 28 days, a compensatory discount will be issued.`
+  );
+  lines.push(
+    isEs
+      ? "• Garantía de Productos: 1 año contra defectos de fabricación."
+      : "• Product Warranty: 1 year against manufacturing defects."
+  );
+  lines.push(
+    isEs
+      ? "• Garantía de Instalación: 3 meses en mano de obra e instalación realizada en ZxZ Mods."
+      : "• Installation Warranty: 3 months on labor and installation performed by ZxZ Mods."
+  );
+  lines.push(
+    isEs
+      ? "• Condiciones Generales: Cotización válida por 5 días hábiles. IVA (13%) incluido. Pedidos especiales de importación no son reembolsables una vez ordenados al proveedor."
+      : "• General Terms: Quotation valid for 5 business days. 13% VAT included. Special import orders are non-refundable once ordered from the supplier."
+  );
+  if (proformaCfg.customConditions && proformaCfg.customConditions.trim()) {
+    lines.push(
+      `${isEs ? "• Condiciones Adicionales" : "• Additional Conditions"}: ${proformaCfg.customConditions.trim()}`
+    );
+  }
+
+  if (shareUrl) {
+    lines.push("");
+    lines.push(`${isEs ? "Ver / Descargar comprobante formal" : "View / Download formal receipt"}: ${shareUrl}`);
+  }
+
+  lines.push("");
+  lines.push(`ZxZ Mods Costa Rica • ventas@zxzmods.com • ${COMPANY_CONFIG.contact.phone}`);
+  return lines.join("\n");
 }
 
 /**
@@ -167,15 +390,18 @@ export function generateReceiptHtml(
   const isEs = lang === "es";
   const isEmail = options.isEmail === true;
   const requestedType = options.receiptType || "ORDER";
+  const isProforma = requestedType === "PROFORMA";
 
   const orderPaid = isOrderPaymentConfirmed(order);
   const remaining30Paid = isRemaining30PaymentConfirmed(order);
   const installPaid = isInstallationPaymentConfirmed(order);
   const servicePaid = isServicePaymentConfirmed(order);
   const splitPayment = extractSplitPayment(order);
+  const proformaCfg = extractProformaConfig(order);
+  const deliveryEstimate = resolveDeliveryEstimateLabel(order, lang);
 
-  // If no payment confirmed at all, return the unconfirmed state notice
-  if (!hasAnyConfirmedPayment(order)) {
+  // If no payment confirmed at all AND not requesting a PROFORMA receipt, return the unconfirmed state notice
+  if (!isProforma && !hasAnyConfirmedPayment(order)) {
     return `
 <!DOCTYPE html>
 <html lang="${lang}">
@@ -212,7 +438,7 @@ export function generateReceiptHtml(
   }
 
   const currency = String(order.paidCurrency || "CRC").toUpperCase() === "USD" ? "USD" : "CRC";
-  const sellRate = 455.21;
+  const sellRate = options.sellRate && options.sellRate > 300 ? options.sellRate : 455.21;
 
   const formatPrice = (crcAmount: number) => {
     if (currency === "USD") {
@@ -268,7 +494,100 @@ export function generateReceiptHtml(
 
   const items = extractReceiptItems(order);
 
-  if (effectiveType === "INSTALLATION") {
+  if (effectiveType === "PROFORMA") {
+    receiptTitle = isEs
+      ? "COMPROBANTE PREVIO DE COMPRA / COTIZACIÓN FORMAL"
+      : "PRE-PURCHASE RECEIPT / FORMAL QUOTATION";
+    paymentStatusLabel = getProformaStatusLabel(order, lang);
+    const fullTotalCRC = splitPayment ? splitPayment.totalOrderCRC : order.totalCRC;
+    totalAmountCRC = fullTotalCRC;
+
+    itemsRowsHtml = items.length > 0 ? items.map((it, idx) => {
+      const itemName = isEs ? it.nameEs || it.title || it.name || it.nameEn || "Artículo" : it.nameEn || it.title || it.name || it.nameEs || "Item";
+      const rawSku = it.sku || it.slug || (it.id ? String(it.id).slice(0, 10) : `ITM-${idx + 1}`);
+      const itemSku = trimDocSku(rawSku, 22);
+      const qty = Math.max(1, Number(it.quantity) || 1);
+      const unitCost = Number(it.unitPriceCRC || it.priceCRC || it.price || 0);
+      const lineSubtotal = unitCost * qty;
+      const paramsText = Array.isArray(it.selectedParameters) && it.selectedParameters.length > 0
+        ? it.selectedParameters.map((p) => `${p.name}: ${p.value}`).join(" | ")
+        : "";
+
+      return `
+        <tr>
+          <td>
+            <div class="item-name">${itemName}</div>
+            <div class="item-sku">SKU: ${itemSku}${paramsText ? ` • ${paramsText}` : ""}</div>
+            ${it.freeInstallation ? `<span class="item-badge">${isEs ? "Instalación Incluida" : "Installation Included"}</span>` : ""}
+          </td>
+          <td style="text-align: center; font-weight: 600;">${qty}</td>
+          <td style="text-align: right; font-family: monospace;">${formatPrice(unitCost)}</td>
+          <td style="text-align: right; font-weight: 700;">${formatPrice(lineSubtotal)}</td>
+        </tr>
+      `;
+    }).join("") : `
+      <tr>
+        <td colspan="4" style="text-align: center; color: #9ca3af; padding: 14px;">
+          ${isEs ? "Artículos incluidos según cotización." : "Items included per quotation."}
+        </td>
+      </tr>
+    `;
+
+    summaryRowsHtml = `
+      <div class="summary-row">
+        <span>${isEs ? "Subtotal de Partes:" : "Parts Subtotal:"}</span>
+        <span>${formatPrice(order.partsSubtotalCRC || order.totalCRC)}</span>
+      </div>
+      ${(order.laborSubtotalCRC || 0) > 0 ? `
+        <div class="summary-row">
+          <span>${isEs ? "Mano de Obra / Instalación:" : "Labor / Installation:"}</span>
+          <span>${formatPrice(order.laborSubtotalCRC)}</span>
+        </div>
+      ` : ""}
+      ${(order.shippingCostCRC || 0) > 0 ? `
+        <div class="summary-row">
+          <span>${isEs ? "Logística / Envío:" : "Logistics / Shipping:"}</span>
+          <span>${formatPrice(order.shippingCostCRC || 0)}</span>
+        </div>
+      ` : ""}
+      ${(order.pickupCostCRC || 0) > 0 ? `
+        <div class="summary-row">
+          <span>${isEs ? "Transporte UTV:" : "UTV Transport:"}</span>
+          <span>${formatPrice(order.pickupCostCRC || 0)}</span>
+        </div>
+      ` : ""}
+      ${(order.discountCRC || 0) > 0 ? `
+        <div class="summary-row" style="color: #059669; font-weight: 600;">
+          <span>${isEs ? "Descuento Aplicado:" : "Discount Applied:"}</span>
+          <span>-${formatPrice(order.discountCRC || 0)}</span>
+        </div>
+      ` : ""}
+      <div class="summary-row total">
+        <span>${isEs ? "TOTAL COTIZADO (100%):" : "QUOTED TOTAL (100%):"}</span>
+        <span>${formatPrice(fullTotalCRC)}</span>
+      </div>
+      <div class="secondary-total">${secondaryPrice(fullTotalCRC)}</div>
+      ${splitPayment ? `
+        <div style="margin-top: 8px; padding: 7px 9px; border-radius: 6px; background: #f8fafc; border: 1px solid #cbd5e1; color: #0f172a; font-size: 10px; line-height: 1.45;">
+          <div style="font-weight: 800; text-transform: uppercase; font-size: 9px; letter-spacing: 0.03em; color: #1e3a8a; margin-bottom: 3px;">
+            ${isEs ? "Modalidad Seleccionada: Plan 70% / 30%" : "Selected Payment Plan: 70% / 30% Split"}
+          </div>
+          <div style="display:flex; justify-content:space-between; font-weight: 700;">
+            <span>${isEs ? "Adelanto Inicial (70%):" : "Initial Deposit (70%):"}</span>
+            <span>${formatPrice(splitPayment.initial70AmountCRC)}</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; font-weight: 700; margin-top: 2px;">
+            <span>${isEs ? "Saldo Restante (30%):" : "Remaining Balance (30%):"}</span>
+            <span>${formatPrice(splitPayment.remaining30AmountCRC)}</span>
+          </div>
+        </div>
+      ` : `
+        <div style="margin-top: 6px; font-size: 9.5px; color: #4b5563; text-align: right;">
+          ${isEs ? "Modalidad de pago: Pago único 100% (IVA incluido)" : "Payment plan: Single 100% payment (VAT included)"}
+        </div>
+      `}
+    `;
+  } else if (effectiveType === "INSTALLATION") {
     receiptTitle = isEs ? "COMPROBANTE DE INSTALACIÓN & MANO DE OBRA" : "LABOR & INSTALLATION RECEIPT";
     paymentStatusLabel = isEs ? "Pago de Mano de Obra Confirmado" : "Labor & Installation Payment Confirmed";
 
@@ -838,7 +1157,7 @@ export function generateReceiptHtml(
         <p class="brand-subtitle">${isEs ? "Email Oficial:" : "Official Email:"} ventas@zxzmods.com • ${isEs ? "Tel / WhatsApp:" : "Phone / WhatsApp:"} ${COMPANY_CONFIG.contact.phone}</p>
       </div>
       <div class="receipt-meta">
-        <span class="receipt-badge">${paymentStatusLabel}</span>
+        <span class="receipt-badge" style="${isProforma ? "background: #eff6ff; color: #1e3a8a; border-color: #bfdbfe;" : ""}">${paymentStatusLabel}</span>
         <div class="order-number">#${order.orderNumber}</div>
         <div class="order-date">${dateStr}</div>
       </div>
@@ -855,11 +1174,12 @@ export function generateReceiptHtml(
       </div>
 
       <div class="info-col">
-        <div class="info-title">${isEs ? "Detalles del Pago & Entrega" : "Payment & Delivery Info"}</div>
+        <div class="info-title">${isProforma ? (isEs ? "Detalles de Cotización & Entrega" : "Quotation & Delivery Info") : (isEs ? "Detalles del Pago & Entrega" : "Payment & Delivery Info")}</div>
         <div class="info-line"><span class="info-label">${isEs ? "Estado:" : "Status:"}</span> <span class="info-value">${paymentStatusLabel}</span></div>
-        ${splitPayment ? `<div class="info-line"><span class="info-label">${isEs ? "Plan de Pago:" : "Payment Plan:"}</span> <span class="info-value">${isEs ? "Adelanto 70% / Saldo 30%" : "70% Upfront / 30% Balance"}</span></div>` : ""}
+        <div class="info-line"><span class="info-label">${isEs ? "Plan de Pago:" : "Payment Plan:"}</span> <span class="info-value">${splitPayment ? (isEs ? "Adelanto 70% / Saldo 30%" : "70% Upfront / 30% Balance") : (isEs ? "Pago Único 100%" : "Single 100% Payment")}</span></div>
+        ${isProforma ? `<div class="info-line"><span class="info-label">${isEs ? "Entrega Estimada:" : "Estimated Delivery:"}</span> <span class="info-value">${escapeReceiptHtml(deliveryEstimate)}</span></div>` : ""}
         <div class="info-line"><span class="info-label">${isEs ? "Método de Pago:" : "Payment Method:"}</span> <span class="info-value">${paymentMethodLabel}</span></div>
-        <div class="info-line"><span class="info-label">${isEs ? "Moneda de Pago:" : "Currency:"}</span> <span class="info-value">${currency === "USD" ? "Dólares ($ USD)" : "Colones (₡ CRC)"}</span></div>
+        <div class="info-line"><span class="info-label">${isEs ? "Moneda:" : "Currency:"}</span> <span class="info-value">${currency === "USD" ? "Dólares ($ USD)" : "Colones (₡ CRC)"}</span></div>
         <div class="info-line"><span class="info-label">${isEs ? "Modalidad:" : "Delivery Mode:"}</span> <span class="info-value">${deliveryMode}</span></div>
         ${order.shippingAddress ? `<div class="info-line"><span class="info-label">${isEs ? "Dirección:" : "Address:"}</span> <span class="info-value">${order.shippingAddress}</span></div>` : ""}
       </div>
@@ -867,7 +1187,7 @@ export function generateReceiptHtml(
 
     <!-- Table of Items -->
     <div class="table-container">
-      <div class="table-title">${isEs ? "Detalle del Pago y Conceptos Acreditados" : "Breakdown of Paid & Confirmed Items"}</div>
+      <div class="table-title">${isProforma ? (isEs ? "Detalle de Artículos Cotizados" : "Breakdown of Quoted Items") : (isEs ? "Detalle del Pago y Conceptos Acreditados" : "Breakdown of Paid & Confirmed Items")}</div>
       <table class="receipt-table">
         <thead>
           <tr>
@@ -891,15 +1211,50 @@ export function generateReceiptHtml(
     </div>
 
     <!-- Terms, Warranties & Conditions (Compact Box) -->
+    ${isProforma ? `
+    <div class="terms-box" style="background: #f8fafc; border-color: #cbd5e1;">
+      <div class="terms-heading" style="color: #0f172a;">${isEs ? "CONFIRMACIÓN DE ENTREGA, GARANTÍAS Y CONDICIONES" : "DELIVERY CONFIRMATION, WARRANTIES & CONDITIONS"}</div>
+      <div class="terms-item">
+        <strong>${isEs ? "1. Plazo de Entrega & Garantía de Puntualidad:" : "1. Delivery Time & Punctuality Guarantee:"}</strong>
+        ${isEs
+          ? `Tiempo / fecha estimada de entrega: <strong>${escapeReceiptHtml(deliveryEstimate)}</strong>. Si el tiempo de entrega excede los 28 días, se emitirá un descuento compensatorio.`
+          : `Estimated delivery time / date: <strong>${escapeReceiptHtml(deliveryEstimate)}</strong>. If delivery time exceeds 28 days, a compensatory discount will be issued.`}
+      </div>
+      <div class="terms-item">
+        <strong>${isEs ? "2. Garantía de Productos (1 Año):" : "2. Product Warranty (1 Year):"}</strong>
+        ${isEs
+          ? "Todos los productos cuentan con 1 año de garantía contra defectos de fabricación."
+          : "All products include a 1-year warranty against manufacturing defects."}
+      </div>
+      <div class="terms-item">
+        <strong>${isEs ? "3. Garantía de Instalación (3 Meses):" : "3. Installation Warranty (3 Months):"}</strong>
+        ${isEs
+          ? "3 meses de garantía en mano de obra e instalación realizada en el taller ZxZ Mods."
+          : "3-month warranty on labor and installation performed by ZxZ Mods workshop."}
+      </div>
+      <div class="terms-item">
+        <strong>${isEs ? "4. Condiciones Comerciales y Validez:" : "4. Commercial Terms & Validity:"}</strong>
+        ${isEs
+          ? "Precios con IVA (13%) incluido. Cotización válida por 5 días hábiles. Los pedidos de importación especial no son reembolsables una vez ordenados al proveedor."
+          : "Prices include 13% VAT. Quotation valid for 5 business days. Special import orders are non-refundable once placed with the supplier."}
+      </div>
+      ${proformaCfg.customConditions && proformaCfg.customConditions.trim() ? `
+      <div class="terms-item" style="margin-top: 4px; padding-top: 4px; border-top: 1px dashed #cbd5e1;">
+        <strong>${isEs ? "5. Condiciones Adicionales Acordadas:" : "5. Additional Agreed Conditions:"}</strong>
+        ${escapeReceiptHtml(proformaCfg.customConditions.trim()).replace(/\n/g, "<br/>")}
+      </div>
+      ` : ""}
+    </div>
+    ` : `
     <div class="terms-box">
       <div class="terms-heading">${isEs ? "TÉRMINOS Y CONDICIONES GENERALES" : "TERMS & CONDITIONS"}</div>
       <div class="terms-item">
         <strong>${isEs ? "1. Garantía Oficial ZxZ Mods:" : "1. Official Warranty:"}</strong>
-        ${isEs ? "90 días en partes bolt-on y eléctricas; 60 días en mano de obra mecánica de taller; soporte de por vida en software ECU ZxZ." : "90 days warranty on bolt-on & electrical parts; 60 days on workshop mechanical labor; lifetime support on ZxZ ECU software."}
+        ${isEs ? "1 año de garantía en productos contra defectos de fabricación y 3 meses en mano de obra e instalación en taller ZxZ Mods; soporte de por vida en software ECU ZxZ." : "1-year warranty on products against manufacturing defects and 3 months on ZxZ Mods workshop installation/labor; lifetime support on ZxZ ECU software."}
       </div>
       <div class="terms-item">
         <strong>${isEs ? "2. Tiempos de Entrega & Importación:" : "2. Delivery & Import Times:"}</strong>
-        ${isEs ? "Repuestos de importación directa EE.UU.: plazo de 7 a 12 días hábiles en taller central. Piezas en inventario local: entrega coordinada de inmediato." : "US direct import parts: 7 to 12 business days to workshop. Local inventory: immediate delivery or installation."}
+        ${isEs ? `Entrega estimada: ${escapeReceiptHtml(deliveryEstimate)}. Si el tiempo de entrega excede los 28 días, se emitirá un descuento compensatorio.` : `Estimated delivery: ${escapeReceiptHtml(deliveryEstimate)}. If delivery time exceeds 28 days, a compensatory discount will be issued.`}
       </div>
       <div class="terms-item">
         <strong>${isEs ? "3. Atención al Cliente y Facturación:" : "3. Customer Support & Billing:"}</strong>
@@ -910,12 +1265,19 @@ export function generateReceiptHtml(
         ${isEs ? "Todas las ventas son finales. No se aceptan devoluciones en componentes eléctricos, repuestos instalados ni órdenes especiales de importación una vez confirmados o entregados. Cobertura estricta bajo garantía por defectos de fábrica." : "All sales are final. No returns on electrical parts, installed parts, or direct import orders once placed or delivered. Strictly covered by warranty for manufacturing defects."}
       </div>
     </div>
+    `}
 
     <!-- Receipt Footer -->
     <div class="receipt-footer">
       <div style="font-weight: 700; color: #111827;">${isEs ? "¡Gracias por confiar en ZxZ Mods Costa Rica!" : "Thank you for shopping with ZxZ Mods Costa Rica!"}</div>
       <div style="margin-top: 2px; color: #9ca3af;">
-        ${isEs ? "Comprobante formal de pago generado automáticamente para registros del cliente." : "Formal payment receipt generated automatically for customer records."}
+        ${isProforma
+          ? (isEs
+              ? "Comprobante previo de compra y confirmación de garantías y condiciones. No constituye recibo de pago hasta la confirmación de fondos."
+              : "Pre-purchase receipt confirming delivery estimate, warranties, and terms. Does not constitute a payment receipt until funds are verified.")
+          : (isEs
+              ? "Comprobante formal de pago generado automáticamente para registros del cliente."
+              : "Formal payment receipt generated automatically for customer records.")}
       </div>
       <div style="margin-top: 4px; color: #4b5563;">
         <span>${isEs ? "Soporte:" : "Support:"} <strong>${COMPANY_CONFIG.contact.phone}</strong></span>

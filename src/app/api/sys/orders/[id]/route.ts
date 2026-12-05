@@ -363,6 +363,28 @@ export async function PATCH(
         }
       }
     }
+    if (body.proformaDeliveryEstimate !== undefined || body.proformaCustomConditions !== undefined) {
+      let currentDocs: any = {};
+      try {
+        const baseDoc = updateData.serviceDocumentsJson || existingOrder.serviceDocumentsJson;
+        currentDocs = typeof baseDoc === "string" ? JSON.parse(baseDoc) : (baseDoc || {});
+      } catch {}
+      const existingProforma =
+        currentDocs.proforma && typeof currentDocs.proforma === "object"
+          ? { ...currentDocs.proforma }
+          : {};
+      if (body.proformaDeliveryEstimate !== undefined) {
+        const cleanDelivery = String(body.proformaDeliveryEstimate || "").trim().slice(0, 160);
+        existingProforma.deliveryEstimate = cleanDelivery || null;
+      }
+      if (body.proformaCustomConditions !== undefined) {
+        const cleanConditions = String(body.proformaCustomConditions || "").trim().slice(0, 1500);
+        existingProforma.customConditions = cleanConditions || null;
+      }
+      existingProforma.updatedAt = new Date().toISOString();
+      currentDocs.proforma = existingProforma;
+      updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
+    }
     if (body.confirmServicePayment === true) {
       let currentDocs: any = {};
       try {

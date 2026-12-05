@@ -262,7 +262,11 @@ export async function sendOrderReceiptEmail({
 
   let subject = "";
   const isSplitOrder = isSplitPaymentOrder(order);
-  if (receiptType === "REMAINING_30") {
+  if (receiptType === "PROFORMA") {
+    subject = isEs
+      ? `Comprobante Previo y Garantías ZxZ Mods #${order.orderNumber}`
+      : `ZxZ Mods Pre-Purchase Receipt & Warranties #${order.orderNumber}`;
+  } else if (receiptType === "REMAINING_30") {
     subject = isEs
       ? `Comprobante Final 30% (100% Cancelado) ZxZ Mods #${order.orderNumber}`
       : `ZxZ Mods Final 30% Balance Receipt (100% Paid) #${order.orderNumber}`;
@@ -295,6 +299,19 @@ export async function sendOrderReceiptEmail({
     to,
     subject,
     html,
+  });
+}
+
+export async function sendOrderProformaEmail({
+  to,
+  order,
+  lang = "es",
+}: Omit<SendOrderReceiptEmailParams, "receiptType">) {
+  return sendOrderReceiptEmail({
+    to,
+    order,
+    lang,
+    receiptType: "PROFORMA",
   });
 }
 

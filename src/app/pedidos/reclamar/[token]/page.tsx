@@ -22,6 +22,8 @@ import {
   Truck,
   Wrench,
   Car,
+  FileText,
+  ExternalLink,
 } from "lucide-react";
 
 interface OrderDetail {
@@ -265,6 +267,21 @@ export default function ClaimOrderPage() {
                 <span>{t.orderTotalLabel}:</span>
                 <span className="text-base text-[#C02030] font-mono">{formatCRC(order.totalCRC)}</span>
               </div>
+
+              {String(order.status || "").toUpperCase() !== "CANCELLED" && (order.id || order.orderNumber) && (
+                <div className="pt-2.5 border-t border-slate-200/80">
+                  <Link
+                    href={`/pedidos/${order.id || order.orderNumber}/comprobante?type=PROFORMA&lang=${lang}&token=${encodeURIComponent(token)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-bold transition flex items-center justify-center gap-2 shadow-2xs"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[#1E3A8A]" />
+                    <span>{t.orderProformaReceipt}</span>
+                    <ExternalLink className="w-3 h-3 text-slate-400" />
+                  </Link>
+                </div>
+              )}
             </div>
 
             {/* Auth / Claim CTA Box */}

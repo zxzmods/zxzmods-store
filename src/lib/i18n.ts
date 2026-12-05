@@ -152,6 +152,20 @@ export interface Translations {
   orderDetailsTitle: string;
   orderDetailsSubtitle: string;
   orderDownloadReceipt: string;
+  orderProformaReceipt: string;
+  orderProformaSectionTitle: string;
+  orderProformaDeliveryLabel: string;
+  orderProformaDeliveryPlaceholder: string;
+  orderProformaConditionsLabel: string;
+  orderProformaConditionsPlaceholder: string;
+  orderProformaViewPdf: string;
+  orderProformaCopyText: string;
+  orderProformaCopyLink: string;
+  orderProformaSendEmail: string;
+  orderProformaSendingEmail: string;
+  orderProformaSentSuccess: string;
+  orderProformaCopiedText: string;
+  orderProformaCopiedLink: string;
   orderReceiptTitle: string;
   orderReceiptSubtitle: string;
   orderReceiptPrintBtn: string;
@@ -2385,6 +2399,20 @@ export const translations: Record<Language, Translations> = {
     orderDetailsTitle: "Detalles del Pedido",
     orderDetailsSubtitle: "Información completa, proforma detallada, gestión de pagos y comunicación directa con el taller.",
     orderDownloadReceipt: "Comprobante de compra",
+    orderProformaReceipt: "Comprobante previo y garantías",
+    orderProformaSectionTitle: "Comprobante Previo / Proforma (Entrega y Garantías)",
+    orderProformaDeliveryLabel: "Fecha o Plazo Estimado de Entrega",
+    orderProformaDeliveryPlaceholder: "Ej: 7 a 21 días (o fecha específica)",
+    orderProformaConditionsLabel: "Condiciones Adicionales (opcional)",
+    orderProformaConditionsPlaceholder: "Ej: Incluye revisión previa en taller, ajuste de suspensión, etc.",
+    orderProformaViewPdf: "Ver / Descargar PDF",
+    orderProformaCopyText: "Copiar Texto",
+    orderProformaCopyLink: "Copiar Enlace",
+    orderProformaSendEmail: "Enviar por Correo",
+    orderProformaSendingEmail: "Enviando...",
+    orderProformaSentSuccess: "Comprobante previo enviado por correo",
+    orderProformaCopiedText: "Texto copiado",
+    orderProformaCopiedLink: "Enlace copiado",
     orderReceiptTitle: "Comprobante Oficial de Compra",
     orderReceiptSubtitle: "Resumen y comprobante formal de pedido para tus registros.",
     orderReceiptPrintBtn: "Imprimir / Guardar como PDF",
@@ -4598,6 +4626,20 @@ export const translations: Record<Language, Translations> = {
     orderDetailsTitle: "Order Details",
     orderDetailsSubtitle: "Full information, detailed proforma, payment management, and direct communication with the workshop.",
     orderDownloadReceipt: "Purchase receipt",
+    orderProformaReceipt: "Pre-purchase receipt & warranties",
+    orderProformaSectionTitle: "Pre-Purchase Receipt / Proforma (Delivery & Warranties)",
+    orderProformaDeliveryLabel: "Estimated Delivery Date / Window",
+    orderProformaDeliveryPlaceholder: "E.g. 7 to 21 days (or specific date)",
+    orderProformaConditionsLabel: "Additional Conditions (optional)",
+    orderProformaConditionsPlaceholder: "E.g. Includes workshop pre-inspection, suspension setup, etc.",
+    orderProformaViewPdf: "View / Download PDF",
+    orderProformaCopyText: "Copy Text",
+    orderProformaCopyLink: "Copy Link",
+    orderProformaSendEmail: "Send by Email",
+    orderProformaSendingEmail: "Sending...",
+    orderProformaSentSuccess: "Pre-purchase receipt sent by email",
+    orderProformaCopiedText: "Text copied",
+    orderProformaCopiedLink: "Link copied",
     orderReceiptTitle: "Official Purchase Receipt",
     orderReceiptSubtitle: "Formal order summary and purchase proof for your records.",
     orderReceiptPrintBtn: "Print / Save as PDF",

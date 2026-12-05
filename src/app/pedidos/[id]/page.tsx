@@ -763,6 +763,21 @@ export default function OrderDetailPage() {
                     );
                   })()}
 
+                  {/* Pre-Purchase / Proforma Receipt Button (available in COTIZACION and all active states) */}
+                  {order && String(order.status || "").toUpperCase() !== "CANCELLED" && (
+                    <Link
+                      href={`/pedidos/${order.id}/comprobante?type=PROFORMA&lang=${lang}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-50 text-[#1E3A8A] text-xs font-semibold transition-all shadow-2xs group"
+                      title={t.orderProformaReceipt}
+                    >
+                      <Receipt className="w-3.5 h-3.5 text-[#1E3A8A]" />
+                      <span>{t.orderProformaReceipt}</span>
+                      <ExternalLink className="w-2.5 h-2.5 text-blue-400 group-hover:text-[#1E3A8A]" />
+                    </Link>
+                  )}
+
                   {/* Minimalistic Download Receipt Button (ONLY shown after payment has been confirmed!) */}
                   {order && hasAnyConfirmedPayment(order) && (
                     <Link

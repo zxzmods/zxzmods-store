@@ -18,6 +18,11 @@ import {
   isInstallationPaymentConfirmed,
   isServicePaymentConfirmed,
   hasAnyConfirmedPayment,
+  canGenerateProformaReceipt,
+  extractProformaConfig,
+  resolveDeliveryEstimateLabel,
+  getProformaStatusLabel,
+  generateProformaTextSummary,
   ReceiptPaymentType,
   ReceiptOrderData,
 } from "@/lib/orderReceipt";
@@ -38,6 +43,9 @@ import {
   Tag,
   AlertCircle,
   FileCheck2,
+  Copy,
+  Link2,
+  Check,
 } from "lucide-react";
 
 export default function OrderReceiptPage() {
@@ -46,10 +54,12 @@ export default function OrderReceiptPage() {
   const orderId = (params?.id as string) || "";
   const queryLang = searchParams?.get("lang") as "es" | "en" | null;
   const queryType = searchParams?.get("type") as ReceiptPaymentType | null;
+  const claimToken = searchParams?.get("token") || "";
 
   const { lang: appLang, t } = useLanguage();
   const [selectedLang, setSelectedLang] = useState<"es" | "en">(queryLang || appLang || "es");
   const [activeType, setActiveType] = useState<ReceiptPaymentType>(queryType || "ORDER");
+  const [copiedMode, setCopiedMode] = useState<"text" | "link" | null>(null);
 
   const [order, setOrder] = useState<ReceiptOrderData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -60,7 +70,8 @@ export default function OrderReceiptPage() {
   useEffect(() => {
     if (!orderId) return;
     let isMounted = true;
-    fetch(`/api/orders/${orderId}`)
+    const tokenQuery = claimToken ? `?token=${encodeURIComponent(claimToken)}` : "";
+    fetch(`/api/orders/${orderId}${tokenQuery}`)
       .then((res) => res.json())
       .then((data) => {
         if (!isMounted) return;
@@ -83,23 +94,37 @@ export default function OrderReceiptPage() {
     return () => {
       isMounted = false;
     };
-  }, [orderId, isEs]);
+  }, [orderId, isEs, claimToken]);
 
   const orderPaid = useMemo(() => (order ? isOrderPaymentConfirmed(order) : false), [order]);
   const remaining30Paid = useMemo(() => (order ? isRemaining30PaymentConfirmed(order) : false), [order]);
   const installPaid = useMemo(() => (order ? isInstallationPaymentConfirmed(order) : false), [order]);
   const servicePaid = useMemo(() => (order ? isServicePaymentConfirmed(order) : false), [order]);
   const anyPaid = useMemo(() => (order ? hasAnyConfirmedPayment(order) : false), [order]);
+  const canProforma = useMemo(() => (order ? canGenerateProformaReceipt(order) : false), [order]);
   const splitPayment = useMemo(() => (order ? extractSplitPayment(order) : null), [order]);
+  const proformaCfg = useMemo(() => (order ? extractProformaConfig(order) : {}), [order]);
+  const deliveryEstimate = useMemo(
+    () => (order ? resolveDeliveryEstimateLabel(order, selectedLang) : ""),
+    [order, selectedLang]
+  );
 
-  // Adjust activeType if requested type is not paid
+  // Adjust activeType if requested type is not paid — fallback to PROFORMA for active unpaid quotes/orders
   useEffect(() => {
     if (!order) return;
+    if (queryType === "PROFORMA" && canProforma) {
+      setActiveType("PROFORMA");
+      return;
+    }
+    if (!anyPaid && canProforma) {
+      setActiveType("PROFORMA");
+      return;
+    }
     if (activeType === "ORDER" && !orderPaid) {
       if (installPaid) setActiveType("INSTALLATION");
       else if (servicePaid) setActiveType("SERVICE");
     }
-  }, [order, activeType, orderPaid, installPaid, servicePaid]);
+  }, [order, queryType, activeType, orderPaid, installPaid, servicePaid, anyPaid, canProforma]);
 
   const items = useMemo(() => {
     return order ? extractReceiptItems(order) : [];
@@ -177,8 +202,9 @@ export default function OrderReceiptPage() {
     );
   }
 
-  // REQUIREMENT: Payment receipt only shows after payment is confirmed!
-  if (!anyPaid) {
+  // Block only if neither paid NOR eligible for Pre-Purchase / Proforma (e.g. CANCELLED order)
+  const isProformaView = activeType === "PROFORMA";
+  if (!anyPaid && !canProforma) {
     return (
       <div className="min-h-screen bg-neutral-100 flex items-center justify-center p-4 font-sans">
         <div className="bg-white border border-neutral-200 rounded-2xl p-8 sm:p-10 max-w-md w-full text-center space-y-4 shadow-xs">
@@ -250,7 +276,13 @@ export default function OrderReceiptPage() {
   const ivaCost = docsData.installationPaymentIvaCRC !== undefined ? docsData.installationPaymentIvaCRC : Math.round(baseLabor * 0.13);
   const totalInstallAmount = docsData.installationPaymentPaidAmountCRC || (baseLabor + ivaCost);
 
-  if (activeType === "REMAINING_30" && splitPayment) {
+  if (activeType === "PROFORMA") {
+    receiptTitle = isEs
+      ? "COMPROBANTE PREVIO DE COMPRA / COTIZACIÓN FORMAL"
+      : "PRE-PURCHASE RECEIPT / FORMAL QUOTATION";
+    statusBadgeLabel = getProformaStatusLabel(order, selectedLang);
+    displayTotalCRC = splitPayment ? splitPayment.totalOrderCRC : order.totalCRC;
+  } else if (activeType === "REMAINING_30" && splitPayment) {
     receiptTitle = isEs
       ? "COMPROBANTE OFICIAL DE SALDO FINAL (30% — CANCELADO 100%)"
       : "OFFICIAL FINAL 30% BALANCE RECEIPT (100% PAID)";
@@ -292,21 +324,58 @@ export default function OrderReceiptPage() {
 
   const countConfirmedTypes = [orderPaid, remaining30Paid, installPaid, servicePaid].filter(Boolean).length;
 
+  const buildShareUrl = () => {
+    if (typeof window === "undefined") return "";
+    const u = new URL(`/pedidos/${order.id}/comprobante`, window.location.origin);
+    u.searchParams.set("type", activeType);
+    u.searchParams.set("lang", selectedLang);
+    if (claimToken) u.searchParams.set("token", claimToken);
+    return u.toString();
+  };
+
+  const handleCopySummary = async () => {
+    try {
+      const summary = generateProformaTextSummary(order, selectedLang, sellRate, buildShareUrl());
+      await navigator.clipboard.writeText(summary);
+      setCopiedMode("text");
+      setTimeout(() => setCopiedMode(null), 2400);
+    } catch {}
+  };
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(buildShareUrl());
+      setCopiedMode("link");
+      setTimeout(() => setCopiedMode(null), 2400);
+    } catch {}
+  };
+
   return (
     <div className="min-h-screen bg-neutral-100 text-neutral-900 py-4 sm:py-8 px-2 sm:px-4 font-sans antialiased text-xs">
       {/* Top Action Bar (Hidden when printing via CSS @media print) */}
       <div className="max-w-2xl mx-auto mb-3 flex flex-wrap items-center justify-between gap-2.5 no-print">
         <Link
-          href={`/pedidos/${order.id}`}
+          href={claimToken ? `/pedidos/reclamar/${claimToken}` : `/pedidos/${order.id}`}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-neutral-900 transition bg-white border border-neutral-200 px-3 py-1.5 rounded-lg shadow-2xs"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           <span>{isEs ? "Volver a la orden" : "Back to order"}</span>
         </Link>
 
-        {/* Multi-Payment Category Tabs (when order has multiple confirmed payments) */}
-        {countConfirmedTypes > 1 && (
-          <div className="flex items-center bg-white border border-neutral-200 rounded-lg p-0.5 text-[11px] font-bold shadow-2xs">
+        {/* Multi-Payment & Proforma Category Tabs */}
+        {(anyPaid || canProforma) && (countConfirmedTypes >= 1) && (
+          <div className="flex flex-wrap items-center bg-white border border-neutral-200 rounded-lg p-0.5 text-[11px] font-bold shadow-2xs">
+            {canProforma && (
+              <button
+                type="button"
+                onClick={() => setActiveType("PROFORMA")}
+                className={`px-2.5 py-1 rounded transition ${
+                  activeType === "PROFORMA" ? "bg-[#1E3A8A] text-white" : "text-neutral-600 hover:text-neutral-900"
+                }`}
+              >
+                {isEs ? "Previo / Garantías" : "Pre-Purchase"}
+              </button>
+            )}
             {orderPaid && (
               <button
                 type="button"
@@ -351,19 +420,21 @@ export default function OrderReceiptPage() {
                 {isEs ? "Transporte" : "Transport"}
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setActiveType("COMPLETE")}
-              className={`px-2.5 py-1 rounded transition ${
-                activeType === "COMPLETE" ? "bg-neutral-900 text-white" : "text-neutral-600 hover:text-neutral-900"
-              }`}
-            >
-              {isEs ? "Consolidado" : "Consolidated"}
-            </button>
+            {countConfirmedTypes > 1 && (
+              <button
+                type="button"
+                onClick={() => setActiveType("COMPLETE")}
+                className={`px-2.5 py-1 rounded transition ${
+                  activeType === "COMPLETE" ? "bg-neutral-900 text-white" : "text-neutral-600 hover:text-neutral-900"
+                }`}
+              >
+                {isEs ? "Consolidado" : "Consolidated"}
+              </button>
+            )}
           </div>
         )}
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Language Switcher */}
           <div className="flex items-center bg-white border border-neutral-200 rounded-lg p-0.5 text-xs font-semibold shadow-2xs">
             <button
@@ -386,6 +457,42 @@ export default function OrderReceiptPage() {
             </button>
           </div>
 
+          {/* Copy Text Summary Button */}
+          <button
+            type="button"
+            onClick={handleCopySummary}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-neutral-50 text-neutral-800 border border-neutral-200 rounded-lg text-xs font-semibold transition shadow-2xs cursor-pointer"
+          >
+            {copiedMode === "text" ? (
+              <Check className="w-3.5 h-3.5 text-emerald-600" />
+            ) : (
+              <Copy className="w-3.5 h-3.5 text-neutral-500" />
+            )}
+            <span>
+              {copiedMode === "text"
+                ? isEs ? "Copiado" : "Copied"
+                : isEs ? "Copiar Texto" : "Copy Text"}
+            </span>
+          </button>
+
+          {/* Copy Shareable Link Button */}
+          <button
+            type="button"
+            onClick={handleCopyLink}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-neutral-50 text-neutral-800 border border-neutral-200 rounded-lg text-xs font-semibold transition shadow-2xs cursor-pointer"
+          >
+            {copiedMode === "link" ? (
+              <Check className="w-3.5 h-3.5 text-emerald-600" />
+            ) : (
+              <Link2 className="w-3.5 h-3.5 text-neutral-500" />
+            )}
+            <span>
+              {copiedMode === "link"
+                ? isEs ? "Enlace Copiado" : "Link Copied"
+                : isEs ? "Copiar Enlace" : "Copy Link"}
+            </span>
+          </button>
+
           {/* Minimalist Print / PDF Button */}
           <button
             type="button"
@@ -393,7 +500,7 @@ export default function OrderReceiptPage() {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>{isEs ? "Imprimir" : "Print"}</span>
+            <span>{isEs ? "Imprimir / PDF" : "Print / PDF"}</span>
           </button>
         </div>
       </div>
@@ -419,7 +526,11 @@ export default function OrderReceiptPage() {
           </div>
 
           <div className="text-left sm:text-right sm:self-start shrink-0">
-            <span className="inline-block px-2 py-0.5 rounded text-[9px] font-bold tracking-wider uppercase bg-emerald-50 text-emerald-800 border border-emerald-200 mb-1">
+            <span className={`inline-block px-2 py-0.5 rounded text-[9px] font-bold tracking-wider uppercase border mb-1 ${
+              isProformaView
+                ? "bg-blue-50 text-[#1E3A8A] border-blue-200"
+                : "bg-emerald-50 text-emerald-800 border-emerald-200"
+            }`}>
               {statusBadgeLabel}
             </span>
             <div className="text-xs sm:text-sm font-extrabold font-mono text-neutral-900">
@@ -459,18 +570,26 @@ export default function OrderReceiptPage() {
 
           <div className="p-3 sm:p-4 space-y-1 text-[11px]">
             <h4 className="text-[9px] font-black uppercase tracking-wider text-neutral-400 mb-1">
-              {isEs ? "Detalles del Pago & Entrega" : "Payment & Delivery Info"}
+              {isProformaView
+                ? (isEs ? "Detalles de Cotización & Entrega" : "Quotation & Delivery Info")
+                : (isEs ? "Detalles del Pago & Entrega" : "Payment & Delivery Info")}
             </h4>
             <div>
               <span className="text-neutral-500">{isEs ? "Estado: " : "Status: "}</span>
-              <span className="font-bold text-emerald-700">{statusBadgeLabel}</span>
+              <span className={`font-bold ${isProformaView ? "text-[#1E3A8A]" : "text-emerald-700"}`}>{statusBadgeLabel}</span>
             </div>
-            {splitPayment && (
+            <div>
+              <span className="text-neutral-500">{isEs ? "Plan de Pago: " : "Payment Plan: "}</span>
+              <span className="font-bold text-neutral-900">
+                {splitPayment
+                  ? (isEs ? "Adelanto 70% / Saldo 30%" : "70% Upfront / 30% Balance")
+                  : (isEs ? "Pago Único 100%" : "Single 100% Payment")}
+              </span>
+            </div>
+            {isProformaView && (
               <div>
-                <span className="text-neutral-500">{isEs ? "Plan de Pago: " : "Payment Plan: "}</span>
-                <span className="font-bold text-neutral-900">
-                  {isEs ? "Adelanto 70% / Saldo 30%" : "70% Upfront / 30% Balance"}
-                </span>
+                <span className="text-neutral-500">{isEs ? "Entrega Estimada: " : "Estimated Delivery: "}</span>
+                <span className="font-bold text-neutral-900">{deliveryEstimate}</span>
               </div>
             )}
             <div>
@@ -501,7 +620,9 @@ export default function OrderReceiptPage() {
         {/* Itemized Table */}
         <div className="p-3 sm:p-4">
           <h4 className="text-[10px] font-extrabold uppercase tracking-wider text-neutral-700 mb-2">
-            {isEs ? "Detalle del Pago y Conceptos Acreditados" : "Breakdown of Paid & Confirmed Items"}
+            {isProformaView
+              ? (isEs ? "Detalle de Artículos Cotizados" : "Breakdown of Quoted Items")
+              : (isEs ? "Detalle del Pago y Conceptos Acreditados" : "Breakdown of Paid & Confirmed Items")}
           </h4>
           <div className="overflow-x-auto">
             <table className="w-full text-[11px] text-left border-collapse">
@@ -620,16 +741,22 @@ export default function OrderReceiptPage() {
                   <span>{isEs ? "Subtotal de Partes:" : "Parts Subtotal:"}</span>
                   <span className="font-semibold text-neutral-800">{formatPrice(order.partsSubtotalCRC || order.totalCRC)}</span>
                 </div>
-                {activeType === "COMPLETE" && (order.laborSubtotalCRC || 0) > 0 && (
+                {(activeType === "COMPLETE" || isProformaView) && (order.laborSubtotalCRC || 0) > 0 && (
                   <div className="flex justify-between">
                     <span>{isEs ? "Subtotal de Mano de Obra:" : "Labor Subtotal:"}</span>
                     <span className="font-semibold text-neutral-800">{formatPrice(order.laborSubtotalCRC)}</span>
                   </div>
                 )}
-                {activeType === "COMPLETE" && (order.shippingCostCRC || 0) > 0 && (
+                {(activeType === "COMPLETE" || isProformaView) && (order.shippingCostCRC || 0) > 0 && (
                   <div className="flex justify-between">
                     <span>{isEs ? "Logística / Envío:" : "Shipping:"}</span>
                     <span className="font-semibold text-neutral-800">{formatPrice(order.shippingCostCRC || 0)}</span>
+                  </div>
+                )}
+                {isProformaView && (order.pickupCostCRC || 0) > 0 && (
+                  <div className="flex justify-between">
+                    <span>{isEs ? "Transporte UTV:" : "UTV Transport:"}</span>
+                    <span className="font-semibold text-neutral-800">{formatPrice(order.pickupCostCRC || 0)}</span>
                   </div>
                 )}
                 {(order.discountCRC || 0) > 0 && (
@@ -677,7 +804,9 @@ export default function OrderReceiptPage() {
 
             <div className="flex justify-between text-xs sm:text-sm font-black text-neutral-900 border-t-2 border-neutral-900 pt-2 mt-1">
               <span>
-                {splitPayment && activeType === "ORDER"
+                {isProformaView
+                  ? isEs ? "TOTAL COTIZADO (100%):" : "QUOTED TOTAL (100%):"
+                  : splitPayment && activeType === "ORDER"
                   ? isEs ? "ADELANTO PAGADO (70%):" : "DEPOSIT PAID (70%):"
                   : splitPayment && activeType === "REMAINING_30"
                   ? isEs ? "SALDO 30% PAGADO:" : "30% BALANCE PAID:"
@@ -688,6 +817,26 @@ export default function OrderReceiptPage() {
             <div className="text-[10px] text-neutral-500 text-right font-medium">
               {secondaryPrice(displayTotalCRC)}
             </div>
+            {isProformaView && splitPayment && (
+              <div className="mt-2 p-2.5 rounded-lg border bg-slate-50 border-slate-200 text-slate-900 text-[10px] space-y-1">
+                <div className="text-[9px] font-black uppercase tracking-wider text-[#1E3A8A]">
+                  {isEs ? "Modalidad Seleccionada: Plan 70% / 30%" : "Selected Payment Plan: 70% / 30% Split"}
+                </div>
+                <div className="flex justify-between font-bold">
+                  <span>{isEs ? "Adelanto Inicial (70%):" : "Initial Deposit (70%):"}</span>
+                  <span className="font-mono">{formatPrice(splitPayment.initial70AmountCRC)}</span>
+                </div>
+                <div className="flex justify-between font-bold">
+                  <span>{isEs ? "Saldo Restante (30%):" : "Remaining Balance (30%):"}</span>
+                  <span className="font-mono">{formatPrice(splitPayment.remaining30AmountCRC)}</span>
+                </div>
+              </div>
+            )}
+            {isProformaView && !splitPayment && (
+              <div className="mt-1 text-[9.5px] text-neutral-500 text-right">
+                {isEs ? "Modalidad de pago: Pago único 100% (IVA incluido)" : "Payment plan: Single 100% payment (VAT included)"}
+              </div>
+            )}
             {splitPayment && activeType === "ORDER" && (
               <div className={`mt-2 p-2 rounded-lg border text-[10px] ${remaining30Paid ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-amber-50 border-amber-200 text-amber-900"}`}>
                 <div className="flex justify-between font-bold">
@@ -710,35 +859,73 @@ export default function OrderReceiptPage() {
         </div>
 
         {/* Terms, Warranties & Conditions (Amazon Style Clean Box) */}
-        <div className="mx-3 sm:mx-4 mb-3 p-2.5 sm:p-3 bg-neutral-50 border border-neutral-200 rounded-lg text-[9.5px] text-neutral-600 space-y-1 leading-snug">
-          <h5 className="font-black text-neutral-900 uppercase tracking-wide text-[9.5px]">
-            {isEs ? "TÉRMINOS, GARANTÍAS Y CONDICIONES GENERALES" : "TERMS & CONDITIONS"}
-          </h5>
-          <div>
-            <strong className="text-neutral-800">{isEs ? "1. Garantía Oficial ZxZ: " : "1. Official Warranty: "}</strong>
-            {isEs
-              ? "90 días en partes bolt-on y accesorios eléctricos; 60 días en mano de obra mecánica; soporte de por vida en software ECU ZxZ."
-              : "90 days on bolt-on & electrical parts; 60 days workshop labor; lifetime support on ZxZ ECU software."}
+        {isProformaView ? (
+          <div className="mx-3 sm:mx-4 mb-3 p-3 sm:p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-[10px] text-slate-700 space-y-1.5 leading-snug">
+            <h5 className="font-black text-slate-900 uppercase tracking-wide text-[10px]">
+              {isEs ? "CONFIRMACIÓN DE ENTREGA, GARANTÍAS Y CONDICIONES" : "DELIVERY CONFIRMATION, WARRANTIES & CONDITIONS"}
+            </h5>
+            <div>
+              <strong className="text-slate-900">{isEs ? "1. Plazo de Entrega & Garantía de Puntualidad: " : "1. Delivery Time & Punctuality Guarantee: "}</strong>
+              {isEs
+                ? `Tiempo / fecha estimada de entrega: ${deliveryEstimate}. Si el tiempo de entrega excede los 28 días, se emitirá un descuento compensatorio.`
+                : `Estimated delivery time / date: ${deliveryEstimate}. If delivery time exceeds 28 days, a compensatory discount will be issued.`}
+            </div>
+            <div>
+              <strong className="text-slate-900">{isEs ? "2. Garantía de Productos (1 Año): " : "2. Product Warranty (1 Year): "}</strong>
+              {isEs
+                ? "Todos los productos cuentan con 1 año de garantía contra defectos de fabricación."
+                : "All products include a 1-year warranty against manufacturing defects."}
+            </div>
+            <div>
+              <strong className="text-slate-900">{isEs ? "3. Garantía de Instalación (3 Meses): " : "3. Installation Warranty (3 Months): "}</strong>
+              {isEs
+                ? "3 meses de garantía en mano de obra e instalación realizada en el taller ZxZ Mods."
+                : "3-month warranty on labor and installation performed by ZxZ Mods workshop."}
+            </div>
+            <div>
+              <strong className="text-slate-900">{isEs ? "4. Condiciones Comerciales y Validez: " : "4. Commercial Terms & Validity: "}</strong>
+              {isEs
+                ? "Precios con IVA (13%) incluido. Cotización válida por 5 días hábiles. Los pedidos de importación especial no son reembolsables una vez ordenados al proveedor."
+                : "Prices include 13% VAT. Quotation valid for 5 business days. Special import orders are non-refundable once placed with the supplier."}
+            </div>
+            {proformaCfg.customConditions && proformaCfg.customConditions.trim() && (
+              <div className="pt-1.5 mt-1 border-t border-dashed border-slate-300 whitespace-pre-line">
+                <strong className="text-slate-900">{isEs ? "5. Condiciones Adicionales Acordadas: " : "5. Additional Agreed Conditions: "}</strong>
+                {proformaCfg.customConditions.trim()}
+              </div>
+            )}
           </div>
-          <div>
-            <strong className="text-neutral-800">{isEs ? "2. Tiempos de Entrega & Importación: " : "2. Delivery & Import Times: "}</strong>
-            {isEs
-              ? "Repuestos importación EE.UU.: 7 a 12 días hábiles en taller central. Inventario local: entrega inmediata coordinada."
-              : "US imports: 7 to 12 business days. Local stock: immediate coordinated delivery or installation."}
+        ) : (
+          <div className="mx-3 sm:mx-4 mb-3 p-2.5 sm:p-3 bg-neutral-50 border border-neutral-200 rounded-lg text-[9.5px] text-neutral-600 space-y-1 leading-snug">
+            <h5 className="font-black text-neutral-900 uppercase tracking-wide text-[9.5px]">
+              {isEs ? "TÉRMINOS, GARANTÍAS Y CONDICIONES GENERALES" : "TERMS & CONDITIONS"}
+            </h5>
+            <div>
+              <strong className="text-neutral-800">{isEs ? "1. Garantía Oficial ZxZ: " : "1. Official Warranty: "}</strong>
+              {isEs
+                ? "1 año de garantía en productos contra defectos de fabricación y 3 meses en mano de obra e instalación en taller ZxZ Mods; soporte de por vida en software ECU ZxZ."
+                : "1-year warranty on products against manufacturing defects and 3 months on ZxZ Mods workshop installation/labor; lifetime support on ZxZ ECU software."}
+            </div>
+            <div>
+              <strong className="text-neutral-800">{isEs ? "2. Tiempos de Entrega & Importación: " : "2. Delivery & Import Times: "}</strong>
+              {isEs
+                ? `Entrega estimada: ${deliveryEstimate}. Si el tiempo de entrega excede los 28 días, se emitirá un descuento compensatorio.`
+                : `Estimated delivery: ${deliveryEstimate}. If delivery time exceeds 28 days, a compensatory discount will be issued.`}
+            </div>
+            <div>
+              <strong className="text-neutral-800">{isEs ? "3. Atención al Cliente y Facturación: " : "3. Customer Support & Billing: "}</strong>
+              {isEs
+                ? `Consultas a ventas@zxzmods.com o WhatsApp al ${COMPANY_CONFIG.contact.phone}. Ubicación: ${COMPANY_CONFIG.location.addressEs}.`
+                : `Queries to ventas@zxzmods.com or WhatsApp at ${COMPANY_CONFIG.contact.phone}. Workshop located at ${COMPANY_CONFIG.location.addressEn}.`}
+            </div>
+            <div>
+              <strong className="text-neutral-800">{isEs ? "4. Política de No Devoluciones: " : "4. No Return Policy: "}</strong>
+              {isEs
+                ? "Todas las ventas son finales. No se aceptan devoluciones en componentes eléctricos, repuestos instalados ni órdenes especiales de importación una vez confirmados o entregados. Cobertura estricta bajo garantía por defectos de fábrica."
+                : "All sales are final. No returns on electrical components, installed parts, or direct import orders once confirmed or delivered. Strictly covered by warranty for manufacturing defects."}
+            </div>
           </div>
-          <div>
-            <strong className="text-neutral-800">{isEs ? "3. Atención al Cliente y Facturación: " : "3. Customer Support & Billing: "}</strong>
-            {isEs
-              ? `Consultas a ventas@zxzmods.com o WhatsApp al ${COMPANY_CONFIG.contact.phone}. Ubicación: ${COMPANY_CONFIG.location.addressEs}.`
-              : `Queries to ventas@zxzmods.com or WhatsApp at ${COMPANY_CONFIG.contact.phone}. Workshop located at ${COMPANY_CONFIG.location.addressEn}.`}
-          </div>
-          <div>
-            <strong className="text-neutral-800">{isEs ? "4. Política de No Devoluciones: " : "4. No Return Policy: "}</strong>
-            {isEs
-              ? "Todas las ventas son finales. No se aceptan devoluciones en componentes eléctricos, repuestos instalados ni órdenes especiales de importación una vez confirmados o entregados. Cobertura estricta bajo garantía por defectos de fábrica."
-              : "All sales are final. No returns on electrical components, installed parts, or direct import orders once confirmed or delivered. Strictly covered by warranty for manufacturing defects."}
-          </div>
-        </div>
+        )}
 
         {/* Footer */}
         <div className="p-3 border-t border-neutral-200 text-center text-[10px] text-neutral-500 space-y-0.5 bg-white">
@@ -746,9 +933,13 @@ export default function OrderReceiptPage() {
             {isEs ? "¡Gracias por confiar en ZxZ Mods Costa Rica!" : "Thank you for shopping with ZxZ Mods Costa Rica!"}
           </p>
           <p className="text-[9.5px] text-neutral-400">
-            {isEs
-              ? "Este documento constituye un comprobante formal de pago generado automáticamente para registros del cliente."
-              : "This document serves as a formal payment receipt generated automatically for customer records."}
+            {isProformaView
+              ? (isEs
+                  ? "Comprobante previo de compra y confirmación de garantías y condiciones. No constituye recibo de pago hasta la confirmación de fondos."
+                  : "Pre-purchase receipt confirming delivery estimate, warranties, and terms. Does not constitute a payment receipt until funds are verified.")
+              : (isEs
+                  ? "Este documento constituye un comprobante formal de pago generado automáticamente para registros del cliente."
+                  : "This document serves as a formal payment receipt generated automatically for customer records.")}
           </p>
           <div className="pt-1 flex items-center justify-center gap-2 text-[9.5px] font-semibold text-neutral-600">
             <span>{isEs ? "Soporte:" : "Support:"} {COMPANY_CONFIG.contact.phone}</span>
