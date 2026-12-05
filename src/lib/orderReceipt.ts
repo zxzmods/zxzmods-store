@@ -70,10 +70,20 @@ export interface ReceiptOrderData {
 
 export type ReceiptPaymentType = "PROFORMA" | "ORDER" | "REMAINING_30" | "INSTALLATION" | "SERVICE" | "COMPLETE";
 
+export interface ReceiptCompanyInfo {
+  legalName?: string | null;
+  cedulaJuridica?: string | null;
+  phone?: string | null;
+  addressEs?: string | null;
+  addressEn?: string | null;
+  googleMapsLink?: string | null;
+}
+
 export interface GenerateReceiptOptions {
   isEmail?: boolean;
   receiptType?: ReceiptPaymentType;
   sellRate?: number;
+  companyInfo?: ReceiptCompanyInfo;
 }
 
 /**
@@ -391,6 +401,13 @@ export function generateReceiptHtml(
   const isEmail = options.isEmail === true;
   const requestedType = options.receiptType || "ORDER";
   const isProforma = requestedType === "PROFORMA";
+
+  const companyLegalName = (options.companyInfo?.legalName || COMPANY_CONFIG.legalName || "").trim();
+  const companyCedula = (options.companyInfo?.cedulaJuridica ?? COMPANY_CONFIG.cedulaJuridica ?? "").trim();
+  const companyPhone = (options.companyInfo?.phone || COMPANY_CONFIG.contact.phone || "").trim();
+  const companyAddressEs = (options.companyInfo?.addressEs || COMPANY_CONFIG.location.addressEs || "").trim();
+  const companyAddressEn = (options.companyInfo?.addressEn || COMPANY_CONFIG.location.addressEn || "").trim();
+  const companyMapsLink = (options.companyInfo?.googleMapsLink || COMPANY_CONFIG.location.googleMapsLink || "").trim();
 
   const orderPaid = isOrderPaymentConfirmed(order);
   const remaining30Paid = isRemaining30PaymentConfirmed(order);
@@ -1152,9 +1169,9 @@ export function generateReceiptHtml(
     <div class="receipt-header">
       <div>
         <h1 class="brand-title">ZXZ <span>MODS</span> COSTA RICA</h1>
-        <p class="brand-subtitle">ZxZ Mods${COMPANY_CONFIG.cedulaJuridica ? ` • Cédula: ${COMPANY_CONFIG.cedulaJuridica}` : ""} <span style="font-size: 8.5px; opacity: 0.85;">(${COMPANY_CONFIG.legalName})</span> • ${isEs ? "Centro Técnico Especializado" : "Specialized Performance Center"}</p>
-        <p class="brand-subtitle">${isEs ? COMPANY_CONFIG.location.addressEs : COMPANY_CONFIG.location.addressEn}</p>
-        <p class="brand-subtitle">${isEs ? "Email Oficial:" : "Official Email:"} ventas@zxzmods.com • ${isEs ? "Tel / WhatsApp:" : "Phone / WhatsApp:"} ${COMPANY_CONFIG.contact.phone}</p>
+        <p class="brand-subtitle">ZxZ Mods${companyCedula ? ` • Cédula: ${escapeReceiptHtml(companyCedula)}` : ""}${companyLegalName ? ` <span style="font-size: 8.5px; opacity: 0.85;">(${escapeReceiptHtml(companyLegalName)})</span>` : ""}</p>
+        <p class="brand-subtitle">${escapeReceiptHtml(isEs ? companyAddressEs : companyAddressEn)}</p>
+        <p class="brand-subtitle">${isEs ? "Email Oficial:" : "Official Email:"} ventas@zxzmods.com • ${isEs ? "Tel / WhatsApp:" : "Phone / WhatsApp:"} ${escapeReceiptHtml(companyPhone)}</p>
       </div>
       <div class="receipt-meta">
         <span class="receipt-badge" style="${isProforma ? "background: #eff6ff; color: #1e3a8a; border-color: #bfdbfe;" : ""}">${paymentStatusLabel}</span>
@@ -1258,7 +1275,7 @@ export function generateReceiptHtml(
       </div>
       <div class="terms-item">
         <strong>${isEs ? "3. Atención al Cliente y Facturación:" : "3. Customer Support & Billing:"}</strong>
-        ${isEs ? `Consultas a ventas@zxzmods.com o WhatsApp al ${COMPANY_CONFIG.contact.phone}. Ubicación: ${COMPANY_CONFIG.location.addressEs}.` : `Questions to ventas@zxzmods.com or WhatsApp at ${COMPANY_CONFIG.contact.phone}. Located at ${COMPANY_CONFIG.location.addressEn}.`}
+        ${isEs ? `Consultas a ventas@zxzmods.com o WhatsApp al ${escapeReceiptHtml(companyPhone)}. Ubicación: ${escapeReceiptHtml(companyAddressEs)}.` : `Questions to ventas@zxzmods.com or WhatsApp at ${escapeReceiptHtml(companyPhone)}. Located at ${escapeReceiptHtml(companyAddressEn)}.`}
       </div>
       <div class="terms-item">
         <strong>${isEs ? "4. Política de No Devoluciones:" : "4. No Return Policy:"}</strong>
@@ -1280,13 +1297,13 @@ export function generateReceiptHtml(
               : "Formal payment receipt generated automatically for customer records.")}
       </div>
       <div style="margin-top: 4px; color: #4b5563;">
-        <span>${isEs ? "Soporte:" : "Support:"} <strong>${COMPANY_CONFIG.contact.phone}</strong></span>
+        <span>${isEs ? "Soporte:" : "Support:"} <strong>${escapeReceiptHtml(companyPhone)}</strong></span>
         •
         <a href="${COMPANY_CONFIG.contact.social.facebook}" target="_blank" rel="noopener noreferrer" style="color: #4b5563; text-decoration: none; margin: 0 4px; font-weight: 600;">Facebook</a>
         •
         <a href="${COMPANY_CONFIG.contact.social.instagram}" target="_blank" rel="noopener noreferrer" style="color: #4b5563; text-decoration: none; margin: 0 4px; font-weight: 600;">Instagram</a>
         •
-        <a href="${COMPANY_CONFIG.location.googleMapsLink}" target="_blank" rel="noopener noreferrer" style="color: #4b5563; text-decoration: none; margin: 0 4px; font-weight: 600;">Google Maps</a>
+        <a href="${companyMapsLink}" target="_blank" rel="noopener noreferrer" style="color: #4b5563; text-decoration: none; margin: 0 4px; font-weight: 600;">Google Maps</a>
       </div>
     </div>
   </div>

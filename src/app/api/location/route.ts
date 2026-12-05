@@ -21,7 +21,9 @@ export async function GET() {
       workshop.phone,
       workshop.whatsapp,
       workshop.addressEs,
-      workshop.addressEn
+      workshop.addressEn,
+      workshop.legalName,
+      workshop.cedulaJuridica
     );
 
     const hours = JSON.parse(workshop.hoursJson || "{}");
@@ -35,10 +37,7 @@ export async function GET() {
         wazeLink,
       },
     });
-    response.headers.set(
-      "Cache-Control",
-      "public, s-maxage=300, stale-while-revalidate=600"
-    );
+    response.headers.set("Cache-Control", "no-store, max-age=0");
     return response;
   } catch (error) {
     console.error("Error fetching location data:", error);

@@ -6,8 +6,8 @@
 
 export let GLOBAL_MASTER_PHONE = "+506 7033-2560";
 export let GLOBAL_MASTER_WHATSAPP = "+50670332560";
-export let GLOBAL_LEGAL_NAME = "Tecnicas de Redes Y Sistemas A&V";
-export let GLOBAL_CEDULA_JURIDICA = "3-101-436132";
+export let GLOBAL_LEGAL_NAME = "Tecnicas de Redes A Y M";
+export let GLOBAL_CEDULA_JURIDICA = "3-101-279737";
 
 export function formatWhatsappDigits(rawPhone: string): string {
   const digits = String(rawPhone || GLOBAL_MASTER_PHONE).replace(/[^0-9]/g, "");

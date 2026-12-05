@@ -243,20 +243,41 @@ export async function sendOrderReceiptEmail({
   const isEs = lang === "es";
   const smtpFrom = process.env.SMTP_FROM_SALES || '"ZxZ Mods Costa Rica" <ventas@zxzmods.com>';
 
-  // Ensure latest legal name and cedula juridica from DB
+  // Ensure latest legal name, cedula juridica, address, and phone directly from DB
+  let companyInfo: {
+    legalName?: string | null;
+    cedulaJuridica?: string | null;
+    phone?: string | null;
+    addressEs?: string | null;
+    addressEn?: string | null;
+    googleMapsLink?: string | null;
+  } | undefined;
   try {
     const { prisma } = await import("@/lib/prisma");
-    const { COMPANY_CONFIG } = await import("@/config/company");
+    const { COMPANY_CONFIG, setGlobalMasterPhone } = await import("@/config/company");
     const workshop = await prisma.workshopInfo.findUnique({
       where: { id: "zxz-hq" },
     });
     if (workshop) {
-      if (workshop.legalName) COMPANY_CONFIG.legalName = workshop.legalName;
-      if (workshop.cedulaJuridica !== undefined && workshop.cedulaJuridica !== null) {
-        COMPANY_CONFIG.cedulaJuridica = workshop.cedulaJuridica;
+      setGlobalMasterPhone(
+        workshop.phone,
+        workshop.whatsapp,
+        workshop.addressEs,
+        workshop.addressEn,
+        workshop.legalName,
+        workshop.cedulaJuridica
+      );
+      if (workshop.googleMapsLink) {
+        COMPANY_CONFIG.location.googleMapsLink = workshop.googleMapsLink;
       }
-      if (workshop.phone) COMPANY_CONFIG.contact.phone = workshop.phone;
-      if (workshop.whatsapp) COMPANY_CONFIG.contact.whatsapp = workshop.whatsapp;
+      companyInfo = {
+        legalName: workshop.legalName,
+        cedulaJuridica: workshop.cedulaJuridica,
+        phone: workshop.phone,
+        addressEs: workshop.addressEs,
+        addressEn: workshop.addressEn,
+        googleMapsLink: workshop.googleMapsLink,
+      };
     }
   } catch {}
 
@@ -292,7 +313,7 @@ export async function sendOrderReceiptEmail({
       : `ZxZ Mods Purchase Receipt #${order.orderNumber}`;
   }
 
-  const html = generateReceiptHtml(order, lang, { isEmail: true, receiptType });
+  const html = generateReceiptHtml(order, lang, { isEmail: true, receiptType, companyInfo });
 
   return sendEmailSafely({
     from: smtpFrom,

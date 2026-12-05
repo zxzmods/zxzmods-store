@@ -132,6 +132,14 @@ export default function OrderReceiptPage() {
 
   const currency = String(order?.paidCurrency || "CRC").toUpperCase() === "USD" ? "USD" : "CRC";
   const [sellRate, setSellRate] = useState<number>(455.21);
+  const [companyInfo, setCompanyInfo] = useState({
+    legalName: COMPANY_CONFIG.legalName,
+    cedulaJuridica: COMPANY_CONFIG.cedulaJuridica,
+    phone: COMPANY_CONFIG.contact.phone,
+    addressEs: COMPANY_CONFIG.location.addressEs,
+    addressEn: COMPANY_CONFIG.location.addressEn,
+    googleMapsLink: COMPANY_CONFIG.location.googleMapsLink,
+  });
 
   useEffect(() => {
     let mounted = true;
@@ -143,6 +151,26 @@ export default function OrderReceiptPage() {
         }
       })
       .catch(() => {});
+
+    fetch("/api/location", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((res) => {
+        if (!mounted || !res?.success || !res?.data) return;
+        const w = res.data;
+        setCompanyInfo((prev) => ({
+          legalName: w.legalName ? String(w.legalName).trim() : prev.legalName,
+          cedulaJuridica:
+            w.cedulaJuridica !== undefined && w.cedulaJuridica !== null
+              ? String(w.cedulaJuridica).trim()
+              : prev.cedulaJuridica,
+          phone: w.phone ? String(w.phone).trim() : prev.phone,
+          addressEs: w.addressEs ? String(w.addressEs).trim() : prev.addressEs,
+          addressEn: w.addressEn ? String(w.addressEn).trim() : prev.addressEn,
+          googleMapsLink: w.googleMapsLink ? String(w.googleMapsLink).trim() : prev.googleMapsLink,
+        }));
+      })
+      .catch(() => {});
+
     return () => {
       mounted = false;
     };
@@ -515,13 +543,16 @@ export default function OrderReceiptPage() {
             </h1>
             <p className="text-[11px] text-neutral-500 font-medium mt-0.5">
               ZxZ Mods
-              {COMPANY_CONFIG.cedulaJuridica ? ` • Cédula: ${COMPANY_CONFIG.cedulaJuridica}` : ""} <span className="text-[9.5px] text-neutral-400">({COMPANY_CONFIG.legalName})</span> • {isEs ? "Centro Técnico Especializado" : "Specialized Performance Center"}
+              {companyInfo.cedulaJuridica ? ` • Cédula: ${companyInfo.cedulaJuridica}` : ""}
+              {companyInfo.legalName ? (
+                <> <span className="text-[9.5px] text-neutral-400">({companyInfo.legalName})</span></>
+              ) : null}
             </p>
             <p className="text-[10px] text-neutral-500">
-              {isEs ? COMPANY_CONFIG.location.addressEs : COMPANY_CONFIG.location.addressEn}
+              {isEs ? companyInfo.addressEs : companyInfo.addressEn}
             </p>
             <p className="text-[10px] text-neutral-500">
-              {isEs ? "Email Oficial:" : "Official Email:"} ventas@zxzmods.com • {isEs ? "Tel / WhatsApp:" : "Phone / WhatsApp:"} {COMPANY_CONFIG.contact.phone}
+              {isEs ? "Email Oficial:" : "Official Email:"} ventas@zxzmods.com • {isEs ? "Tel / WhatsApp:" : "Phone / WhatsApp:"} {companyInfo.phone}
             </p>
           </div>
 
@@ -915,8 +946,8 @@ export default function OrderReceiptPage() {
             <div>
               <strong className="text-neutral-800">{isEs ? "3. Atención al Cliente y Facturación: " : "3. Customer Support & Billing: "}</strong>
               {isEs
-                ? `Consultas a ventas@zxzmods.com o WhatsApp al ${COMPANY_CONFIG.contact.phone}. Ubicación: ${COMPANY_CONFIG.location.addressEs}.`
-                : `Queries to ventas@zxzmods.com or WhatsApp at ${COMPANY_CONFIG.contact.phone}. Workshop located at ${COMPANY_CONFIG.location.addressEn}.`}
+                ? `Consultas a ventas@zxzmods.com o WhatsApp al ${companyInfo.phone}. Ubicación: ${companyInfo.addressEs}.`
+                : `Queries to ventas@zxzmods.com or WhatsApp at ${companyInfo.phone}. Workshop located at ${companyInfo.addressEn}.`}
             </div>
             <div>
               <strong className="text-neutral-800">{isEs ? "4. Política de No Devoluciones: " : "4. No Return Policy: "}</strong>
@@ -942,7 +973,7 @@ export default function OrderReceiptPage() {
                   : "This document serves as a formal payment receipt generated automatically for customer records.")}
           </p>
           <div className="pt-1 flex items-center justify-center gap-2 text-[9.5px] font-semibold text-neutral-600">
-            <span>{isEs ? "Soporte:" : "Support:"} {COMPANY_CONFIG.contact.phone}</span>
+            <span>{isEs ? "Soporte:" : "Support:"} {companyInfo.phone}</span>
             <span>•</span>
             <a
               href={COMPANY_CONFIG.contact.social.facebook}
@@ -963,7 +994,7 @@ export default function OrderReceiptPage() {
             </a>
             <span>•</span>
             <a
-              href={COMPANY_CONFIG.location.googleMapsLink}
+              href={companyInfo.googleMapsLink}
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-neutral-900 transition underline-offset-2 hover:underline"
