@@ -8,6 +8,7 @@ import {
   runDailySupplierPriceCheck,
   PriceDecreaseResolutionAction,
 } from "@/lib/supplierPriceSync";
+import { isManualPriceSupplier } from "@/lib/dealerBrands";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -19,7 +20,7 @@ export async function GET() {
   try {
     await ensureSupplierPriceDecreaseTable();
 
-    const [pendingAlerts, resolvedAlerts, lastRunLog, recentAutoIncreases] = await Promise.all([
+    const [rawPendingAlerts, resolvedAlerts, lastRunLog, recentAutoIncreases] = await Promise.all([
       prisma.supplierPriceDecrease.findMany({
         where: { status: "PENDING" },
         orderBy: { detectedAt: "desc" },
@@ -39,6 +40,39 @@ export async function GET() {
         take: 25,
       }),
     ]);
+
+    // Auto-dismiss any stale PENDING alerts for excluded manual-price brands (EVP, AJK)
+    // or tiny sub-1.5% / <$2 FX jitter alerts
+    const staleAlertIds: string[] = [];
+    const pendingAlerts = rawPendingAlerts.filter((a) => {
+      const isExcluded = isManualPriceSupplier({
+        supplierUrl: a.supplierUrl,
+        brandName: a.brandName,
+      });
+      const usdDiff = Math.abs((Number(a.newPPriceD) || 0) - (Number(a.oldPPriceD) || 0));
+      const oldP = Number(a.oldPPriceD) || 0;
+      const pctDiff = oldP > 0 ? usdDiff / oldP : 0;
+      const isTinyNoise = usdDiff < 0.5 || (usdDiff < 2.0 && pctDiff < 0.015);
+      if (isExcluded || isTinyNoise) {
+        staleAlertIds.push(a.id);
+        return false;
+      }
+      return true;
+    });
+
+    if (staleAlertIds.length > 0) {
+      await prisma.supplierPriceDecrease
+        .updateMany({
+          where: { id: { in: staleAlertIds }, status: "PENDING" },
+          data: {
+            status: "DISMISSED",
+            resolutionType: "DISMISSED",
+            resolvedBy: "SYSTEM_AUTO_FILTER",
+            resolvedAt: new Date(),
+          },
+        })
+        .catch(() => {});
+    }
 
     let lastRunSummary: any = null;
     if (lastRunLog) {

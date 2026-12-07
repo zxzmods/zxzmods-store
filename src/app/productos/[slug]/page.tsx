@@ -342,6 +342,11 @@ export default function ProductDetailPage() {
   const [product, setProduct] = useState<ProductItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [brokenImageUrls, setBrokenImageUrls] = useState<string[]>([]);
+
+  useEffect(() => {
+    setBrokenImageUrls([]);
+  }, [product?.id]);
   const [selectedImageOverride, setSelectedImageOverride] = useState<string | null>(null);
   const [activeAudioIndex, setActiveAudioIndex] = useState(0);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
@@ -1060,8 +1065,9 @@ export default function ProductDetailPage() {
         if (s && !list.includes(s)) list.push(s);
       });
     }
-    return list.length > 0 ? list : ["/images/logo.png"];
-  }, [product, selectedParametersList, dualResolution.effectiveImages]);
+    const filtered = list.filter((u) => !brokenImageUrls.includes(u));
+    return filtered.length > 0 ? filtered : ["/images/logo.png"];
+  }, [product, selectedParametersList, dualResolution.effectiveImages, brokenImageUrls]);
 
   // Option-specific image for visualization (e.g. orange, black, blue charge tube)
   const activeOptionImage = useMemo(() => {
@@ -1481,6 +1487,17 @@ export default function ProductDetailPage() {
                     fill
                     priority
                     className="object-contain p-4 group-hover:scale-105 transition-transform duration-500"
+                    onError={() => {
+                      if (displayImageUrl && displayImageUrl !== "/images/logo.png") {
+                        setBrokenImageUrls((prev) =>
+                          prev.includes(displayImageUrl) ? prev : [...prev, displayImageUrl]
+                        );
+                        if (selectedImageOverride === displayImageUrl) {
+                          setSelectedImageOverride(null);
+                        }
+                        setActiveImageIndex(0);
+                      }
+                    }}
                   />
 
                   {/* Enlarge Hint Badge */}

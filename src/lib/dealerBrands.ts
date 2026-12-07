@@ -99,8 +99,9 @@ function extractRootDomain(rawUrl?: string | null): string | null {
 
 /**
  * Identifies suppliers whose B2B dealer portal pricing must be entered manually by staff
- * (e.g. EVP / Evolution Powersports, whose dealers.evopowersports.com portal uses private
- * account-tier pricing and variable per-product discounts behind login authentication).
+ * and excluded from automated price-change detection:
+ * - EVP / Evolution Powersports (dealers.evopowersports.com login-gated B2B pricing)
+ * - AJK / AJK Offroad (ajkoffroad.com manual dealer pricing)
  * Stock availability is still checked automatically, while P_price_D / T_price are never overwritten.
  */
 export function isManualPriceSupplier(opts: {
@@ -108,14 +109,17 @@ export function isManualPriceSupplier(opts: {
   brandName?: string | null;
 }): boolean {
   const urlDomain = extractRootDomain(opts.supplierUrl);
-  if (urlDomain === "evopowersports.com") {
+  if (urlDomain === "evopowersports.com" || urlDomain === "ajkoffroad.com") {
     return true;
   }
   const cleanBrand = (opts.brandName || "").trim().toLowerCase();
   if (
     cleanBrand === "evp" ||
     cleanBrand.includes("evolution powersports") ||
-    /\bevp\b/i.test(cleanBrand)
+    /\bevp\b/i.test(cleanBrand) ||
+    cleanBrand === "ajk" ||
+    cleanBrand.includes("ajk offroad") ||
+    /\bajk\b/i.test(cleanBrand)
   ) {
     return true;
   }

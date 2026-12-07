@@ -189,7 +189,7 @@ export default function ClaimOrderPage() {
           </div>
         ) : order ? (
           /* Order Breakdown & Claim Action Card */
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-6">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-4 sm:p-8 space-y-6 min-w-0 overflow-hidden">
             {/* Header */}
             <div className="border-b border-slate-100 pb-5 space-y-1">
               <div className="flex items-center justify-between flex-wrap gap-2">
@@ -218,14 +218,18 @@ export default function ClaimOrderPage() {
 
               <div className="border border-slate-200 rounded-2xl overflow-hidden divide-y divide-slate-100 bg-slate-50/50">
                 {order.items.map((it, idx) => (
-                  <div key={idx} className="p-3.5 flex items-center justify-between text-xs">
-                    <div>
-                      <span className="font-bold text-slate-900 block">
+                  <div key={idx} className="p-3 sm:p-3.5 flex items-start justify-between gap-3 text-xs">
+                    <div className="min-w-0 flex-1 pr-1">
+                      <span className="font-bold text-slate-900 block break-words leading-snug">
                         {it.name || it.title || t.claimItemDefaultTitle}
                       </span>
-                      {it.sku && <span className="text-[10px] text-slate-400 font-mono">{it.sku}</span>}
+                      {it.sku && (
+                        <span className="text-[10px] text-slate-400 font-mono block truncate max-w-full mt-0.5" title={it.sku}>
+                          {it.sku}
+                        </span>
+                      )}
                     </div>
-                    <div className="text-right">
+                    <div className="text-right shrink-0 whitespace-nowrap">
                       <span className="text-slate-500 block text-[11px]">x{it.quantity || 1}</span>
                       <span className="font-bold text-slate-900 font-mono">
                         {formatCRC((it.priceCRC || 0) * (it.quantity || 1))}

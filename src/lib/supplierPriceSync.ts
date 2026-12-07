@@ -244,16 +244,30 @@ export function calculateDealerPriceUpdate(
   );
 
   const oldPPriceD = Number(currentProjection.pPriceUSD.toFixed(2));
-  const oldSupplierPriceUSD =
+  const recordedSupplierUSD =
     Number(product.supplierLastPriceUSD) > 0
       ? Number(Number(product.supplierLastPriceUSD).toFixed(2))
+      : 0;
+  const oldSupplierPriceUSD =
+    recordedSupplierUSD > 0
+      ? recordedSupplierUSD
       : dealerDisc > 0 && dealerDisc < 100 && oldPPriceD > 0
       ? Number((oldPPriceD / (1 - dealerDisc / 100)).toFixed(2))
       : oldPPriceD;
 
+  // If dealerDiscountPercent was left at 0 on a product whose recorded supplier retail price
+  // is higher than its stored dealer cost (oldPPriceD), preserve the existing implicit dealer discount
+  // so we never falsely treat a dealer-cost-vs-MSRP gap as a price increase.
+  const effectiveCalcDealerDisc =
+    dealerDisc > 0
+      ? dealerDisc
+      : recordedSupplierUSD > 0 && oldPPriceD > 0 && oldPPriceD < recordedSupplierUSD * 0.98
+      ? Number((((recordedSupplierUSD - oldPPriceD) / recordedSupplierUSD) * 100).toFixed(2))
+      : 0;
+
   const newPPriceD = computeEffectiveDealerCostUSD(
     cleanNewSupplierUSD,
-    dealerDisc,
+    effectiveCalcDealerDisc,
     newSupplierSalePriceUSD
   );
 
@@ -306,8 +320,20 @@ export function calculateDealerPriceUpdate(
     return unchangedResult;
   }
 
+  // GUARD 1: If we already have a recorded supplier retail price and the live supplier price
+  // did NOT meaningfully change (ignore <$0.50 or <$2.00 & <1.5% FX/rounding jitter), treat as UNCHANGED.
+  if (recordedSupplierUSD > 0) {
+    const supplierDiff = Math.abs(cleanNewSupplierUSD - recordedSupplierUSD);
+    const supplierPctDiff = supplierDiff / recordedSupplierUSD;
+    if (supplierDiff < 0.5 || (supplierDiff < 2.0 && supplierPctDiff < 0.015)) {
+      return unchangedResult;
+    }
+  }
+
+  // GUARD 2: Ignore sub-1.5% / <$2 FX/rounding noise on effective USD cost (e.g. CAD->USD drift on Hangar116)
   const usdDiff = newPPriceD - oldPPriceD;
-  if (Math.abs(usdDiff) < 0.05) {
+  const usdPctDiff = oldPPriceD > 0 ? Math.abs(usdDiff) / oldPPriceD : 0;
+  if (Math.abs(usdDiff) < 0.5 || (Math.abs(usdDiff) < 2.0 && usdPctDiff < 0.015)) {
     return unchangedResult;
   }
 
@@ -556,9 +582,18 @@ export async function runDailySupplierPriceCheck(options?: {
           const url = (prod.supplierUrl || "").trim();
           if (!url) return;
 
-          // EVP products use manual staff pricing (dealers.evopowersports.com has login-gated B2B pricing)
-          // Never auto-overwrite P_price_D / T_price or queue false retail price changes for EVP
+          // Excluded manual-price suppliers (e.g. EVP, AJK Offroad) never auto-overwrite or queue price changes.
+          // Also auto-dismiss any stale PENDING alerts for these brands.
           if (isManualPriceSupplier({ supplierUrl: url, brandName: prod.brandName })) {
+            await prisma.supplierPriceDecrease.updateMany({
+              where: { productId: prod.id, status: "PENDING" },
+              data: {
+                status: "DISMISSED",
+                resolutionType: "DISMISSED",
+                resolvedBy: "SYSTEM_EXCLUDED_BRAND",
+                resolvedAt: new Date(),
+              },
+            }).catch(() => {});
             unchangedCount++;
             return;
           }
@@ -583,6 +618,30 @@ export async function runDailySupplierPriceCheck(options?: {
               brandName: prod.brandName,
               supplierUrl: url,
             });
+
+            // If this product has never had a baseline supplier retail price recorded yet
+            // (e.g. legacy product where staff entered dealer cost directly in P_price_D),
+            // record the live supplier retail price as baseline without firing a false alert.
+            if (!Number(prod.supplierLastPriceUSD) || Number(prod.supplierLastPriceUSD) <= 0) {
+              await prisma.product.update({
+                where: { id: prod.id },
+                data: {
+                  supplierLastPriceUSD: Number(live.supplierPriceUSD.toFixed(2)),
+                  supplierStockCheckedAt: new Date(),
+                },
+              });
+              await prisma.supplierPriceDecrease.updateMany({
+                where: { productId: prod.id, status: "PENDING" },
+                data: {
+                  status: "DISMISSED",
+                  resolutionType: "DISMISSED",
+                  resolvedBy: "SYSTEM_BASELINE_INIT",
+                  resolvedAt: new Date(),
+                },
+              }).catch(() => {});
+              unchangedCount++;
+              return;
+            }
 
             const calc = calculateDealerPriceUpdate(
               prod,

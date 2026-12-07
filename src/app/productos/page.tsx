@@ -200,16 +200,37 @@ function ProductCatalogCard({
 
   const effectivePriceCRC = (product.price?.T_price ?? 0) + totalDeltaCRC;
 
-  // The preview image in searching must always show the product's primary image
-  const cardImageUrl = (product.imageUrl && product.imageUrl.trim()) || product.imgs?.[0] || "/images/logo.png";
-  const compStatus = checkVehicleCompatibility(product);
-  const isFreeInstallation = product.price?.I_price?.includes ?? false;
+  // Build ordered fallback chain of candidate images so a broken primary URL
+  // automatically falls through to the next valid product photo before falling back to logo.png
+  const candidateImages = useMemo(() => {
+    const list: string[] = [];
+    if (product.imageUrl && product.imageUrl.trim()) {
+      list.push(product.imageUrl.trim());
+    }
+    if (Array.isArray(product.imgs)) {
+      for (const u of product.imgs) {
+        const clean = typeof u === "string" ? u.trim() : "";
+        if (clean && !list.includes(clean)) {
+          list.push(clean);
+        }
+      }
+    }
+    if (!list.includes("/images/logo.png")) {
+      list.push("/images/logo.png");
+    }
+    return list;
+  }, [product.imageUrl, product.imgs]);
 
-  const [imgSrc, setImgSrc] = useState(cardImageUrl);
+  const [imgIdx, setImgIdx] = useState(0);
 
   useEffect(() => {
-    setImgSrc(cardImageUrl);
-  }, [cardImageUrl]);
+    setImgIdx(0);
+  }, [product.id, product.imageUrl]);
+
+  const imgSrc = candidateImages[imgIdx] || "/images/logo.png";
+  const cardImageUrl = imgSrc;
+  const compStatus = checkVehicleCompatibility(product);
+  const isFreeInstallation = product.price?.I_price?.includes ?? false;
 
   return (
     <div
@@ -269,7 +290,9 @@ function ProductCatalogCard({
             fill
             sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
             className="object-contain p-2 group-hover:scale-105 transition-transform duration-500"
-            onError={() => setImgSrc("/images/logo.png")}
+            onError={() => {
+              setImgIdx((prev) => (prev + 1 < candidateImages.length ? prev + 1 : prev));
+            }}
           />
         </div>
 
