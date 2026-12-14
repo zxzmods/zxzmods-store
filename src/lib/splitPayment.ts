@@ -1,4 +1,35 @@
-export type PaymentPlanType = "FULL_100" | "SPLIT_70_30";
+export type PaymentPlanType = "FULL_100" | "SPLIT_70_30" | "LAST_PAYMENT";
+
+export type LastPaymentInitialMode = "AMOUNT" | "PERCENTAGE";
+
+export interface LastPaymentData {
+  enabled: true;
+  plan: "LAST_PAYMENT";
+  initialMode: LastPaymentInitialMode;
+  initialInputValue: number;
+  totalPartsCRC: number;
+  installationCostCRC: number;
+  serviceCostCRC: number;
+  grandTotalCRC: number;
+  initialAmountCRC: number;
+  finalBalanceCRC: number;
+  initialConfirmed?: boolean;
+  initialConfirmedAt?: string | null;
+  initialConfirmedBy?: string | null;
+  finalProofUrl?: string | null;
+  finalPaidAt?: string | null;
+  finalCurrency?: "CRC" | "USD" | null;
+  finalReference?: string | null;
+  finalConfirmed?: boolean;
+  finalConfirmedAt?: string | null;
+  finalConfirmedBy?: string | null;
+  finalRejected?: boolean;
+  finalRejectedAt?: string | null;
+  finalRejectedBy?: string | null;
+  finalRejectionReason?: string | null;
+  agreementSentAt?: string | null;
+  agreementSentTo?: string | null;
+}
 
 /** Minimum parts/products total in CRC required to enable the 70% / 30% split payment option */
 export const SPLIT_PAYMENT_MIN_PRODUCTS_CRC = 80000;
@@ -230,4 +261,192 @@ export function mergeSplitPaymentIntoDocsJson(
     ...patch,
   };
   return JSON.stringify(docs);
+}
+
+/**
+ * Computes consolidated Last Payment totals (parts + installation + transport/logistics services),
+ * initial payment (in CRC or %, allowing ₡0), and the remaining final balance paid at the end.
+ */
+export function computeLastPaymentAmounts(opts: {
+  partsNetCRC: number;
+  installationCostCRC?: number;
+  serviceCostCRC?: number;
+  initialMode?: LastPaymentInitialMode;
+  initialInputValue?: number;
+}): {
+  initialMode: LastPaymentInitialMode;
+  initialInputValue: number;
+  totalPartsCRC: number;
+  installationCostCRC: number;
+  serviceCostCRC: number;
+  grandTotalCRC: number;
+  initialAmountCRC: number;
+  finalBalanceCRC: number;
+} {
+  const totalPartsCRC = Math.max(0, Math.round(Number(opts.partsNetCRC) || 0));
+  const installationCostCRC = Math.max(0, Math.round(Number(opts.installationCostCRC) || 0));
+  const serviceCostCRC = Math.max(0, Math.round(Number(opts.serviceCostCRC) || 0));
+  const grandTotalCRC = totalPartsCRC + installationCostCRC + serviceCostCRC;
+
+  const initialMode: LastPaymentInitialMode =
+    String(opts.initialMode || "AMOUNT").toUpperCase() === "PERCENTAGE"
+      ? "PERCENTAGE"
+      : "AMOUNT";
+
+  const rawInput = Math.max(0, Number(opts.initialInputValue) || 0);
+  let initialInputValue = rawInput;
+  let initialAmountCRC = 0;
+
+  if (initialMode === "PERCENTAGE") {
+    initialInputValue = Math.min(100, rawInput);
+    initialAmountCRC = Math.min(grandTotalCRC, Math.round((grandTotalCRC * initialInputValue) / 100));
+  } else {
+    initialInputValue = Math.min(grandTotalCRC, Math.round(rawInput));
+    initialAmountCRC = initialInputValue;
+  }
+
+  const finalBalanceCRC = Math.max(0, grandTotalCRC - initialAmountCRC);
+
+  return {
+    initialMode,
+    initialInputValue,
+    totalPartsCRC,
+    installationCostCRC,
+    serviceCostCRC,
+    grandTotalCRC,
+    initialAmountCRC,
+    finalBalanceCRC,
+  };
+}
+
+export function createInitialLastPaymentData(opts: {
+  partsNetCRC: number;
+  installationCostCRC?: number;
+  serviceCostCRC?: number;
+  initialMode?: LastPaymentInitialMode;
+  initialInputValue?: number;
+}): LastPaymentData {
+  const calc = computeLastPaymentAmounts(opts);
+  return {
+    enabled: true,
+    plan: "LAST_PAYMENT",
+    ...calc,
+    initialConfirmed: calc.initialAmountCRC === 0,
+    initialConfirmedAt: calc.initialAmountCRC === 0 ? new Date().toISOString() : null,
+    initialConfirmedBy: calc.initialAmountCRC === 0 ? "ZERO_INITIAL" : null,
+    finalProofUrl: null,
+    finalPaidAt: null,
+    finalCurrency: null,
+    finalReference: null,
+    finalConfirmed: false,
+    finalConfirmedAt: null,
+    finalConfirmedBy: null,
+    finalRejected: false,
+    finalRejectedAt: null,
+    finalRejectedBy: null,
+    finalRejectionReason: null,
+    agreementSentAt: null,
+    agreementSentTo: null,
+  };
+}
+
+export function extractLastPayment(orderOrDocs: any): LastPaymentData | null {
+  if (!orderOrDocs) return null;
+  const docs = parseOrderDocs(orderOrDocs);
+  const rawLp = docs?.lastPayment;
+  const isLast =
+    rawLp?.enabled === true ||
+    rawLp?.plan === "LAST_PAYMENT" ||
+    docs?.paymentPlan === "LAST_PAYMENT";
+
+  if (!isLast) return null;
+
+  let partsNetCRC = Number(rawLp?.totalPartsCRC) || 0;
+  let installationCostCRC = Number(rawLp?.installationCostCRC) || 0;
+  let serviceCostCRC = Number(rawLp?.serviceCostCRC) || 0;
+
+  if (typeof orderOrDocs === "object" && orderOrDocs !== null) {
+    if (partsNetCRC <= 0) {
+      const pSub = Number(orderOrDocs.partsSubtotalCRC) || 0;
+      const disc = Number(orderOrDocs.discountCRC) || 0;
+      const tot = Number(orderOrDocs.totalCRC) || 0;
+      partsNetCRC = pSub > 0 ? Math.max(0, pSub - disc) : Math.max(0, tot);
+    }
+    if (installationCostCRC <= 0) {
+      installationCostCRC = Math.max(
+        0,
+        Math.round((Number(orderOrDocs.installationCostCRC) || 0) + (Number(orderOrDocs.laborSubtotalCRC) || 0))
+      );
+    }
+    if (serviceCostCRC <= 0) {
+      serviceCostCRC = Math.max(
+        0,
+        Math.round((Number(orderOrDocs.shippingCostCRC) || 0) + (Number(orderOrDocs.pickupCostCRC) || 0))
+      );
+    }
+  }
+
+  const initialMode: LastPaymentInitialMode =
+    String(rawLp?.initialMode || "AMOUNT").toUpperCase() === "PERCENTAGE"
+      ? "PERCENTAGE"
+      : "AMOUNT";
+  const initialInputValue =
+    typeof rawLp?.initialInputValue === "number" && Number.isFinite(rawLp.initialInputValue)
+      ? rawLp.initialInputValue
+      : typeof rawLp?.initialAmountCRC === "number" && Number.isFinite(rawLp.initialAmountCRC)
+      ? rawLp.initialAmountCRC
+      : 0;
+
+  const computed = computeLastPaymentAmounts({
+    partsNetCRC,
+    installationCostCRC,
+    serviceCostCRC,
+    initialMode,
+    initialInputValue,
+  });
+
+  return {
+    enabled: true,
+    plan: "LAST_PAYMENT",
+    ...computed,
+    initialConfirmed:
+      rawLp?.initialConfirmed !== undefined
+        ? Boolean(rawLp.initialConfirmed)
+        : computed.initialAmountCRC === 0,
+    initialConfirmedAt: rawLp?.initialConfirmedAt || null,
+    initialConfirmedBy: rawLp?.initialConfirmedBy || null,
+    finalProofUrl: rawLp?.finalProofUrl || null,
+    finalPaidAt: rawLp?.finalPaidAt || null,
+    finalCurrency: rawLp?.finalCurrency || null,
+    finalReference: rawLp?.finalReference || null,
+    finalConfirmed: Boolean(rawLp?.finalConfirmed),
+    finalConfirmedAt: rawLp?.finalConfirmedAt || null,
+    finalConfirmedBy: rawLp?.finalConfirmedBy || null,
+    finalRejected: Boolean(rawLp?.finalRejected),
+    finalRejectedAt: rawLp?.finalRejectedAt || null,
+    finalRejectedBy: rawLp?.finalRejectedBy || null,
+    finalRejectionReason: rawLp?.finalRejectionReason || null,
+    agreementSentAt: rawLp?.agreementSentAt || null,
+    agreementSentTo: rawLp?.agreementSentTo || null,
+  };
+}
+
+export function isLastPaymentOrder(orderOrDocs: any): boolean {
+  return extractLastPayment(orderOrDocs) !== null;
+}
+
+export function isLastPaymentFinalConfirmed(orderOrDocs: any): boolean {
+  const lp = extractLastPayment(orderOrDocs);
+  return Boolean(lp?.finalConfirmed === true);
+}
+
+export function hasLastPaymentFinalProof(orderOrDocs: any): boolean {
+  const lp = extractLastPayment(orderOrDocs);
+  return Boolean(lp?.finalProofUrl && lp.finalProofUrl.trim().length > 0);
+}
+
+export function getOrderPaymentPlanType(orderOrDocs: any): PaymentPlanType {
+  if (isLastPaymentOrder(orderOrDocs)) return "LAST_PAYMENT";
+  if (isSplitPaymentOrder(orderOrDocs)) return "SPLIT_70_30";
+  return "FULL_100";
 }

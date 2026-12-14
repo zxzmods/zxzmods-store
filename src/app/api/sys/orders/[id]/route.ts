@@ -16,8 +16,13 @@ import {
   extractSplitPayment,
   computeSplitPaymentAmounts,
   createInitialSplitPaymentData,
+  extractLastPayment,
+  computeLastPaymentAmounts,
+  createInitialLastPaymentData,
   PaymentPlanType,
+  LastPaymentInitialMode,
 } from "@/lib/splitPayment";
+import { normalizeOrderItemWithDiscount } from "@/lib/itemDiscount";
 
 export async function PATCH(
   request: Request,
@@ -236,7 +241,20 @@ export async function PATCH(
     if (partsStatus !== undefined) updateData.partsStatus = partsStatus;
     if (supplierNotes !== undefined) updateData.supplierNotes = supplierNotes;
     if (staffNotes !== undefined) updateData.staffNotes = staffNotes;
-    if (itemsJson !== undefined) updateData.itemsJson = typeof itemsJson === "string" ? itemsJson : JSON.stringify(itemsJson);
+    if (itemsJson !== undefined) {
+      try {
+        const parsedItems = typeof itemsJson === "string" ? JSON.parse(itemsJson) : itemsJson;
+        if (Array.isArray(parsedItems)) {
+          updateData.itemsJson = JSON.stringify(
+            parsedItems.map((it: any) => normalizeOrderItemWithDiscount(it))
+          );
+        } else {
+          updateData.itemsJson = typeof itemsJson === "string" ? itemsJson : JSON.stringify(itemsJson);
+        }
+      } catch {
+        updateData.itemsJson = typeof itemsJson === "string" ? itemsJson : JSON.stringify(itemsJson);
+      }
+    }
     if (totalCRC !== undefined) updateData.totalCRC = Math.round(Number(totalCRC) || 0);
     if (partsSubtotalCRC !== undefined) updateData.partsSubtotalCRC = Math.round(Number(partsSubtotalCRC) || 0);
     if (laborSubtotalCRC !== undefined) updateData.laborSubtotalCRC = Math.round(Number(laborSubtotalCRC) || 0);
@@ -323,7 +341,15 @@ export async function PATCH(
     }
 
     // Payment Plan Selection (FULL_100 vs SPLIT_70_30) & live 70%/30% recalculation when totalCRC changes
-    if (body.paymentPlan !== undefined || updateData.totalCRC !== undefined) {
+    if (
+      body.paymentPlan !== undefined ||
+      body.lastPaymentInitialMode !== undefined ||
+      body.lastPaymentInitialValue !== undefined ||
+      updateData.totalCRC !== undefined ||
+      updateData.installationCostCRC !== undefined ||
+      updateData.shippingCostCRC !== undefined ||
+      updateData.pickupCostCRC !== undefined
+    ) {
       let currentDocs: any = {};
       try {
         const baseDoc = updateData.serviceDocumentsJson || existingOrder.serviceDocumentsJson;
@@ -331,11 +357,34 @@ export async function PATCH(
       } catch {}
 
       const effectiveTotalCRC =
-        updateData.totalCRC !== undefined ? Math.max(0, Math.round(Number(updateData.totalCRC) || 0)) : existingOrder.totalCRC;
+        updateData.totalCRC !== undefined
+          ? Math.max(0, Math.round(Number(updateData.totalCRC) || 0))
+          : existingOrder.totalCRC;
+      const effectivePartsNetCRC =
+        updateData.partsSubtotalCRC !== undefined || updateData.discountCRC !== undefined
+          ? Math.max(
+              0,
+              Math.round(Number(updateData.partsSubtotalCRC ?? existingOrder.partsSubtotalCRC) || 0) -
+                Math.round(Number(updateData.discountCRC ?? existingOrder.discountCRC) || 0)
+            )
+          : Math.max(0, (existingOrder.partsSubtotalCRC || existingOrder.totalCRC) - (existingOrder.discountCRC || 0));
+      const effectiveInstallCRC = Math.max(
+        0,
+        Math.round(Number(updateData.installationCostCRC ?? existingOrder.installationCostCRC) || 0) +
+          Math.round(Number(updateData.laborSubtotalCRC ?? existingOrder.laborSubtotalCRC) || 0)
+      );
+      const effectiveServiceCRC = Math.max(
+        0,
+        Math.round(Number(updateData.shippingCostCRC ?? existingOrder.shippingCostCRC) || 0) +
+          Math.round(Number(updateData.pickupCostCRC ?? existingOrder.pickupCostCRC) || 0)
+      );
 
       if (body.paymentPlan !== undefined) {
+        const rawPlan = String(body.paymentPlan || "").toUpperCase();
         const normalizedPlan: PaymentPlanType =
-          String(body.paymentPlan || "").toUpperCase() === "SPLIT_70_30"
+          rawPlan === "LAST_PAYMENT"
+            ? "LAST_PAYMENT"
+            : rawPlan === "SPLIT_70_30"
             ? "SPLIT_70_30"
             : "FULL_100";
         currentDocs.paymentPlan = normalizedPlan;
@@ -355,13 +404,73 @@ export async function PATCH(
             initial70AmountCRC: freshSplit.initial70AmountCRC,
             remaining30AmountCRC: freshSplit.remaining30AmountCRC,
           };
+          delete currentDocs.lastPayment;
+        } else if (normalizedPlan === "LAST_PAYMENT") {
+          const existingLp = extractLastPayment({ ...existingOrder, serviceDocumentsJson: JSON.stringify(currentDocs) });
+          const lpMode: LastPaymentInitialMode =
+            body.lastPaymentInitialMode !== undefined
+              ? String(body.lastPaymentInitialMode).toUpperCase() === "PERCENTAGE"
+                ? "PERCENTAGE"
+                : "AMOUNT"
+              : existingLp?.initialMode || "AMOUNT";
+          const lpVal =
+            body.lastPaymentInitialValue !== undefined
+              ? Math.max(0, Number(body.lastPaymentInitialValue) || 0)
+              : existingLp?.initialInputValue || 0;
+          const freshLp = computeLastPaymentAmounts({
+            partsNetCRC: effectivePartsNetCRC,
+            installationCostCRC: effectiveInstallCRC,
+            serviceCostCRC: effectiveServiceCRC,
+            initialMode: lpMode,
+            initialInputValue: lpVal,
+          });
+          currentDocs.lastPayment = {
+            ...createInitialLastPaymentData({
+              partsNetCRC: effectivePartsNetCRC,
+              installationCostCRC: effectiveInstallCRC,
+              serviceCostCRC: effectiveServiceCRC,
+              initialMode: lpMode,
+              initialInputValue: lpVal,
+            }),
+            ...(existingLp || {}),
+            enabled: true,
+            plan: "LAST_PAYMENT",
+            ...freshLp,
+          };
+          delete currentDocs.splitPayment;
         } else {
           delete currentDocs.splitPayment;
+          delete currentDocs.lastPayment;
         }
         updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
-      } else if (updateData.totalCRC !== undefined) {
+      } else {
         const existingSp = extractSplitPayment({ ...existingOrder, serviceDocumentsJson: JSON.stringify(currentDocs) });
-        if (existingSp) {
+        const existingLp = extractLastPayment({ ...existingOrder, serviceDocumentsJson: JSON.stringify(currentDocs) });
+        if (existingLp) {
+          const lpMode: LastPaymentInitialMode =
+            body.lastPaymentInitialMode !== undefined
+              ? String(body.lastPaymentInitialMode).toUpperCase() === "PERCENTAGE"
+                ? "PERCENTAGE"
+                : "AMOUNT"
+              : existingLp.initialMode;
+          const lpVal =
+            body.lastPaymentInitialValue !== undefined
+              ? Math.max(0, Number(body.lastPaymentInitialValue) || 0)
+              : existingLp.initialInputValue;
+          const freshLp = computeLastPaymentAmounts({
+            partsNetCRC: effectivePartsNetCRC,
+            installationCostCRC: effectiveInstallCRC,
+            serviceCostCRC: effectiveServiceCRC,
+            initialMode: lpMode,
+            initialInputValue: lpVal,
+          });
+          currentDocs.paymentPlan = "LAST_PAYMENT";
+          currentDocs.lastPayment = {
+            ...existingLp,
+            ...freshLp,
+          };
+          updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
+        } else if (existingSp && updateData.totalCRC !== undefined) {
           const freshSplit = computeSplitPaymentAmounts(effectiveTotalCRC);
           currentDocs.paymentPlan = "SPLIT_70_30";
           currentDocs.splitPayment = {
@@ -372,6 +481,61 @@ export async function PATCH(
           };
           updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
         }
+      }
+    }
+
+    // Staff upload / confirmation / rejection of Last Payment Final Consolidated Proof
+    if (
+      body.lastPaymentFinalProofUrl !== undefined ||
+      body.confirmLastPaymentFinal === true ||
+      body.rejectLastPaymentFinal === true
+    ) {
+      const existingLp = extractLastPayment(
+        updateData.serviceDocumentsJson ? { ...existingOrder, serviceDocumentsJson: updateData.serviceDocumentsJson } : existingOrder
+      );
+      if (existingLp) {
+        let currentDocs: any = {};
+        try {
+          const baseDoc = updateData.serviceDocumentsJson || existingOrder.serviceDocumentsJson;
+          currentDocs = typeof baseDoc === "string" ? JSON.parse(baseDoc) : (baseDoc || {});
+        } catch {}
+        const nextLp: any = {
+          ...existingLp,
+          ...(currentDocs.lastPayment || {}),
+        };
+        if (body.lastPaymentFinalProofUrl !== undefined) {
+          nextLp.finalProofUrl = body.lastPaymentFinalProofUrl ? String(body.lastPaymentFinalProofUrl).trim() : null;
+          if (nextLp.finalProofUrl) {
+            nextLp.finalPaidAt = nextLp.finalPaidAt || new Date().toISOString();
+            nextLp.finalRejected = false;
+            nextLp.finalRejectionReason = null;
+          }
+        }
+        if (body.confirmLastPaymentFinal === true) {
+          nextLp.finalConfirmed = true;
+          nextLp.finalConfirmedAt = new Date().toISOString();
+          nextLp.finalConfirmedBy = auth.session.email || auth.session.role;
+          nextLp.finalRejected = false;
+          nextLp.finalRejectionReason = null;
+          nextLp.initialConfirmed = true;
+          // Also mark bundled installation & service as paid/confirmed so no separate proof is requested
+          currentDocs.installationPaymentConfirmed = true;
+          currentDocs.installationPaymentConfirmedAt = new Date().toISOString();
+          currentDocs.installationPaymentConfirmedBy = auth.session.email || auth.session.role;
+          currentDocs.servicePaymentConfirmed = true;
+          currentDocs.servicePaymentConfirmedAt = new Date().toISOString();
+          currentDocs.servicePaymentConfirmedBy = auth.session.email || auth.session.role;
+        }
+        if (body.rejectLastPaymentFinal === true) {
+          nextLp.finalConfirmed = false;
+          nextLp.finalRejected = true;
+          nextLp.finalRejectedAt = new Date().toISOString();
+          nextLp.finalRejectedBy = auth.session.email || auth.session.role;
+          nextLp.finalRejectionReason = String(body.lastPaymentFinalRejectionReason || "").trim() || "Comprobante final rechazado";
+        }
+        currentDocs.paymentPlan = "LAST_PAYMENT";
+        currentDocs.lastPayment = nextLp;
+        updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
       }
     }
     if (body.proformaDeliveryEstimate !== undefined || body.proformaCustomConditions !== undefined) {
@@ -1006,6 +1170,20 @@ export async function PATCH(
         order: updatedOrder,
         lang: orderLang,
       }).catch((err) => console.error("[STEP_EMAIL_REM30_CONFIRM_ERR]:", err));
+    }
+
+    // 1B-LP. Last Payment Final Consolidated Payment confirmed -> Send Final Consolidated Receipt (100% Paid)
+    if (body.confirmLastPaymentFinal === true) {
+      void resolveProfileEmail(updatedOrder).then((profileEmail) => {
+        if (profileEmail) {
+          void sendOrderReceiptEmail({
+            to: profileEmail,
+            order: updatedOrder,
+            lang: orderLang,
+            receiptType: "LAST_PAYMENT_FINAL",
+          }).catch((err) => console.error("[CONFIRMATION_LAST_PAYMENT_FINAL_RECEIPT_ERR]:", err));
+        }
+      });
     }
 
     // 1C. Remaining 30% payment stage reached (after Check Certificate) -> Notify customer to pay 30%

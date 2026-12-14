@@ -3,7 +3,13 @@ import { requireStealthSession } from "@/lib/stealthAuth";
 import { prisma } from "@/lib/prisma";
 import { recordAuditLog } from "@/lib/audit";
 import { generateSecureClaimToken, generateOrderNumber } from "@/lib/orders";
-import { createInitialSplitPaymentData, PaymentPlanType } from "@/lib/splitPayment";
+import {
+  createInitialSplitPaymentData,
+  createInitialLastPaymentData,
+  PaymentPlanType,
+  LastPaymentInitialMode,
+} from "@/lib/splitPayment";
+import { normalizeOrderItemWithDiscount } from "@/lib/itemDiscount";
 
 export async function POST(request: Request) {
   const auth = await requireStealthSession();
@@ -30,6 +36,8 @@ export async function POST(request: Request) {
       staffNotes = null,
       paidCurrency = null,
       paymentPlan = "FULL_100",
+      lastPaymentInitialMode = "AMOUNT",
+      lastPaymentInitialValue = 0,
     } = body;
 
     if (!Array.isArray(items) || items.length === 0) {
@@ -52,7 +60,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const computedItemsSubtotal = items.reduce(
+    const normalizedInputItems = items.map((it: any) => normalizeOrderItemWithDiscount(it));
+    const computedItemsSubtotal = normalizedInputItems.reduce(
       (acc: number, it: any) =>
         acc + Math.max(0, Math.round(Number(it?.priceCRC) || 0)) * Math.max(1, parseInt(String(it?.quantity || 1), 10) || 1),
       0
@@ -209,7 +218,7 @@ export async function POST(request: Request) {
       if (c.slug) comboLookup.set(c.slug, c);
     });
 
-    const enrichedItems = items.map((it: any) => {
+    const enrichedItems = normalizedInputItems.map((it: any) => {
       const matchedProd =
         prodLookup.get(it?.id) ||
         (it?.sku ? prodLookup.get(it.sku) : undefined) ||
@@ -273,14 +282,35 @@ export async function POST(request: Request) {
       };
     });
 
+    const rawPlanUpper = String(paymentPlan || "").toUpperCase();
     const normalizedPaymentPlan: PaymentPlanType =
-      String(paymentPlan || "").toUpperCase() === "SPLIT_70_30" ? "SPLIT_70_30" : "FULL_100";
+      rawPlanUpper === "LAST_PAYMENT"
+        ? "LAST_PAYMENT"
+        : rawPlanUpper === "SPLIT_70_30"
+        ? "SPLIT_70_30"
+        : "FULL_100";
+
+    const lpInitialMode: LastPaymentInitialMode =
+      String(lastPaymentInitialMode || "AMOUNT").toUpperCase() === "PERCENTAGE"
+        ? "PERCENTAGE"
+        : "AMOUNT";
+    const lpInitialVal = Math.max(0, Number(lastPaymentInitialValue) || 0);
 
     const initialServiceDocs: Record<string, any> = {
       paymentPlan: normalizedPaymentPlan,
       staffSelectedPaymentPlan: true,
       ...(normalizedPaymentPlan === "SPLIT_70_30"
         ? { splitPayment: createInitialSplitPaymentData(finalTotalCRC) }
+        : normalizedPaymentPlan === "LAST_PAYMENT"
+        ? {
+            lastPayment: createInitialLastPaymentData({
+              partsNetCRC: Math.max(0, numParts - discountCRC),
+              installationCostCRC: numInstall,
+              serviceCostCRC: numShipping + numPickup,
+              initialMode: lpInitialMode,
+              initialInputValue: lpInitialVal,
+            }),
+          }
         : {}),
     };
 

@@ -287,6 +287,10 @@ export async function sendOrderReceiptEmail({
     subject = isEs
       ? `Comprobante Previo y Garantías ZxZ Mods #${order.orderNumber}`
       : `ZxZ Mods Pre-Purchase Receipt & Warranties #${order.orderNumber}`;
+  } else if (receiptType === "LAST_PAYMENT_FINAL") {
+    subject = isEs
+      ? `Comprobante de Pago Final Consolidado (100% Cancelado) ZxZ Mods #${order.orderNumber}`
+      : `ZxZ Mods Consolidated Final Payment Receipt (100% Paid) #${order.orderNumber}`;
   } else if (receiptType === "REMAINING_30") {
     subject = isEs
       ? `Comprobante Final 30% (100% Cancelado) ZxZ Mods #${order.orderNumber}`
@@ -333,6 +337,62 @@ export async function sendOrderProformaEmail({
     order,
     lang,
     receiptType: "PROFORMA",
+  });
+}
+
+export async function sendLastPaymentAgreementEmail({
+  to,
+  order,
+  lang = "es",
+}: Omit<SendOrderReceiptEmailParams, "receiptType">) {
+  if (!checkDailyLimit(to)) {
+    return { success: false, error: "Límite diario de envío alcanzado" };
+  }
+  if (!to || !to.includes("@")) {
+    return { success: false, error: "Invalid recipient email" };
+  }
+
+  const isEs = lang === "es";
+  const smtpFrom = process.env.SMTP_FROM_SALES || '"ZxZ Mods Costa Rica" <ventas@zxzmods.com>';
+
+  let companyInfo: {
+    legalName?: string | null;
+    cedulaJuridica?: string | null;
+    phone?: string | null;
+    addressEs?: string | null;
+    addressEn?: string | null;
+    googleMapsLink?: string | null;
+  } | undefined;
+  try {
+    const { prisma } = await import("@/lib/prisma");
+    const workshop = await prisma.workshopInfo.findUnique({ where: { id: "zxz-hq" } });
+    if (workshop) {
+      companyInfo = {
+        legalName: workshop.legalName,
+        cedulaJuridica: workshop.cedulaJuridica,
+        phone: workshop.phone,
+        addressEs: workshop.addressEs,
+        addressEn: workshop.addressEn,
+        googleMapsLink: workshop.googleMapsLink,
+      };
+    }
+  } catch {}
+
+  const { generateLastPaymentAgreementHtml } = await import("@/lib/lastPaymentAgreement");
+  const html = generateLastPaymentAgreementHtml(order, lang, {
+    isEmail: true,
+    companyInfo,
+  });
+
+  const subject = isEs
+    ? `Acuerdo Formal de Pago Final (Last Payment) y Retención de Vehículo #${order.orderNumber} — ZxZ Mods`
+    : `Formal Final Payment (Last Payment) & Vehicle Retention Agreement #${order.orderNumber} — ZxZ Mods`;
+
+  return sendEmailSafely({
+    from: smtpFrom,
+    to,
+    subject,
+    html,
   });
 }
 

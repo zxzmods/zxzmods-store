@@ -3,7 +3,12 @@ import { prisma } from "@/lib/prisma";
 import { getStealthSession } from "@/lib/stealthAuth";
 import { computeProductLivePricing } from "@/lib/productPricing";
 import { getLiveExchangeRate } from "@/lib/exchangeRate";
-import { extractSplitPayment, isRemaining30Confirmed } from "@/lib/splitPayment";
+import {
+  extractSplitPayment,
+  isRemaining30Confirmed,
+  extractLastPayment,
+  isLastPaymentFinalConfirmed,
+} from "@/lib/splitPayment";
 import { resolvePrimaryPaymentDate } from "@/lib/paymentDates";
 
 export const dynamic = "force-dynamic";
@@ -207,10 +212,19 @@ export async function GET(request: Request) {
         if (payDate < startDate) continue;
       }
 
-      // If 70%/30% split order and 30% is NOT yet confirmed, only count 70% of revenue
+      // If 70%/30% split order or Last Payment order and final balance is NOT yet confirmed,
+      // only count the confirmed upfront proportion of revenue
       const splitPayment = extractSplitPayment(order);
-      const paidRatio =
-        splitPayment && !isRemaining30Confirmed(order) ? 0.7 : 1;
+      const lastPayment = extractLastPayment(order);
+      let paidRatio = 1;
+      if (lastPayment && !isLastPaymentFinalConfirmed(order)) {
+        paidRatio =
+          lastPayment.grandTotalCRC > 0
+            ? Math.min(1, Math.max(0, lastPayment.initialAmountCRC / lastPayment.grandTotalCRC))
+            : 0;
+      } else if (splitPayment && !isRemaining30Confirmed(order)) {
+        paidRatio = 0.7;
+      }
 
       let itemsList: any[] = [];
       try {

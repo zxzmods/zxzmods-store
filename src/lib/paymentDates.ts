@@ -1,4 +1,4 @@
-import { SplitPaymentData } from "@/lib/splitPayment";
+import { SplitPaymentData, LastPaymentData } from "@/lib/splitPayment";
 
 const MIN_VALID_EPOCH_MS = Date.UTC(2023, 0, 1);
 
@@ -69,6 +69,25 @@ export function resolveRemaining30PaymentDate(
     parseValidDate(splitPayment?.remaining30PaidAt) ||
     extractTimestampFromProofUrl(splitPayment?.remaining30ProofUrl) ||
     parseValidDate(splitPayment?.remaining30ConfirmedAt) ||
+    resolvePrimaryPaymentDate(order, parsedDoc)
+  );
+}
+
+/**
+ * Resolves the date the consolidated Final Payment proof was submitted for a Last Payment order.
+ */
+export function resolveLastPaymentFinalDate(
+  order: {
+    createdAt: Date | string;
+    paymentProofUrl?: string | null;
+  },
+  parsedDoc?: Record<string, any> | null,
+  lastPayment?: LastPaymentData | null
+): Date {
+  return (
+    parseValidDate(lastPayment?.finalPaidAt) ||
+    extractTimestampFromProofUrl(lastPayment?.finalProofUrl) ||
+    parseValidDate(lastPayment?.finalConfirmedAt) ||
     resolvePrimaryPaymentDate(order, parsedDoc)
   );
 }

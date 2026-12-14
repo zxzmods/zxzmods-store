@@ -28,7 +28,11 @@ import {
   ReceiptPaymentType,
   ReceiptOrderData,
 } from "@/lib/orderReceipt";
-import { extractSplitPayment } from "@/lib/splitPayment";
+import {
+  extractSplitPayment,
+  extractLastPayment,
+  isLastPaymentFinalConfirmed,
+} from "@/lib/splitPayment";
 import {
   Printer,
   ArrowLeft,
@@ -105,6 +109,8 @@ export default function OrderReceiptPage() {
   const anyPaid = useMemo(() => (order ? hasAnyConfirmedPayment(order) : false), [order]);
   const canProforma = useMemo(() => (order ? canGenerateProformaReceipt(order) : false), [order]);
   const splitPayment = useMemo(() => (order ? extractSplitPayment(order) : null), [order]);
+  const lastPayment = useMemo(() => (order ? extractLastPayment(order) : null), [order]);
+  const lastPaymentFinalPaid = useMemo(() => (order ? isLastPaymentFinalConfirmed(order) : false), [order]);
   const proformaCfg = useMemo(() => (order ? extractProformaConfig(order) : {}), [order]);
   const facturaData = useMemo(() => (order ? extractElectronicInvoice(order) : null), [order]);
   const deliveryEstimate = useMemo(
@@ -312,7 +318,19 @@ export default function OrderReceiptPage() {
       ? "COMPROBANTE PREVIO DE COMPRA / COTIZACIÓN FORMAL"
       : "PRE-PURCHASE RECEIPT / FORMAL QUOTATION";
     statusBadgeLabel = getProformaStatusLabel(order, selectedLang);
-    displayTotalCRC = splitPayment ? splitPayment.totalOrderCRC : order.totalCRC;
+    displayTotalCRC = lastPayment
+      ? lastPayment.grandTotalCRC
+      : splitPayment
+      ? splitPayment.totalOrderCRC
+      : order.totalCRC;
+  } else if (activeType === "LAST_PAYMENT_FINAL" && lastPayment) {
+    receiptTitle = isEs
+      ? "COMPROBANTE OFICIAL DE PAGO FINAL CONSOLIDADO (100% CANCELADO)"
+      : "OFFICIAL CONSOLIDATED FINAL PAYMENT RECEIPT (100% PAID)";
+    statusBadgeLabel = isEs
+      ? "Last Payment Final Confirmado • Cancelado 100%"
+      : "Last Payment Final Confirmed • 100% Paid";
+    displayTotalCRC = lastPayment.finalBalanceCRC;
   } else if (activeType === "REMAINING_30" && splitPayment) {
     receiptTitle = isEs
       ? "COMPROBANTE OFICIAL DE SALDO FINAL (30% — CANCELADO 100%)"
@@ -337,6 +355,14 @@ export default function OrderReceiptPage() {
         ? splitPayment.totalOrderCRC
         : splitPayment.initial70AmountCRC
       : order.totalCRC;
+  } else if (lastPayment) {
+    receiptTitle = isEs
+      ? "COMPROBANTE OFICIAL DE PAGO INICIAL (LAST PAYMENT)"
+      : "OFFICIAL INITIAL PAYMENT RECEIPT (LAST PAYMENT)";
+    statusBadgeLabel = isEs
+      ? "Pago Inicial Confirmado • Plan Last Payment"
+      : "Initial Payment Confirmed • Last Payment Plan";
+    displayTotalCRC = lastPayment.initialAmountCRC;
   } else if (splitPayment) {
     // ORDER with 70/30 split payment
     receiptTitle = isEs
@@ -353,7 +379,7 @@ export default function OrderReceiptPage() {
     displayTotalCRC = (order.partsSubtotalCRC || order.totalCRC) - (order.discountCRC || 0);
   }
 
-  const countConfirmedTypes = [orderPaid, remaining30Paid, installPaid, servicePaid].filter(Boolean).length;
+  const countConfirmedTypes = [orderPaid, remaining30Paid, lastPaymentFinalPaid, installPaid, servicePaid].filter(Boolean).length;
 
   const buildShareUrl = () => {
     if (typeof window === "undefined") return "";
@@ -416,6 +442,17 @@ export default function OrderReceiptPage() {
                 }`}
               >
                 {splitPayment ? (isEs ? "Adelanto 70%" : "70% Deposit") : (isEs ? "Productos" : "Products")}
+              </button>
+            )}
+            {lastPayment && lastPaymentFinalPaid && (
+              <button
+                type="button"
+                onClick={() => setActiveType("LAST_PAYMENT_FINAL")}
+                className={`px-2.5 py-1 rounded transition ${
+                  activeType === "LAST_PAYMENT_FINAL" ? "bg-neutral-900 text-white" : "text-neutral-600 hover:text-neutral-900"
+                }`}
+              >
+                {isEs ? "Pago Final" : "Final Payment"}
               </button>
             )}
             {splitPayment && remaining30Paid && (
@@ -524,6 +561,19 @@ export default function OrderReceiptPage() {
             </span>
           </button>
 
+          {/* Direct link to Legal Last Payment Agreement when applicable */}
+          {lastPayment && (
+            <Link
+              href={`/pedidos/${order.id}/acuerdo-pago-final?lang=${selectedLang}${claimToken ? `&token=${encodeURIComponent(claimToken)}` : ""}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-[#1E3A8A] border border-blue-200 rounded-lg text-xs font-bold transition shadow-2xs"
+            >
+              <FileCheck2 className="w-3.5 h-3.5" />
+              <span>{isEs ? "Acuerdo Legal" : "Legal Agreement"}</span>
+            </Link>
+          )}
+
           {/* Minimalist Print / PDF Button */}
           <button
             type="button"
@@ -615,7 +665,9 @@ export default function OrderReceiptPage() {
             <div>
               <span className="text-neutral-500">{isEs ? "Plan de Pago: " : "Payment Plan: "}</span>
               <span className="font-bold text-neutral-900">
-                {splitPayment
+                {lastPayment
+                  ? (isEs ? "Last Payment (Pago Final Consolidado)" : "Last Payment (Consolidated Final Balance)")
+                  : splitPayment
                   ? (isEs ? "Adelanto 70% / Saldo 30%" : "70% Upfront / 30% Balance")
                   : (isEs ? "Pago Único 100%" : "Single 100% Payment")}
               </span>
@@ -758,6 +810,8 @@ export default function OrderReceiptPage() {
                       const itemSku = trimDocSku(rawSku, 22);
                       const qty = Math.max(1, Number(it.quantity) || 1);
                       const unitCost = Number(it.unitPriceCRC || it.priceCRC || it.price || 0);
+                      const origUnit = Number((it as any).originalUnitPriceCRC || 0);
+                      const itemDisc = Number((it as any).itemDiscountCRC || 0);
                       const lineSubtotal = unitCost * qty;
                       const paramsText = Array.isArray(it.selectedParameters) && it.selectedParameters.length > 0
                         ? it.selectedParameters.map((p) => `${p.name}: ${p.value}`).join(" | ")
@@ -768,12 +822,24 @@ export default function OrderReceiptPage() {
                           <td className="py-2 px-2">
                             <div className="font-bold text-neutral-900">{itemName}</div>
                             <div className="text-[9px] font-mono text-neutral-400 max-w-[240px] truncate" title={rawSku}>SKU: {itemSku}</div>
+                            {itemDisc > 0 && (
+                              <div className="text-[9px] font-bold text-emerald-700 mt-0.5">
+                                {isEs ? "Descuento producto:" : "Item discount:"} -{formatPrice(itemDisc)}
+                              </div>
+                            )}
                             {paramsText && (
                               <div className="text-[9px] text-neutral-500 mt-0.5">{paramsText}</div>
                             )}
                           </td>
                           <td className="py-2 px-2 text-center font-semibold text-neutral-800">{qty}</td>
-                          <td className="py-2 px-2 text-right font-mono text-neutral-700 font-semibold">{formatPrice(unitCost)}</td>
+                          <td className="py-2 px-2 text-right font-mono text-neutral-700 font-semibold">
+                            {origUnit > unitCost && (
+                              <span className="block text-[9px] line-through text-neutral-400 font-normal">
+                                {formatPrice(origUnit)}
+                              </span>
+                            )}
+                            {formatPrice(unitCost)}
+                          </td>
                           <td className="py-2 px-2 text-right font-bold text-neutral-900">{formatPrice(lineSubtotal)}</td>
                         </tr>
                       );
@@ -887,6 +953,10 @@ export default function OrderReceiptPage() {
               <span>
                 {isProformaView
                   ? isEs ? "TOTAL COTIZADO (100%):" : "QUOTED TOTAL (100%):"
+                  : lastPayment && activeType === "LAST_PAYMENT_FINAL"
+                  ? isEs ? "PAGO FINAL CONFIRMADO:" : "FINAL PAYMENT CONFIRMED:"
+                  : lastPayment && activeType === "ORDER"
+                  ? isEs ? "PAGO INICIAL CONFIRMADO:" : "INITIAL PAYMENT CONFIRMED:"
                   : splitPayment && activeType === "ORDER"
                   ? isEs ? "ADELANTO PAGADO (70%):" : "DEPOSIT PAID (70%):"
                   : splitPayment && activeType === "REMAINING_30"
@@ -898,6 +968,35 @@ export default function OrderReceiptPage() {
             <div className="text-[10px] text-neutral-500 text-right font-medium">
               {secondaryPrice(displayTotalCRC)}
             </div>
+            {lastPayment && (isProformaView || activeType === "ORDER") && (
+              <div className="mt-2 p-2.5 rounded-lg border bg-blue-50/80 border-blue-200 text-slate-900 text-[10px] space-y-1">
+                <div className="text-[9px] font-black uppercase tracking-wider text-[#1E3A8A]">
+                  {isEs ? "Modalidad Seleccionada: Last Payment (Pago Final)" : "Selected Payment Plan: Last Payment (Final Balance)"}
+                </div>
+                <div className="flex justify-between font-bold text-emerald-800">
+                  <span>{isEs ? "Pago Inicial Acordado:" : "Agreed Initial Payment:"}</span>
+                  <span className="font-mono">{formatPrice(lastPayment.initialAmountCRC)}</span>
+                </div>
+                <div className="flex justify-between font-extrabold text-[#1E3A8A]">
+                  <span>{isEs ? "Saldo Final Consolidado:" : "Consolidated Final Balance:"}</span>
+                  <span className="font-mono">{formatPrice(lastPayment.finalBalanceCRC)}</span>
+                </div>
+                <div className="text-[9px] text-[#991B1B] font-semibold pt-0.5 leading-snug">
+                  {lastPaymentFinalPaid
+                    ? isEs
+                      ? "✓ Saldo final confirmado — Pedido cancelado al 100%."
+                      : "✓ Final balance confirmed — Order 100% paid in full."
+                    : isEs
+                    ? "Se cancela al concluir instalación e inspección (incluye partes restantes, instalación y servicios). Vehículo sujeto a retención hasta pago total."
+                    : "Due upon installation & inspection completion (includes remaining parts, installation & services). Vehicle subject to retention/impoundment until paid in full."}
+                </div>
+              </div>
+            )}
+            {lastPayment && activeType === "LAST_PAYMENT_FINAL" && (
+              <div className="mt-2 p-2 rounded-lg border bg-emerald-50 border-emerald-200 text-emerald-800 text-[10px] font-bold text-center">
+                ✓ {isEs ? "ACUERDO LAST PAYMENT 100% CANCELADO — Saldo pendiente: ₡0" : "LAST PAYMENT AGREEMENT 100% PAID IN FULL — Remaining balance: ₡0"}
+              </div>
+            )}
             {facturaData && activeType !== "INSTALLATION" && (() => {
               const { netCRC, vatCRC } = computeIncludedVatBreakdown(displayTotalCRC);
               return (

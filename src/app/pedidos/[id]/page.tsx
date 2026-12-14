@@ -764,6 +764,29 @@ export default function OrderDetailPage() {
                     );
                   })()}
 
+                  {/* Last Payment Legal Agreement Button (for LAST_PAYMENT orders) */}
+                  {order && String(order.status || "").toUpperCase() !== "CANCELLED" && (() => {
+                    try {
+                      const docs = typeof order.serviceDocumentsJson === "string"
+                        ? JSON.parse(order.serviceDocumentsJson)
+                        : order.serviceDocumentsJson;
+                      return docs?.paymentPlan === "LAST_PAYMENT" || docs?.lastPayment?.enabled === true;
+                    } catch {
+                      return false;
+                    }
+                  })() && (
+                    <Link
+                      href={`/pedidos/${order.id}/acuerdo-pago-final?lang=${lang}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-all shadow-2xs"
+                    >
+                      <Receipt className="w-3.5 h-3.5 text-blue-300" />
+                      <span>{lang === "es" ? "Acuerdo Last Payment (PDF)" : "Last Payment Agreement (PDF)"}</span>
+                      <ExternalLink className="w-2.5 h-2.5 text-slate-400" />
+                    </Link>
+                  )}
+
                   {/* Pre-Purchase / Proforma Receipt Button (available in COTIZACION and all active states) */}
                   {order && String(order.status || "").toUpperCase() !== "CANCELLED" && (
                     <Link

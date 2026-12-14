@@ -133,7 +133,17 @@ export async function POST(
       (isCurrentRejected && rejectionType === "REMAINING_30") ||
       currentStatusUpper === "REMAINING_30_PAYMENT";
 
-    if (isRemaining30Submission) {
+    const isLastPaymentFinalSubmission = String(paymentPhase || "").toUpperCase() === "LAST_PAYMENT_FINAL";
+
+    if (isLastPaymentFinalSubmission) {
+      if (!paymentProofUrl || !String(paymentProofUrl).trim()) {
+        if (idempotencyKey) releaseIdempotency(idempotencyKey);
+        return NextResponse.json(
+          { success: false, error: "Debes adjuntar el comprobante del pago final consolidado." },
+          { status: 400 }
+        );
+      }
+    } else if (isRemaining30Submission) {
       const splitData = extractSplitPayment(order);
       if (!splitData) {
         if (idempotencyKey) releaseIdempotency(idempotencyKey);
@@ -191,7 +201,23 @@ export async function POST(
       updatePayload.paidCurrency = normalizedCurrency;
     }
 
-    if (isRemaining30Submission) {
+    if (isLastPaymentFinalSubmission) {
+      const { extractLastPayment } = await import("@/lib/splitPayment");
+      const existingLp = extractLastPayment(order);
+      if (existingLp) {
+        targetStatus = order.status === "COTIZACION" ? "PAYMENT_CONFIRMATION" : order.status;
+        serviceDocs.paymentPlan = "LAST_PAYMENT";
+        serviceDocs.lastPayment = {
+          ...existingLp,
+          finalProofUrl: String(paymentProofUrl),
+          finalPaidAt: new Date().toISOString(),
+          finalCurrency: normalizedCurrency,
+          finalReference: sanitizedReference || existingLp.finalReference || null,
+          finalRejected: false,
+          finalRejectionReason: null,
+        };
+      }
+    } else if (isRemaining30Submission) {
       targetStatus = "REMAINING_30_PAYMENT";
       const existingSplit = extractSplitPayment(order)!;
       serviceDocs.paymentPlan = "SPLIT_70_30";

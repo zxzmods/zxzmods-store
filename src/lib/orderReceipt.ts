@@ -1,7 +1,12 @@
 import { COMPANY_CONFIG } from "@/config/company";
 import { formatCRC, formatUSD, convertCRCToUSD } from "@/lib/i18n";
 import { trimDocSku } from "@/lib/utils";
-import { extractSplitPayment, isRemaining30Confirmed } from "@/lib/splitPayment";
+import {
+  extractSplitPayment,
+  isRemaining30Confirmed,
+  extractLastPayment,
+  isLastPaymentFinalConfirmed,
+} from "@/lib/splitPayment";
 
 export interface ReceiptItem {
   id?: string;
@@ -20,6 +25,10 @@ export interface ReceiptItem {
   freeInstallation?: boolean;
   supplierLeadDaysMin?: number | null;
   supplierLeadDaysMax?: number | null;
+  originalUnitPriceCRC?: number | null;
+  discountType?: string | null;
+  discountValue?: number | null;
+  itemDiscountCRC?: number | null;
   selectedParameters?: Array<{ name: string; value: string }>;
 }
 
@@ -80,7 +89,14 @@ export interface ReceiptOrderData {
   } | null;
 }
 
-export type ReceiptPaymentType = "PROFORMA" | "ORDER" | "REMAINING_30" | "INSTALLATION" | "SERVICE" | "COMPLETE";
+export type ReceiptPaymentType =
+  | "PROFORMA"
+  | "ORDER"
+  | "REMAINING_30"
+  | "LAST_PAYMENT_FINAL"
+  | "INSTALLATION"
+  | "SERVICE"
+  | "COMPLETE";
 
 export interface ReceiptCompanyInfo {
   legalName?: string | null;
@@ -304,13 +320,23 @@ export function generateProformaTextSummary(
     lines.push(`${isEs ? "Descuento" : "Discount"}: -${formatCRC(order.discountCRC || 0)}`);
   }
   const totalCRC = splitPayment ? splitPayment.totalOrderCRC : order.totalCRC;
+  const lastPayment = extractLastPayment(order);
   if (facturaData) {
-    const { netCRC, vatCRC } = computeIncludedVatBreakdown(totalCRC);
+    const { netCRC, vatCRC } = computeIncludedVatBreakdown(lastPayment ? lastPayment.grandTotalCRC : totalCRC);
     lines.push(`${isEs ? "Subtotal Neto (sin IVA)" : "Net Subtotal (excl. VAT)"}: ${formatCRC(netCRC)}`);
     lines.push(`${isEs ? "IVA (13% incluido)" : "VAT (13% included)"}: ${formatCRC(vatCRC)}`);
   }
-  lines.push(`${isEs ? "Total (100%, IVA incluido)" : "Total (100%, VAT included)"}: ${fmt(totalCRC)}`);
-  if (splitPayment) {
+  lines.push(`${isEs ? "Total (100%, IVA incluido)" : "Total (100%, VAT included)"}: ${fmt(lastPayment ? lastPayment.grandTotalCRC : totalCRC)}`);
+  if (lastPayment) {
+    lines.push(`${isEs ? "Plan de Pago" : "Payment Plan"}: Last Payment (${isEs ? "Pago Final al Terminar Instalación" : "Final Payment Upon Completion"})`);
+    lines.push(`  • ${isEs ? "Pago Inicial Acordado" : "Agreed Initial Payment"}: ${fmt(lastPayment.initialAmountCRC)}`);
+    lines.push(`  • ${isEs ? "Saldo Final Consolidado (partes + instalación + servicios)" : "Consolidated Final Balance (parts + installation + services)"}: ${fmt(lastPayment.finalBalanceCRC)}`);
+    lines.push(
+      isEs
+        ? "  • Cláusula de Retención: Si el saldo final no es cancelado al concluir la instalación e inspección, el vehículo permanecerá retenido en custodia por ZxZ Mods hasta la cancelación total."
+        : "  • Retention Clause: If the final balance is not paid upon completion & inspection, the vehicle will be impounded/retained by ZxZ Mods until full payment is received."
+    );
+  } else if (splitPayment) {
     lines.push(`${isEs ? "Plan de Pago" : "Payment Plan"}: ${isEs ? "Adelanto 70% / Saldo 30%" : "70% Deposit / 30% Balance"}`);
     lines.push(`  • ${isEs ? "Adelanto (70%)" : "Deposit (70%)"}: ${fmt(splitPayment.initial70AmountCRC)}`);
     lines.push(`  • ${isEs ? "Saldo Restante (30%)" : "Remaining Balance (30%)"}: ${fmt(splitPayment.remaining30AmountCRC)}`);
@@ -421,6 +447,7 @@ export function hasAnyConfirmedPayment(order: ReceiptOrderData): boolean {
   return (
     isOrderPaymentConfirmed(order) ||
     isRemaining30PaymentConfirmed(order) ||
+    isLastPaymentFinalConfirmed(order) ||
     isInstallationPaymentConfirmed(order) ||
     isServicePaymentConfirmed(order)
   );
@@ -484,6 +511,8 @@ export function generateReceiptHtml(
 
   const orderPaid = isOrderPaymentConfirmed(order);
   const remaining30Paid = isRemaining30PaymentConfirmed(order);
+  const lastPayment = extractLastPayment(order);
+  const lastPaymentFinalPaid = isLastPaymentFinalConfirmed(order);
   const installPaid = isInstallationPaymentConfirmed(order);
   const servicePaid = isServicePaymentConfirmed(order);
   const splitPayment = extractSplitPayment(order);
@@ -655,10 +684,29 @@ export function generateReceiptHtml(
       ` : ""}
       <div class="summary-row total">
         <span>${isEs ? "TOTAL COTIZADO (100%):" : "QUOTED TOTAL (100%):"}</span>
-        <span>${formatPrice(fullTotalCRC)}</span>
+        <span>${formatPrice(lastPayment ? lastPayment.grandTotalCRC : fullTotalCRC)}</span>
       </div>
-      <div class="secondary-total">${secondaryPrice(fullTotalCRC)}</div>
-      ${splitPayment ? `
+      <div class="secondary-total">${secondaryPrice(lastPayment ? lastPayment.grandTotalCRC : fullTotalCRC)}</div>
+      ${lastPayment ? `
+        <div style="margin-top: 8px; padding: 7px 9px; border-radius: 6px; background: #eff6ff; border: 1px solid #bfdbfe; color: #0f172a; font-size: 10px; line-height: 1.45;">
+          <div style="font-weight: 800; text-transform: uppercase; font-size: 9px; letter-spacing: 0.03em; color: #1e3a8a; margin-bottom: 3px;">
+            ${isEs ? "Modalidad Seleccionada: Last Payment (Pago Final)" : "Selected Payment Plan: Last Payment (Final Balance)"}
+          </div>
+          <div style="display:flex; justify-content:space-between; font-weight: 700; color: #065f46;">
+            <span>${isEs ? "Pago Inicial Acordado:" : "Agreed Initial Payment:"}</span>
+            <span>${formatPrice(lastPayment.initialAmountCRC)}</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; font-weight: 800; color: #1e3a8a; margin-top: 2px;">
+            <span>${isEs ? "Saldo Final Consolidado:" : "Consolidated Final Balance:"}</span>
+            <span>${formatPrice(lastPayment.finalBalanceCRC)}</span>
+          </div>
+          <div style="margin-top: 4px; font-size: 9px; color: #991b1b; font-weight: 600;">
+            ${isEs
+              ? "Se cancela al terminar la instalación e inspección (incluye partes restantes, instalación y servicios). En caso de no pago, el vehículo permanecerá retenido por la empresa hasta cancelar."
+              : "Paid upon completion of installation & inspection (includes remaining parts, installation & services). Vehicle remains retained/impounded by the company until full payment."}
+          </div>
+        </div>
+      ` : splitPayment ? `
         <div style="margin-top: 8px; padding: 7px 9px; border-radius: 6px; background: #f8fafc; border: 1px solid #cbd5e1; color: #0f172a; font-size: 10px; line-height: 1.45;">
           <div style="font-weight: 800; text-transform: uppercase; font-size: 9px; letter-spacing: 0.03em; color: #1e3a8a; margin-bottom: 3px;">
             ${isEs ? "Modalidad Seleccionada: Plan 70% / 30%" : "Selected Payment Plan: 70% / 30% Split"}
@@ -738,6 +786,57 @@ export function generateReceiptHtml(
         <span>${formatPrice(totalAmountCRC)}</span>
       </div>
       <div class="secondary-total">${secondaryPrice(totalAmountCRC)}</div>
+    `;
+  } else if (effectiveType === "LAST_PAYMENT_FINAL" && lastPayment) {
+    receiptTitle = isEs
+      ? "COMPROBANTE OFICIAL DE PAGO FINAL CONSOLIDADO (100% CANCELADO)"
+      : "OFFICIAL CONSOLIDATED FINAL PAYMENT RECEIPT (100% PAID)";
+    paymentStatusLabel = isEs
+      ? "Last Payment Final Confirmado • Cancelado 100%"
+      : "Last Payment Final Confirmed • Paid in Full (100%)";
+    totalAmountCRC = lastPayment.finalBalanceCRC;
+
+    itemsRowsHtml = items.length > 0 ? items.map((it, idx) => {
+      const itemName = isEs ? it.nameEs || it.title || it.name || it.nameEn || "Artículo" : it.nameEn || it.title || it.name || it.nameEs || "Item";
+      const rawSku = it.sku || it.slug || (it.id ? String(it.id).slice(0, 10) : `ITM-${idx + 1}`);
+      const itemSku = trimDocSku(rawSku, 22);
+      const qty = Math.max(1, Number(it.quantity) || 1);
+      const unitCost = Number(it.unitPriceCRC || it.priceCRC || it.price || 0);
+      const origUnit = Number(it.originalUnitPriceCRC || 0);
+      const itemDisc = Number(it.itemDiscountCRC || 0);
+      const lineSubtotal = unitCost * qty;
+      return `
+        <tr>
+          <td>
+            <div class="item-name">${itemName}</div>
+            <div class="item-sku">SKU: ${itemSku}${itemDisc > 0 ? ` • <span style="color:#059669;font-weight:700;">${isEs ? "Desc." : "Disc."} -${formatPrice(itemDisc)}</span>` : ""}</div>
+          </td>
+          <td style="text-align: center; font-weight: 600;">${qty}</td>
+          <td style="text-align: right; font-family: monospace;">${origUnit > unitCost ? `<div style="text-decoration:line-through;color:#9ca3af;font-size:9px;">${formatPrice(origUnit)}</div>` : ""}${formatPrice(unitCost)}</td>
+          <td style="text-align: right; font-weight: 700;">${formatPrice(lineSubtotal)}</td>
+        </tr>
+      `;
+    }).join("") : "";
+
+    summaryRowsHtml = `
+      <div class="summary-row">
+        <span>${isEs ? "Total Consolidado (Partes + Instal. + Servicios):" : "Consolidated Total (Parts + Install + Services):"}</span>
+        <span>${formatPrice(lastPayment.grandTotalCRC)}</span>
+      </div>
+      ${lastPayment.initialAmountCRC > 0 ? `
+        <div class="summary-row" style="color: #059669; font-weight: 600;">
+          <span>${isEs ? "Pago Inicial Previo:" : "Prior Initial Payment:"}</span>
+          <span>-${formatPrice(lastPayment.initialAmountCRC)}</span>
+        </div>
+      ` : ""}
+      <div class="summary-row total">
+        <span>${isEs ? "PAGO FINAL CONFIRMADO:" : "FINAL PAYMENT CONFIRMED:"}</span>
+        <span>${formatPrice(lastPayment.finalBalanceCRC)}</span>
+      </div>
+      <div class="secondary-total">${secondaryPrice(lastPayment.finalBalanceCRC)}</div>
+      <div style="margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 10px; font-weight: 700; text-align: center;">
+        ✓ ${isEs ? "ACUERDO LAST PAYMENT 100% CANCELADO — Saldo pendiente: ₡0" : "LAST PAYMENT AGREEMENT 100% PAID IN FULL — Remaining balance: ₡0"}
+      </div>
     `;
   } else if (effectiveType === "REMAINING_30" && splitPayment) {
     receiptTitle = isEs
@@ -881,7 +980,15 @@ export function generateReceiptHtml(
   } else {
     // Default ORDER payment receipt
     const fullPartsNetCRC = (order.partsSubtotalCRC || order.totalCRC) - (order.discountCRC || 0);
-    if (splitPayment) {
+    if (lastPayment) {
+      receiptTitle = isEs
+        ? "COMPROBANTE OFICIAL DE PAGO INICIAL (LAST PAYMENT)"
+        : "OFFICIAL INITIAL PAYMENT RECEIPT (LAST PAYMENT)";
+      paymentStatusLabel = isEs
+        ? "Pago Inicial Confirmado • Plan Last Payment"
+        : "Initial Payment Confirmed • Last Payment Plan";
+      totalAmountCRC = lastPayment.initialAmountCRC;
+    } else if (splitPayment) {
       receiptTitle = isEs
         ? "COMPROBANTE OFICIAL DE ADELANTO (70%)"
         : "OFFICIAL 70% DEPOSIT RECEIPT";
@@ -926,7 +1033,36 @@ export function generateReceiptHtml(
       </tr>
     `;
 
-    summaryRowsHtml = splitPayment
+    summaryRowsHtml = lastPayment
+      ? `
+      <div class="summary-row">
+        <span>${isEs ? "Total Consolidado (Partes + Instal. + Servicios):" : "Consolidated Total (Parts + Install + Services):"}</span>
+        <span>${formatPrice(lastPayment.grandTotalCRC)}</span>
+      </div>
+      <div class="summary-row total">
+        <span>${isEs ? "PAGO INICIAL CONFIRMADO:" : "INITIAL PAYMENT CONFIRMED:"}</span>
+        <span>${formatPrice(lastPayment.initialAmountCRC)}</span>
+      </div>
+      <div class="secondary-total">${secondaryPrice(lastPayment.initialAmountCRC)}</div>
+      <div style="margin-top: 8px; padding: 7px 9px; border-radius: 6px; background: ${lastPaymentFinalPaid ? "#ecfdf5" : "#eff6ff"}; border: 1px solid ${lastPaymentFinalPaid ? "#a7f3d0" : "#bfdbfe"}; color: ${lastPaymentFinalPaid ? "#065f46" : "#1e3a8a"}; font-size: 10px; line-height: 1.4;">
+        <div style="display:flex; justify-content:space-between; font-weight: 800;">
+          <span>${isEs ? "Saldo Final Consolidado:" : "Consolidated Final Balance:"}</span>
+          <span>${formatPrice(lastPayment.finalBalanceCRC)}</span>
+        </div>
+        <div style="margin-top: 2px; font-weight: 500;">
+          ${
+            lastPaymentFinalPaid
+              ? isEs
+                ? "✓ Saldo final confirmado — Pedido cancelado al 100%."
+                : "✓ Final balance confirmed — Order 100% paid in full."
+              : isEs
+              ? "Pendiente de cancelar al concluir la instalación e inspección. Sujeto a cláusula de retención del vehículo hasta pago total."
+              : "Due upon completion of installation & inspection. Subject to vehicle retention/impoundment clause until paid in full."
+          }
+        </div>
+      </div>
+    `
+      : splitPayment
       ? `
       <div class="summary-row">
         <span>${isEs ? "Subtotal de Partes:" : "Parts Subtotal:"}</span>
@@ -1311,7 +1447,7 @@ export function generateReceiptHtml(
       <div class="info-col">
         <div class="info-title">${isProforma ? (isEs ? "Detalles de Cotización & Entrega" : "Quotation & Delivery Info") : (isEs ? "Detalles del Pago & Entrega" : "Payment & Delivery Info")}</div>
         <div class="info-line"><span class="info-label">${isEs ? "Estado:" : "Status:"}</span> <span class="info-value">${paymentStatusLabel}</span></div>
-        <div class="info-line"><span class="info-label">${isEs ? "Plan de Pago:" : "Payment Plan:"}</span> <span class="info-value">${splitPayment ? (isEs ? "Adelanto 70% / Saldo 30%" : "70% Upfront / 30% Balance") : (isEs ? "Pago Único 100%" : "Single 100% Payment")}</span></div>
+        <div class="info-line"><span class="info-label">${isEs ? "Plan de Pago:" : "Payment Plan:"}</span> <span class="info-value">${lastPayment ? (isEs ? "Last Payment (Pago Final Consolidado)" : "Last Payment (Consolidated Final Balance)") : splitPayment ? (isEs ? "Adelanto 70% / Saldo 30%" : "70% Upfront / 30% Balance") : (isEs ? "Pago Único 100%" : "Single 100% Payment")}</span></div>
         ${isProforma ? `<div class="info-line"><span class="info-label">${isEs ? "Entrega Estimada:" : "Estimated Delivery:"}</span> <span class="info-value">${escapeReceiptHtml(deliveryEstimate)}</span></div>` : ""}
         <div class="info-line"><span class="info-label">${isEs ? "Método de Pago:" : "Payment Method:"}</span> <span class="info-value">${paymentMethodLabel}</span></div>
         <div class="info-line"><span class="info-label">${isEs ? "Moneda:" : "Currency:"}</span> <span class="info-value">${currency === "USD" ? "Dólares ($ USD)" : "Colones (₡ CRC)"}</span></div>

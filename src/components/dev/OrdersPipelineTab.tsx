@@ -8,10 +8,17 @@ import {
   extractSplitPayment,
   isSplitPaymentOrder,
   computeSplitPaymentAmounts,
+  extractLastPayment,
+  isLastPaymentOrder,
+  isLastPaymentFinalConfirmed,
+  getOrderPaymentPlanType,
   PaymentPlanType,
+  LastPaymentInitialMode,
 } from "@/lib/splitPayment";
+import { computeItemDiscountLine, ItemDiscountType } from "@/lib/itemDiscount";
 import { extractProformaConfig } from "@/lib/orderReceipt";
 import { OrderProformaCard } from "@/components/dev/OrderProformaCard";
+import { LastPaymentControlCard } from "@/components/dev/LastPaymentControlCard";
 import { OrderElectronicInvoiceCard } from "@/components/orders/OrderElectronicInvoiceCard";
 import {
   Search,
@@ -95,6 +102,10 @@ interface OrderItem {
   supplierUrl?: string | null;
   supplierStockStatus?: string;
   supplierStockMessage?: string;
+  originalUnitPriceCRC?: number;
+  discountType?: string;
+  discountValue?: number;
+  itemDiscountCRC?: number;
   parametersSummary?: string;
   selectedParameters?: Array<{
     parameterId: string;
@@ -123,6 +134,7 @@ interface OrderData {
   installationCostCRC?: number | null;
   shippingCostCRC?: number | null;
   pickupCostCRC?: number | null;
+  discountCRC?: number | null;
   serviceType: string;
   shippingAddress: string | null;
   itemsJson: string;
@@ -349,6 +361,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
   const [quoteDiscountReason, setQuoteDiscountReason] = useState("");
   const [quoteMasterPassword, setQuoteMasterPassword] = useState("");
   const [quotePaymentPlan, setQuotePaymentPlan] = useState<PaymentPlanType>("FULL_100");
+  const [quoteLastPaymentMode, setQuoteLastPaymentMode] = useState<LastPaymentInitialMode>("AMOUNT");
+  const [quoteLastPaymentValue, setQuoteLastPaymentValue] = useState("0");
   const [quoteProformaDeliveryEstimate, setQuoteProformaDeliveryEstimate] = useState("");
   const [quoteProformaCustomConditions, setQuoteProformaCustomConditions] = useState("");
 
@@ -427,6 +441,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     orderPartsCostCRC: string;
     purchaseProofUrls: string[];
     paymentPlan: PaymentPlanType;
+    lastPaymentInitialMode: LastPaymentInitialMode;
+    lastPaymentInitialValue: string;
     proformaDeliveryEstimate: string;
     proformaCustomConditions: string;
   }>({
@@ -442,6 +458,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     orderPartsCostCRC: "",
     purchaseProofUrls: [],
     paymentPlan: "FULL_100",
+    lastPaymentInitialMode: "AMOUNT",
+    lastPaymentInitialValue: "0",
     proformaDeliveryEstimate: "",
     proformaCustomConditions: "",
   });
@@ -1199,9 +1217,23 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
 
     const skipInstallPayment = shouldSkipInstallationPayment(order, order.installationCostCRC, order.laborSubtotalCRC);
     const requiresInstall = isServiceRequiringInstallation(order.serviceType);
+    const isOrderLastPayment = isLastPaymentOrder(order);
 
     // RULE 3: In any service that requires installation, installation payment is a requirement.
+    // (Bypassed for Last Payment — consolidated into Final Payment proof; require Final Payment confirmed to COMPLETE)
+    if (isOrderLastPayment && targetUpper === "COMPLETED" && !isLastPaymentFinalConfirmed(order)) {
+      setFeedback({
+        type: "error",
+        msg:
+          lang === "es"
+            ? "No se puede completar el pedido Last Payment hasta adjuntar y confirmar el Comprobante de Pago Final Consolidado."
+            : "Cannot complete Last Payment order until the Consolidated Final Payment Proof is attached and confirmed.",
+      });
+      return;
+    }
+
     const isTargetRequiringInstallPayment =
+      !isOrderLastPayment &&
       requiresInstall &&
       !skipInstallPayment &&
       (
@@ -1262,12 +1294,17 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     const hasInstallation =
       (managingOrder.laborSubtotalCRC || 0) > 0 || (managingOrder.installationCostCRC || 0) > 0;
 
+    const managingLp = extractLastPayment(managingOrder);
+    const isManagingLastPayment = manageForm.paymentPlan === "LAST_PAYMENT" || Boolean(managingLp);
+
     // RULE 1: Can't advance without order payment in 'confirmacion de pago' state
+    // (For Last Payment with ₡0 initial payment, no initial proof is required)
     if (
       currentUpper === "PAYMENT_CONFIRMATION" &&
       targetUpper !== "PAYMENT_CONFIRMATION" &&
       targetUpper !== "PAYMENT_REJECTED" &&
-      targetUpper !== "CANCELLED"
+      targetUpper !== "CANCELLED" &&
+      !(isManagingLastPayment && (managingLp?.initialAmountCRC ?? 0) === 0)
     ) {
       const hasOrderProof = Boolean(
         manageForm.paymentProofUrl.trim() || managingOrder.paymentProofUrl
@@ -1318,7 +1355,9 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     }
 
     // RULE 2: Can't advance without service payment proof in 'confirmar pago de servicio' state
+    // (Bypassed for Last Payment — service fee is consolidated into the Final Payment at completion)
     if (
+      !isManagingLastPayment &&
       currentUpper === "CONFIRM_SERVICE_PAYMENT" &&
       targetUpper !== "CONFIRM_SERVICE_PAYMENT" &&
       targetUpper !== "CANCELLED"
@@ -1348,7 +1387,20 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     const requiresInstall = isServiceRequiringInstallation(manageForm.serviceType || managingOrder.serviceType);
 
     // RULE 3: In any service that requires installation, installation payment is a requirement.
+    // (Bypassed for Last Payment — consolidated into Final Payment proof; require Final Payment confirmed to COMPLETE)
+    if (isManagingLastPayment && targetUpper === "COMPLETED" && !isLastPaymentFinalConfirmed(managingOrder)) {
+      setFeedback({
+        type: "error",
+        msg:
+          lang === "es"
+            ? "No se puede completar el pedido Last Payment hasta adjuntar y confirmar el Comprobante de Pago Final Consolidado."
+            : "Cannot complete Last Payment order until the Consolidated Final Payment Proof is attached and confirmed.",
+      });
+      return;
+    }
+
     const isTargetRequiringInstallPayment =
+      !isManagingLastPayment &&
       requiresInstall &&
       !skipInstallPayment &&
       (
@@ -1591,7 +1643,10 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     setQuoteDiscountValue(String(order.discountValue || 0));
     setQuoteDiscountReason(order.discountReason || "");
     setQuoteMasterPassword("");
-    setQuotePaymentPlan(isSplitPaymentOrder(order) ? "SPLIT_70_30" : "FULL_100");
+    setQuotePaymentPlan(getOrderPaymentPlanType(order));
+    const quoteLp = extractLastPayment(order);
+    setQuoteLastPaymentMode(quoteLp?.initialMode || "AMOUNT");
+    setQuoteLastPaymentValue(String(quoteLp?.initialInputValue ?? 0));
     const quoteProforma = extractProformaConfig(order);
     setQuoteProformaDeliveryEstimate(quoteProforma.deliveryEstimate || "");
     setQuoteProformaCustomConditions(quoteProforma.customConditions || "");
@@ -1698,6 +1753,9 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
           notes: quoteForm.notes.trim() || null,
           staffNotes: quoteForm.staffNotes.trim() || null,
           paymentPlan: quotePaymentPlan,
+          lastPaymentInitialMode: quotePaymentPlan === "LAST_PAYMENT" ? quoteLastPaymentMode : undefined,
+          lastPaymentInitialValue:
+            quotePaymentPlan === "LAST_PAYMENT" ? Math.max(0, parseFloat(quoteLastPaymentValue) || 0) : undefined,
           proformaDeliveryEstimate: quoteProformaDeliveryEstimate.trim(),
           proformaCustomConditions: quoteProformaCustomConditions.trim(),
         }),
@@ -1795,7 +1853,9 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
       installationDurationMinutes: initialDurationMinutes,
       orderPartsCostCRC: initialPartsCost,
       purchaseProofUrls: initialPurchaseProofs,
-      paymentPlan: isSplitPaymentOrder(order) ? "SPLIT_70_30" : "FULL_100",
+      paymentPlan: getOrderPaymentPlanType(order),
+      lastPaymentInitialMode: extractLastPayment(order)?.initialMode || "AMOUNT",
+      lastPaymentInitialValue: String(extractLastPayment(order)?.initialInputValue ?? 0),
       proformaDeliveryEstimate: extractProformaConfig(order).deliveryEstimate || "",
       proformaCustomConditions: extractProformaConfig(order).customConditions || "",
     });
@@ -1817,12 +1877,17 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     const hasInstallation =
       (managingOrder.laborSubtotalCRC || 0) > 0 || (managingOrder.installationCostCRC || 0) > 0;
 
+    const managingLp = extractLastPayment(managingOrder);
+    const isManagingLastPayment = manageForm.paymentPlan === "LAST_PAYMENT" || Boolean(managingLp);
+
     // RULE 1: Can't advance without order payment in 'confirmacion de pago' state
+    // (For Last Payment with ₡0 initial payment, no initial proof is required)
     if (
       currentUpper === "PAYMENT_CONFIRMATION" &&
       targetUpper !== "PAYMENT_CONFIRMATION" &&
       targetUpper !== "PAYMENT_REJECTED" &&
-      targetUpper !== "CANCELLED"
+      targetUpper !== "CANCELLED" &&
+      !(isManagingLastPayment && (managingLp?.initialAmountCRC ?? 0) === 0)
     ) {
       const hasOrderProof = Boolean(
         manageForm.paymentProofUrl.trim() || managingOrder.paymentProofUrl
@@ -1873,7 +1938,9 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     }
 
     // RULE 2: Can't advance without service payment proof in 'confirmar pago de servicio' state
+    // (Bypassed for Last Payment — service fee is consolidated into the Final Payment at completion)
     if (
+      !isManagingLastPayment &&
       currentUpper === "CONFIRM_SERVICE_PAYMENT" &&
       targetUpper !== "CONFIRM_SERVICE_PAYMENT" &&
       targetUpper !== "CANCELLED"
@@ -1903,7 +1970,20 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     const requiresInstall = isServiceRequiringInstallation(manageForm.serviceType || managingOrder.serviceType);
 
     // RULE 3: In any service that requires installation, installation payment is a requirement.
+    // (Bypassed for Last Payment — consolidated into Final Payment proof; require Final Payment confirmed to COMPLETE)
+    if (isManagingLastPayment && targetUpper === "COMPLETED" && !isLastPaymentFinalConfirmed(managingOrder)) {
+      setFeedback({
+        type: "error",
+        msg:
+          lang === "es"
+            ? "No se puede completar el pedido Last Payment hasta adjuntar y confirmar el Comprobante de Pago Final Consolidado."
+            : "Cannot complete Last Payment order until the Consolidated Final Payment Proof is attached and confirmed.",
+      });
+      return;
+    }
+
     const isTargetRequiringInstallPayment =
+      !isManagingLastPayment &&
       requiresInstall &&
       !skipInstallPayment &&
       (
@@ -1960,6 +2040,11 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
           orderPartsCostCRC: manageForm.orderPartsCostCRC !== "" ? Math.max(0, Math.round(Number(manageForm.orderPartsCostCRC) || 0)) : undefined,
           purchaseProofUrls: manageForm.purchaseProofUrls,
           paymentPlan: manageForm.paymentPlan,
+          lastPaymentInitialMode: manageForm.paymentPlan === "LAST_PAYMENT" ? manageForm.lastPaymentInitialMode : undefined,
+          lastPaymentInitialValue:
+            manageForm.paymentPlan === "LAST_PAYMENT"
+              ? Math.max(0, parseFloat(manageForm.lastPaymentInitialValue) || 0)
+              : undefined,
           proformaDeliveryEstimate: manageForm.proformaDeliveryEstimate.trim(),
           proformaCustomConditions: manageForm.proformaCustomConditions.trim(),
         }),
@@ -2569,61 +2654,136 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                 {quoteForm.items.length === 0 ? (
                   <p className="text-xs text-slate-400 text-center py-4">No hay ítems en esta cotización.</p>
                 ) : (
-                  quoteForm.items.map((item, idx) => (
+                  quoteForm.items.map((item: any, idx) => {
+                    const origUnit =
+                      Number(item.originalUnitPriceCRC) > 0
+                        ? Number(item.originalUnitPriceCRC)
+                        : Number(item.priceCRC) || 0;
+                    const itemDiscType: ItemDiscountType = item.discountType || "NONE";
+                    const itemDiscVal = item.discountValue ?? 0;
+                    const itemDiscCRC = Number(item.itemDiscountCRC) || 0;
+
+                    const updateQuoteItemDiscount = (
+                      nextType: ItemDiscountType,
+                      nextValRaw: string | number,
+                      nextQty?: number
+                    ) => {
+                      const q = nextQty ?? Math.max(1, Number(item.quantity) || 1);
+                      const calc = computeItemDiscountLine(
+                        origUnit,
+                        q,
+                        nextType,
+                        Number(nextValRaw) || 0
+                      );
+                      const updated = [...quoteForm.items];
+                      updated[idx] = {
+                        ...updated[idx],
+                        quantity: q,
+                        originalUnitPriceCRC: calc.originalUnitPriceCRC,
+                        priceCRC: calc.effectiveUnitPriceCRC,
+                        discountType: nextType,
+                        discountValue: nextType === "NONE" ? 0 : Math.max(0, Number(nextValRaw) || 0),
+                        itemDiscountCRC: calc.itemDiscountCRC,
+                      };
+                      setQuoteForm({ ...quoteForm, items: updated });
+                    };
+
+                    return (
                     <div
                       key={idx}
-                      className="p-3 bg-slate-50 rounded-2xl border border-slate-200/90 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs"
+                      className="p-3 bg-slate-50 rounded-2xl border border-slate-200/90 space-y-2 text-xs"
                     >
-                      <div className="flex-1 min-w-0">
-                        <span className="font-bold text-slate-900 block truncate">
-                          {item.name || item.title || "Artículo"}
-                        </span>
-                        {item.sku && <span className="text-[10px] text-slate-400 font-mono">SKU: {item.sku}</span>}
-                      </div>
+                      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                        <div className="flex-1 min-w-0">
+                          <span className="font-bold text-slate-900 block truncate">
+                            {item.name || item.title || "Artículo"}
+                          </span>
+                          {item.sku && <span className="text-[10px] text-slate-400 font-mono">SKU: {item.sku}</span>}
+                        </div>
 
-                      <div className="flex items-center gap-3">
-                        <div className="flex items-center gap-1.5">
-                          <label className="text-[10px] text-slate-400">Cant:</label>
-                          <input
-                            type="number"
-                            min="1"
-                            value={item.quantity || 1}
-                            onChange={(e) => {
-                              const q = Math.max(1, parseInt(e.target.value) || 1);
-                              const updated = [...quoteForm.items];
-                              updated[idx] = { ...updated[idx], quantity: q };
+                        <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-1.5">
+                            <label className="text-[10px] text-slate-400">Cant:</label>
+                            <input
+                              type="number"
+                              min="1"
+                              value={item.quantity || 1}
+                              onChange={(e) => {
+                                const q = Math.max(1, parseInt(e.target.value) || 1);
+                                updateQuoteItemDiscount(itemDiscType, itemDiscVal, q);
+                              }}
+                              className="w-14 bg-white border border-slate-200 rounded-lg p-1 text-center font-mono text-xs"
+                            />
+                          </div>
+
+                          <div className="flex items-center gap-1.5 bg-white px-2 py-1 rounded-lg border border-slate-200">
+                            <span className="text-[10px] text-slate-400">Precio:</span>
+                            <span className="font-bold font-mono text-xs text-slate-900">
+                              {formatCRC(item.priceCRC || 0)}
+                            </span>
+                          </div>
+
+                          <div className="text-right hidden sm:block">
+                            {itemDiscCRC > 0 && (
+                              <span className="block text-[10px] line-through text-slate-400 font-mono">
+                                {formatCRC(origUnit * (item.quantity || 1))}
+                              </span>
+                            )}
+                            <span className="font-black font-mono text-xs text-slate-900">
+                              {formatCRC((item.priceCRC || 0) * (item.quantity || 1))}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const updated = quoteForm.items.filter((_, i) => i !== idx);
                               setQuoteForm({ ...quoteForm, items: updated });
                             }}
-                            className="w-14 bg-white border border-slate-200 rounded-lg p-1 text-center font-mono text-xs"
-                          />
+                            className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg transition"
+                            title="Eliminar ítem"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
+                      </div>
 
-                        {/* Locked Price - User Rule: Remove ability to change product price */}
-                        <div className="flex items-center gap-1.5 bg-white px-2 py-1 rounded-lg border border-slate-200">
-                          <span className="text-[10px] text-slate-400">Precio:</span>
-                          <span className="font-bold font-mono text-xs text-slate-900">
-                            {formatCRC(item.priceCRC || 0)}
-                          </span>
-                        </div>
-
-                        <span className="font-black font-mono text-xs text-slate-900 hidden sm:inline-block">
-                          {formatCRC((item.priceCRC || 0) * (item.quantity || 1))}
+                      {/* Per-Product Discount Row (Amount CRC or %) */}
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/80">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          {lang === "es" ? "Desc. producto:" : "Item discount:"}
                         </span>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const updated = quoteForm.items.filter((_, i) => i !== idx);
-                            setQuoteForm({ ...quoteForm, items: updated });
-                          }}
-                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg transition"
-                          title="Eliminar ítem"
+                        <select
+                          value={itemDiscType}
+                          onChange={(e) =>
+                            updateQuoteItemDiscount(e.target.value as ItemDiscountType, itemDiscVal)
+                          }
+                          className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-800 focus:outline-none focus:border-slate-900"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                          <option value="NONE">{lang === "es" ? "Sin desc." : "None"}</option>
+                          <option value="PERCENTAGE">%</option>
+                          <option value="FIXED">₡</option>
+                        </select>
+                        {itemDiscType !== "NONE" && (
+                          <input
+                            type="number"
+                            min="0"
+                            max={itemDiscType === "PERCENTAGE" ? 100 : origUnit * (item.quantity || 1)}
+                            value={itemDiscVal}
+                            onChange={(e) => updateQuoteItemDiscount(itemDiscType, e.target.value)}
+                            placeholder={itemDiscType === "PERCENTAGE" ? "%" : "₡"}
+                            className="w-24 bg-white border border-slate-300 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-900 focus:outline-none focus:border-slate-900"
+                          />
+                        )}
+                        {itemDiscCRC > 0 && (
+                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                            -{formatCRC(itemDiscCRC)}
+                          </span>
+                        )}
                       </div>
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
 
@@ -2867,7 +3027,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <button
                         type="button"
                         onClick={() => setQuotePaymentPlan("FULL_100")}
@@ -2905,9 +3065,43 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                           {t.manualOrderPaymentPlanSplitDesc}
                         </div>
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setQuotePaymentPlan("LAST_PAYMENT")}
+                        className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                          quotePaymentPlan === "LAST_PAYMENT"
+                            ? "bg-[#1E3A8A] text-white border-[#1E3A8A] shadow-xs"
+                            : "bg-white text-slate-700 border-slate-200 hover:bg-blue-50/50"
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold">Last Payment</div>
+                        <div
+                          className={`text-[10px] mt-0.5 ${
+                            quotePaymentPlan === "LAST_PAYMENT" ? "text-blue-100" : "text-slate-500"
+                          }`}
+                        >
+                          {lang === "es" ? "Pago inicial + saldo al final" : "Initial + balance at end"}
+                        </div>
+                      </button>
                     </div>
 
-                    {quotePaymentPlan === "SPLIT_70_30" ? (
+                    {quotePaymentPlan === "LAST_PAYMENT" && editingQuoteOrder ? (
+                      <LastPaymentControlCard
+                        order={editingQuoteOrder}
+                        partsNetCRC={currentTotal}
+                        installationCostCRC={(editingQuoteOrder.installationCostCRC || 0) + (editingQuoteOrder.laborSubtotalCRC || 0)}
+                        serviceCostCRC={(editingQuoteOrder.shippingCostCRC || 0) + (editingQuoteOrder.pickupCostCRC || 0)}
+                        initialMode={quoteLastPaymentMode}
+                        onInitialModeChange={setQuoteLastPaymentMode}
+                        initialValue={quoteLastPaymentValue}
+                        onInitialValueChange={setQuoteLastPaymentValue}
+                        onOrderUpdated={(updated) => {
+                          setEditingQuoteOrder((prev) => (prev ? { ...prev, ...updated } : prev));
+                          setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
+                        }}
+                      />
+                    ) : quotePaymentPlan === "SPLIT_70_30" ? (
                       <div className="grid grid-cols-2 gap-2 pt-1">
                         <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
                           <span className="text-[10px] font-bold uppercase text-emerald-700 block">
@@ -4807,19 +5001,19 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                     </span>
                   </div>
 
-                  {/* Selector to view or update 100% vs 70%/30% */}
-                  <div className="grid grid-cols-2 gap-2">
+                  {/* Selector to view or update 100% vs 70%/30% vs Last Payment */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => setManageForm((prev) => ({ ...prev, paymentPlan: "FULL_100" }))}
                       className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
-                        !isSplitSelected
+                        manageForm.paymentPlan === "FULL_100"
                           ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
                           : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
                       }`}
                     >
                       <div className="text-xs font-extrabold">{t.manualOrderPaymentPlanFullLabel}</div>
-                      <div className={`text-[10px] mt-0.5 ${!isSplitSelected ? "text-slate-300" : "text-slate-500"}`}>
+                      <div className={`text-[10px] mt-0.5 ${manageForm.paymentPlan === "FULL_100" ? "text-slate-300" : "text-slate-500"}`}>
                         {formatCRC(managingOrder.totalCRC)}
                       </div>
                     </button>
@@ -4838,9 +5032,44 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                         70% / 30%
                       </div>
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setManageForm((prev) => ({ ...prev, paymentPlan: "LAST_PAYMENT" }))}
+                      className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                        manageForm.paymentPlan === "LAST_PAYMENT"
+                          ? "bg-[#1E3A8A] text-white border-[#1E3A8A] shadow-2xs"
+                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-blue-50/50"
+                      }`}
+                    >
+                      <div className="text-xs font-extrabold">Last Payment</div>
+                      <div className={`text-[10px] mt-0.5 ${manageForm.paymentPlan === "LAST_PAYMENT" ? "text-blue-100" : "text-slate-500"}`}>
+                        {lang === "es" ? "Pago Final" : "Final Pay"}
+                      </div>
+                    </button>
                   </div>
 
-                  {isSplitSelected ? (
+                  {manageForm.paymentPlan === "LAST_PAYMENT" ? (
+                    <LastPaymentControlCard
+                      order={managingOrder}
+                      partsNetCRC={Math.max(0, (managingOrder.partsSubtotalCRC || managingOrder.totalCRC) - (managingOrder.discountCRC || 0))}
+                      installationCostCRC={(managingOrder.installationCostCRC || 0) + (managingOrder.laborSubtotalCRC || 0)}
+                      serviceCostCRC={(managingOrder.shippingCostCRC || 0) + (managingOrder.pickupCostCRC || 0)}
+                      initialMode={manageForm.lastPaymentInitialMode}
+                      onInitialModeChange={(mode) =>
+                        setManageForm((prev) => ({ ...prev, lastPaymentInitialMode: mode }))
+                      }
+                      initialValue={manageForm.lastPaymentInitialValue}
+                      onInitialValueChange={(val) =>
+                        setManageForm((prev) => ({ ...prev, lastPaymentInitialValue: val }))
+                      }
+                      showFinalProofControls
+                      onOrderUpdated={(updated) => {
+                        setManagingOrder((prev) => (prev ? { ...prev, ...updated } : prev));
+                        setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
+                      }}
+                    />
+                  ) : isSplitSelected ? (
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                       <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-center">
                         <span className="text-[10px] font-bold uppercase text-slate-500 block">

@@ -4,10 +4,16 @@ import path from "path";
 import { prisma } from "@/lib/prisma";
 import { requireStealthSession } from "@/lib/stealthAuth";
 import { computeProductLivePricing } from "@/lib/productPricing";
-import { extractSplitPayment, isRemaining30Confirmed } from "@/lib/splitPayment";
+import {
+  extractSplitPayment,
+  isRemaining30Confirmed,
+  extractLastPayment,
+  isLastPaymentFinalConfirmed,
+} from "@/lib/splitPayment";
 import {
   resolvePrimaryPaymentDate,
   resolveRemaining30PaymentDate,
+  resolveLastPaymentFinalDate,
   resolveServicePaymentDate,
   resolveInstallPaymentDate,
   toCostaRicaDateParts,
@@ -453,23 +459,45 @@ export async function GET() {
 
       const splitPayment = extractSplitPayment(order);
       const is30Confirmed = Boolean(splitPayment && isRemaining30Confirmed(order));
+      const lastPayment = extractLastPayment(order);
+      const isLpFinalConfirmed = Boolean(lastPayment && isLastPaymentFinalConfirmed(order));
       const fullTaxCRC = Number(order.taxCRC) || 0;
 
-      // Primary slice (either 100% full order OR 70% upfront deposit)
+      // Primary slice (100% full order OR 70% upfront deposit OR Last Payment initial amount)
       let slice1GrossPartsCRC = 0;
       let slice1ProfitCRC = 0;
       let slice1PartsCostCRC = 0;
       let slice1TaxCRC = 0;
       let slice1DiscountCRC = 0;
 
-      // Secondary slice (30% remaining balance, ONLY when 30% payment is confirmed)
+      // Secondary slice (30% remaining balance OR Last Payment final balance, ONLY when confirmed)
       let slice2GrossPartsCRC = 0;
       let slice2ProfitCRC = 0;
       let slice2PartsCostCRC = 0;
       let slice2TaxCRC = 0;
       let slice2DiscountCRC = 0;
 
-      if (isPartsConfirmed) {
+      if (lastPayment) {
+        const lpInitialPaid =
+          lastPayment.initialAmountCRC > 0 &&
+          (isPartsConfirmed || lastPayment.initialConfirmed === true);
+        if (lpInitialPaid) {
+          const initialPartsGross = Math.min(orderGrossPartsCRC, lastPayment.initialAmountCRC);
+          const ratioInit = orderGrossPartsCRC > 0 ? initialPartsGross / orderGrossPartsCRC : 0;
+          slice1GrossPartsCRC = initialPartsGross;
+          slice1ProfitCRC = Math.round(netOrderProfitCRC * ratioInit);
+          slice1PartsCostCRC = Math.round(orderItemsCostCRC * ratioInit);
+          slice1TaxCRC = Math.round(fullTaxCRC * ratioInit);
+          slice1DiscountCRC = Math.round(discountCRC * ratioInit);
+        }
+        if (isLpFinalConfirmed) {
+          slice2GrossPartsCRC = Math.max(0, orderGrossPartsCRC - slice1GrossPartsCRC);
+          slice2ProfitCRC = Math.max(0, netOrderProfitCRC - slice1ProfitCRC);
+          slice2PartsCostCRC = Math.max(0, orderItemsCostCRC - slice1PartsCostCRC);
+          slice2TaxCRC = Math.max(0, fullTaxCRC - slice1TaxCRC);
+          slice2DiscountCRC = Math.max(0, discountCRC - slice1DiscountCRC);
+        }
+      } else if (isPartsConfirmed) {
         if (splitPayment) {
           const initial70Gross = Math.min(
             orderGrossPartsCRC,
@@ -644,10 +672,12 @@ export async function GET() {
           ordersCompleted: isCompleted ? 1 : 0,
         });
 
-        // 2. Remaining 30% split payment proof date (only when 30% is confirmed)
+        // 2. Remaining 30% split OR Last Payment Final balance proof date (only when confirmed)
         if (slice2GrossPartsCRC > 0) {
-          const remaining30Date = resolveRemaining30PaymentDate(order, parsedDoc, splitPayment);
-          applyToTimeBuckets(remaining30Date, {
+          const slice2Date = lastPayment
+            ? resolveLastPaymentFinalDate(order, parsedDoc, lastPayment)
+            : resolveRemaining30PaymentDate(order, parsedDoc, splitPayment);
+          applyToTimeBuckets(slice2Date, {
             grossOrdersCRC: slice2GrossPartsCRC,
             ordersProfitCRC: slice2ProfitCRC,
             partsCostCRC: slice2PartsCostCRC,
@@ -658,7 +688,10 @@ export async function GET() {
 
         // 3. Service / Transport payment proof date
         if (effectiveServiceCRC > 0) {
-          const servicePayDate = resolveServicePaymentDate(order, parsedDoc, matchedSched);
+          const servicePayDate =
+            lastPayment && isLpFinalConfirmed
+              ? resolveLastPaymentFinalDate(order, parsedDoc, lastPayment)
+              : resolveServicePaymentDate(order, parsedDoc, matchedSched);
           applyToTimeBuckets(servicePayDate, {
             grossServiceCRC: effectiveServiceCRC,
             pickupGasExpenseCRC: effectivePickupGasExpenseCRC,
@@ -669,7 +702,10 @@ export async function GET() {
 
         // 4. Installation payment proof date
         if (effectiveInstallCRC > 0) {
-          const installPayDate = resolveInstallPaymentDate(order, parsedDoc);
+          const installPayDate =
+            lastPayment && isLpFinalConfirmed
+              ? resolveLastPaymentFinalDate(order, parsedDoc, lastPayment)
+              : resolveInstallPaymentDate(order, parsedDoc);
           applyToTimeBuckets(installPayDate, {
             grossInstallationCRC: effectiveInstallCRC,
             totalProfitCRC: effectiveInstallCRC,
