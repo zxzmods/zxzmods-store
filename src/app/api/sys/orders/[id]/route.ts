@@ -332,6 +332,38 @@ export async function PATCH(
       }
     }
     if (discountReason !== undefined) updateData.discountReason = discountReason;
+
+    // Always compute & persist discountCRC whenever discount fields or partsSubtotalCRC change
+    if (
+      discountType !== undefined ||
+      discountValue !== undefined ||
+      body.discountCRC !== undefined ||
+      partsSubtotalCRC !== undefined
+    ) {
+      const effDiscType = String(
+        updateData.discountType ?? existingOrder.discountType ?? "NONE"
+      ).toUpperCase();
+      const effDiscVal =
+        effDiscType === "NONE"
+          ? 0
+          : Math.max(0, Math.round(Number(updateData.discountValue ?? existingOrder.discountValue) || 0));
+      const effPartsGross = Math.max(
+        0,
+        Math.round(Number(updateData.partsSubtotalCRC ?? existingOrder.partsSubtotalCRC) || 0)
+      );
+
+      if (effDiscType === "NONE" || effDiscVal <= 0) {
+        updateData.discountValue = 0;
+        updateData.discountCRC = 0;
+      } else if (body.discountCRC !== undefined && Number(body.discountCRC) >= 0) {
+        const explicitDisc = Math.round(Number(body.discountCRC));
+        updateData.discountCRC = effPartsGross > 0 ? Math.min(effPartsGross, explicitDisc) : explicitDisc;
+      } else if (effDiscType === "PERCENTAGE") {
+        updateData.discountCRC = Math.round((effPartsGross * Math.min(100, effDiscVal)) / 100);
+      } else if (effDiscType === "FIXED") {
+        updateData.discountCRC = effPartsGross > 0 ? Math.min(effPartsGross, effDiscVal) : effDiscVal;
+      }
+    }
     if (notes !== undefined) updateData.notes = notes;
     if (commentsJson !== undefined) updateData.commentsJson = typeof commentsJson === "string" ? commentsJson : JSON.stringify(commentsJson);
 

@@ -98,6 +98,78 @@ export function formatEstimatedHours(
   return lang === "es" ? `${hours} horas` : `${hours} hours`;
 }
 
+/**
+ * Canonical resolver for order-level discount amount in CRC.
+ * Works both when `discountCRC` is explicitly persisted AND for legacy edited
+ * orders where only `discountType` ("PERCENTAGE" | "FIXED") and `discountValue`
+ * were persisted while `discountCRC` remained 0.
+ */
+export function resolveOrderDiscountCRC(
+  order:
+    | {
+        discountCRC?: number | null;
+        discountType?: string | null;
+        discountValue?: number | null;
+        partsSubtotalCRC?: number | null;
+        totalCRC?: number | null;
+      }
+    | null
+    | undefined
+): number {
+  if (!order) return 0;
+  const explicit = Math.max(0, Math.round(Number(order.discountCRC) || 0));
+  if (explicit > 0) return explicit;
+
+  const dType = String(order.discountType || "NONE").toUpperCase();
+  const dVal = Math.max(0, Number(order.discountValue) || 0);
+  if (dType === "NONE" || dVal <= 0) return 0;
+
+  const partsSub = Math.max(0, Math.round(Number(order.partsSubtotalCRC) || 0));
+  const total = Math.max(0, Math.round(Number(order.totalCRC) || 0));
+  const grossBase = partsSub > 0 ? partsSub : total;
+
+  if (dType === "PERCENTAGE") {
+    if (grossBase <= 0) return 0;
+    return Math.max(0, Math.round((grossBase * Math.min(100, dVal)) / 100));
+  }
+  if (dType === "FIXED") {
+    return Math.max(0, Math.round(dVal));
+  }
+  return 0;
+}
+
+/**
+ * Formats a concise bilingual label for the order-level discount row
+ * (includes percentage and optional staff discount reason when present).
+ */
+export function formatOrderDiscountLabel(
+  order:
+    | {
+        discountType?: string | null;
+        discountValue?: number | null;
+        discountReason?: string | null;
+      }
+    | null
+    | undefined,
+  lang: "es" | "en" = "es"
+): string {
+  const isEs = lang === "es";
+  const dType = String(order?.discountType || "NONE").toUpperCase();
+  const dVal = Math.max(0, Number(order?.discountValue) || 0);
+  const reason = typeof order?.discountReason === "string" ? order.discountReason.trim() : "";
+
+  const base =
+    dType === "PERCENTAGE" && dVal > 0
+      ? isEs
+        ? `Descuento Aplicado (${dVal}%)`
+        : `Discount Applied (${dVal}%)`
+      : isEs
+      ? "Descuento Aplicado"
+      : "Discount Applied";
+
+  return reason ? `${base} — ${reason}` : base;
+}
+
 function normalizeLookupKey(val: any): string {
   return typeof val === "string" ? val.trim().toLowerCase() : "";
 }
@@ -348,7 +420,7 @@ export function resolveEffectiveLastPaymentAmounts(
       ? Math.max(0, Math.round(overrides.partsNetCRC))
       : (() => {
           const pSub = Number(order?.partsSubtotalCRC) || 0;
-          const disc = Number(order?.discountCRC) || 0;
+          const disc = resolveOrderDiscountCRC(order);
           const tot = Number(order?.totalCRC) || 0;
           if (pSub > 0) return Math.max(0, Math.round(pSub - disc));
           if (tot > 0) return Math.max(0, Math.round(tot));

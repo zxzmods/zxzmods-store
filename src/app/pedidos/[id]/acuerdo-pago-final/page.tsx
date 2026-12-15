@@ -21,6 +21,8 @@ import { generateLastPaymentAgreementText } from "@/lib/lastPaymentAgreement";
 import {
   computeOrderInstallationSummary,
   resolveEffectiveLastPaymentAmounts,
+  resolveOrderDiscountCRC,
+  formatOrderDiscountLabel,
 } from "@/lib/orderFinancials";
 import {
   Printer,
@@ -455,6 +457,16 @@ export default function LastPaymentAgreementPage() {
 
           {/* Financial Deal Box */}
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-[11px]">
+            {(() => {
+              const orderDiscCRC = resolveOrderDiscountCRC(order);
+              if (orderDiscCRC <= 0) return null;
+              return (
+                <div className="flex justify-between text-emerald-700 font-semibold">
+                  <span>{formatOrderDiscountLabel(order, selectedLang)}:</span>
+                  <span className="font-mono font-bold">-{formatCRC(orderDiscCRC)}</span>
+                </div>
+              );
+            })()}
             <div className="flex justify-between">
               <span className="text-slate-600">{isEs ? "Total Consolidado del Acuerdo (IVA 13% incluido):" : "Consolidated Agreement Total (13% VAT included):"}</span>
               <span className="font-mono font-bold text-slate-900">

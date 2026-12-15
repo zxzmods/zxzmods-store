@@ -10,7 +10,10 @@ import {
 import {
   computeOrderInstallationSummary,
   resolveEffectiveLastPaymentAmounts,
+  resolveOrderDiscountCRC,
+  formatOrderDiscountLabel,
 } from "@/lib/orderFinancials";
+export { resolveOrderDiscountCRC, formatOrderDiscountLabel };
 
 export interface ReceiptItem {
   id?: string;
@@ -267,6 +270,12 @@ export function generateProformaTextSummary(
   const proformaCfg = extractProformaConfig(order);
   const facturaData = extractElectronicInvoice(order);
   const deliveryEstimate = resolveDeliveryEstimateLabel(order, lang);
+  const orderDiscountCRC = resolveOrderDiscountCRC(order);
+  const orderDiscountLabel = formatOrderDiscountLabel(order, lang);
+  const grossPartsDisplayCRC =
+    order.partsSubtotalCRC && order.partsSubtotalCRC > 0
+      ? order.partsSubtotalCRC
+      : order.totalCRC + orderDiscountCRC;
   const items = extractReceiptItems(order);
   const currency = String(order.paidCurrency || "CRC").toUpperCase() === "USD" ? "USD" : "CRC";
   const fmt = (crc: number) =>
@@ -319,9 +328,9 @@ export function generateProformaTextSummary(
 
   lines.push("");
   lines.push(isEs ? "RESUMEN FINANCIERO:" : "FINANCIAL SUMMARY:");
-  if ((order.discountCRC || 0) > 0) {
-    lines.push(`${isEs ? "Subtotal" : "Subtotal"}: ${formatCRC(order.partsSubtotalCRC || order.totalCRC)}`);
-    lines.push(`${isEs ? "Descuento" : "Discount"}: -${formatCRC(order.discountCRC || 0)}`);
+  if (orderDiscountCRC > 0) {
+    lines.push(`${isEs ? "Subtotal de Partes" : "Parts Subtotal"}: ${formatCRC(grossPartsDisplayCRC)}`);
+    lines.push(`${orderDiscountLabel}: -${formatCRC(orderDiscountCRC)}`);
   }
   const totalCRC = splitPayment ? splitPayment.totalOrderCRC : order.totalCRC;
   const resolvedLp = resolveEffectiveLastPaymentAmounts(order);
@@ -530,6 +539,12 @@ export function generateReceiptHtml(
   const proformaCfg = extractProformaConfig(order);
   const facturaData = extractElectronicInvoice(order);
   const deliveryEstimate = resolveDeliveryEstimateLabel(order, lang);
+  const orderDiscountCRC = resolveOrderDiscountCRC(order);
+  const orderDiscountLabel = formatOrderDiscountLabel(order, lang);
+  const grossPartsDisplayCRC =
+    order.partsSubtotalCRC && order.partsSubtotalCRC > 0
+      ? order.partsSubtotalCRC
+      : order.totalCRC + orderDiscountCRC;
 
   // If no payment confirmed at all AND not requesting a PROFORMA receipt, return the unconfirmed state notice
   if (!isProforma && !hasAnyConfirmedPayment(order)) {
@@ -667,7 +682,7 @@ export function generateReceiptHtml(
     summaryRowsHtml = `
       <div class="summary-row">
         <span>${isEs ? "Subtotal de Partes:" : "Parts Subtotal:"}</span>
-        <span>${formatPrice(order.partsSubtotalCRC || order.totalCRC)}</span>
+        <span>${formatPrice(grossPartsDisplayCRC)}</span>
       </div>
       ${resolvedLastPayment && resolvedLastPayment.extraPayableInstallationCRC > 0 ? `
         <div class="summary-row">
@@ -692,10 +707,10 @@ export function generateReceiptHtml(
           <span>${formatPrice(order.pickupCostCRC || 0)}</span>
         </div>
       ` : ""}
-      ${(order.discountCRC || 0) > 0 ? `
+      ${orderDiscountCRC > 0 ? `
         <div class="summary-row" style="color: #059669; font-weight: 600;">
-          <span>${isEs ? "Descuento Aplicado:" : "Discount Applied:"}</span>
-          <span>-${formatPrice(order.discountCRC || 0)}</span>
+          <span>${orderDiscountLabel}:</span>
+          <span>-${formatPrice(orderDiscountCRC)}</span>
         </div>
       ` : ""}
       <div class="summary-row total">
@@ -985,10 +1000,10 @@ export function generateReceiptHtml(
           <span>${formatPrice(order.shippingCostCRC || 0)}</span>
         </div>
       ` : ""}
-      ${(order.discountCRC || 0) > 0 ? `
+      ${orderDiscountCRC > 0 ? `
         <div class="summary-row" style="color: #059669; font-weight: 600;">
-          <span>${isEs ? "Descuento:" : "Discount:"}</span>
-          <span>-${formatPrice(order.discountCRC || 0)}</span>
+          <span>${orderDiscountLabel}:</span>
+          <span>-${formatPrice(orderDiscountCRC)}</span>
         </div>
       ` : ""}
       ${splitPayment ? `
@@ -1009,7 +1024,7 @@ export function generateReceiptHtml(
     `;
   } else {
     // Default ORDER payment receipt
-    const fullPartsNetCRC = (order.partsSubtotalCRC || order.totalCRC) - (order.discountCRC || 0);
+    const fullPartsNetCRC = Math.max(0, grossPartsDisplayCRC - orderDiscountCRC);
     if (lastPayment) {
       receiptTitle = isEs
         ? "COMPROBANTE OFICIAL DE PAGO INICIAL (LAST PAYMENT)"
@@ -1096,12 +1111,12 @@ export function generateReceiptHtml(
       ? `
       <div class="summary-row">
         <span>${isEs ? "Subtotal de Partes:" : "Parts Subtotal:"}</span>
-        <span>${formatPrice(order.partsSubtotalCRC || order.totalCRC)}</span>
+        <span>${formatPrice(grossPartsDisplayCRC)}</span>
       </div>
-      ${(order.discountCRC || 0) > 0 ? `
+      ${orderDiscountCRC > 0 ? `
         <div class="summary-row" style="color: #059669; font-weight: 600;">
-          <span>${isEs ? "Descuento Aplicado:" : "Discount Applied:"}</span>
-          <span>-${formatPrice(order.discountCRC || 0)}</span>
+          <span>${orderDiscountLabel}:</span>
+          <span>-${formatPrice(orderDiscountCRC)}</span>
         </div>
       ` : ""}
       <div class="summary-row" style="font-weight: 700; color: #111827;">
@@ -1134,12 +1149,12 @@ export function generateReceiptHtml(
       : `
       <div class="summary-row">
         <span>${isEs ? "Subtotal de Partes:" : "Parts Subtotal:"}</span>
-        <span>${formatPrice(order.partsSubtotalCRC || order.totalCRC)}</span>
+        <span>${formatPrice(grossPartsDisplayCRC)}</span>
       </div>
-      ${(order.discountCRC || 0) > 0 ? `
+      ${orderDiscountCRC > 0 ? `
         <div class="summary-row" style="color: #059669; font-weight: 600;">
-          <span>${isEs ? "Descuento Aplicado:" : "Discount Applied:"}</span>
-          <span>-${formatPrice(order.discountCRC || 0)}</span>
+          <span>${orderDiscountLabel}:</span>
+          <span>-${formatPrice(orderDiscountCRC)}</span>
         </div>
       ` : ""}
       <div class="summary-row total">

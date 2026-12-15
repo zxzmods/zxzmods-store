@@ -36,6 +36,8 @@ import {
 import {
   computeOrderInstallationSummary,
   resolveEffectiveLastPaymentAmounts,
+  resolveOrderDiscountCRC,
+  formatOrderDiscountLabel,
 } from "@/lib/orderFinancials";
 import {
   Printer,
@@ -317,6 +319,13 @@ export default function OrderReceiptPage() {
   let statusBadgeLabel = isEs ? "Pago Confirmado" : "Payment Confirmed";
   let displayTotalCRC = order.totalCRC;
 
+  const orderDiscountCRC = resolveOrderDiscountCRC(order);
+  const orderDiscountLabel = formatOrderDiscountLabel(order, selectedLang);
+  const grossPartsDisplayCRC =
+    order.partsSubtotalCRC && order.partsSubtotalCRC > 0
+      ? order.partsSubtotalCRC
+      : order.totalCRC + orderDiscountCRC;
+
   const baseLabor = docsData.installationPaymentLaborCRC || order.installationCostCRC || order.laborSubtotalCRC || 0;
   const ivaCost = docsData.installationPaymentIvaCRC !== undefined ? docsData.installationPaymentIvaCRC : Math.round(baseLabor * 0.13);
   const totalInstallAmount = docsData.installationPaymentPaidAmountCRC || (baseLabor + ivaCost);
@@ -384,7 +393,7 @@ export default function OrderReceiptPage() {
     // ORDER
     receiptTitle = isEs ? "COMPROBANTE OFICIAL DE COMPRA" : "OFFICIAL PURCHASE RECEIPT";
     statusBadgeLabel = isEs ? "Pago de Productos Confirmado" : "Products Payment Confirmed";
-    displayTotalCRC = (order.partsSubtotalCRC || order.totalCRC) - (order.discountCRC || 0);
+    displayTotalCRC = Math.max(0, grossPartsDisplayCRC - orderDiscountCRC);
   }
 
   const countConfirmedTypes = [orderPaid, remaining30Paid, lastPaymentFinalPaid, installPaid, servicePaid].filter(Boolean).length;
@@ -894,7 +903,7 @@ export default function OrderReceiptPage() {
               <>
                 <div className="flex justify-between">
                   <span>{isEs ? "Subtotal de Partes:" : "Parts Subtotal:"}</span>
-                  <span className="font-semibold text-neutral-800">{formatPrice(order.partsSubtotalCRC || order.totalCRC)}</span>
+                  <span className="font-semibold text-neutral-800">{formatPrice(grossPartsDisplayCRC)}</span>
                 </div>
                 {isProformaView && resolvedLastPayment && resolvedLastPayment.extraPayableInstallationCRC > 0 && (
                   <div className="flex justify-between">
@@ -922,10 +931,10 @@ export default function OrderReceiptPage() {
                     <span className="font-semibold text-neutral-800">{formatPrice(order.pickupCostCRC || 0)}</span>
                   </div>
                 )}
-                {(order.discountCRC || 0) > 0 && (
-                  <div className="flex justify-between text-emerald-700 font-semibold">
-                    <span>{isEs ? "Descuento Aplicado:" : "Discount Applied:"}</span>
-                    <span>-{formatPrice(order.discountCRC || 0)}</span>
+                {orderDiscountCRC > 0 && (
+                  <div className="flex justify-between text-emerald-700 font-semibold gap-2">
+                    <span>{orderDiscountLabel}:</span>
+                    <span className="shrink-0">-{formatPrice(orderDiscountCRC)}</span>
                   </div>
                 )}
                 {splitPayment && activeType === "REMAINING_30" && (

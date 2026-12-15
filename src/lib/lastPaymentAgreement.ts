@@ -12,6 +12,8 @@ import {
 import {
   computeOrderInstallationSummary,
   resolveEffectiveLastPaymentAmounts,
+  resolveOrderDiscountCRC,
+  formatOrderDiscountLabel,
 } from "@/lib/orderFinancials";
 
 function escapeHtml(value: string): string {
@@ -76,9 +78,13 @@ export function generateLastPaymentAgreementText(
   });
 
   if (lp) {
+    const orderDiscCRC = resolveOrderDiscountCRC(order);
     lines.push("");
     lines.push(isEs ? "CONDICIONES FINANCIERAS DEL ACUERDO:" : "AGREEMENT FINANCIAL TERMS:");
-    lines.push(`• ${isEs ? "Partes / Productos" : "Parts / Products"}: ${formatCRC(lp.totalPartsCRC)}`);
+    lines.push(`• ${isEs ? "Partes / Productos" : "Parts / Products"}: ${formatCRC(lp.totalPartsCRC + orderDiscCRC)}`);
+    if (orderDiscCRC > 0) {
+      lines.push(`• ${formatOrderDiscountLabel(order, lang)}: -${formatCRC(orderDiscCRC)}`);
+    }
     if (lpInstall.installationPriceCRC > 0) {
       lines.push(
         `• ${isEs ? "Instalación Total y Horas Estimadas" : "Total Installation & Est. Hours"}: ${formatCRC(lpInstall.installationPriceCRC)} (${isEs ? lpInstall.formattedHoursEs : lpInstall.formattedHoursEn})`
@@ -311,6 +317,11 @@ export function generateLastPaymentAgreementHtml(
 
       <!-- Payment Deal Box -->
       <div style="margin-top:12px; padding:12px 14px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px;">
+        ${
+          resolveOrderDiscountCRC(order) > 0
+            ? `<div style="display:flex; justify-content:space-between; font-size:11px; color:#059669; font-weight:700; margin-bottom:4px;"><span>${escapeHtml(formatOrderDiscountLabel(order, lang))}:</span><strong style="font-family:monospace;">-${fmt(resolveOrderDiscountCRC(order))}</strong></div>`
+            : ""
+        }
         <div style="display:flex; justify-content:space-between; font-size:11px; margin-bottom:4px;">
           <span>${isEs ? "Total Consolidado del Acuerdo (IVA 13% incluido):" : "Consolidated Agreement Total (13% VAT included):"}</span>
           <strong style="font-family:monospace;">${fmt(grandTotalCRC)} (${fmtUsd(grandTotalCRC)})</strong>

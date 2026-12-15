@@ -4,7 +4,10 @@ import { cleanExpiredQuotations, getQuotationDaysRemaining } from "@/lib/orders"
 import { getCustomerSession } from "@/lib/customerAuth";
 import { getStealthSession } from "@/lib/stealthAuth";
 import { fetchOrderUpdatesResponse } from "@/lib/orderUpdates";
-import { computeOrderInstallationSummary } from "@/lib/orderFinancials";
+import {
+  computeOrderInstallationSummary,
+  resolveOrderDiscountCRC,
+} from "@/lib/orderFinancials";
 
 export const dynamic = "force-dynamic";
 
@@ -437,6 +440,7 @@ export async function GET(
         garageVehicle,
         installationCostCRC: resolvedInstallationCost,
         installationSummary,
+        discountCRC: resolveOrderDiscountCRC(order),
         laborSubtotalCRC: order.laborSubtotalCRC || 0,
         paymentProofUrl: order.paymentProofUrl || null,
         installationPaymentProofUrl,
