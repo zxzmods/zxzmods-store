@@ -33,6 +33,7 @@ import {
   extractLastPayment,
   isLastPaymentFinalConfirmed,
 } from "@/lib/splitPayment";
+import { computeOrderInstallationSummary } from "@/lib/orderFinancials";
 import {
   Printer,
   ArrowLeft,
@@ -968,10 +969,18 @@ export default function OrderReceiptPage() {
             <div className="text-[10px] text-neutral-500 text-right font-medium">
               {secondaryPrice(displayTotalCRC)}
             </div>
-            {lastPayment && (isProformaView || activeType === "ORDER") && (
+            {lastPayment && (isProformaView || activeType === "ORDER") && (() => {
+              const lpInstall = computeOrderInstallationSummary(order);
+              return (
               <div className="mt-2 p-2.5 rounded-lg border bg-blue-50/80 border-blue-200 text-slate-900 text-[10px] space-y-1">
                 <div className="text-[9px] font-black uppercase tracking-wider text-[#1E3A8A]">
                   {isEs ? "Modalidad Seleccionada: Last Payment (Pago Final)" : "Selected Payment Plan: Last Payment (Final Balance)"}
+                </div>
+                <div className="flex justify-between font-bold text-slate-700 border-b border-blue-200/70 pb-1">
+                  <span>{isEs ? "Instalación y Horas Estimadas:" : "Installation & Est. Hours:"}</span>
+                  <span className="font-mono">
+                    {formatPrice(lpInstall.installationPriceCRC)} • {isEs ? lpInstall.formattedHoursEs : lpInstall.formattedHoursEn}
+                  </span>
                 </div>
                 <div className="flex justify-between font-bold text-emerald-800">
                   <span>{isEs ? "Pago Inicial Acordado:" : "Agreed Initial Payment:"}</span>
@@ -991,7 +1000,8 @@ export default function OrderReceiptPage() {
                     : "Due upon installation & inspection completion (includes remaining parts, installation & services). Vehicle subject to retention/impoundment until paid in full."}
                 </div>
               </div>
-            )}
+              );
+            })()}
             {lastPayment && activeType === "LAST_PAYMENT_FINAL" && (
               <div className="mt-2 p-2 rounded-lg border bg-emerald-50 border-emerald-200 text-emerald-800 text-[10px] font-bold text-center">
                 ✓ {isEs ? "ACUERDO LAST PAYMENT 100% CANCELADO — Saldo pendiente: ₡0" : "LAST PAYMENT AGREEMENT 100% PAID IN FULL — Remaining balance: ₡0"}

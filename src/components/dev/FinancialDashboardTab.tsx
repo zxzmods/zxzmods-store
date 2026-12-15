@@ -87,6 +87,8 @@ export interface OrderPartsBreakdownItem {
   partsCostCRC: number;
   isCustomCost: boolean;
   profitCRC: number;
+  haciendaRegistered?: boolean;
+  savedTaxProfitCRC?: number;
   createdAt: string;
 }
 
@@ -256,6 +258,25 @@ export function FinancialDashboardTab({
   useEffect(() => {
     fetchFinancialStatus();
   }, [fetchFinancialStatus]);
+
+  const [togglingHaciendaId, setTogglingHaciendaId] = useState<string | null>(null);
+  const handleToggleOrderHacienda = async (orderId: string, currentVal: boolean) => {
+    setTogglingHaciendaId(orderId);
+    try {
+      const res = await fetch(`/api/sys/orders/${orderId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ haciendaRegistered: !currentVal }),
+      });
+      if (res.ok) {
+        await fetchFinancialStatus(true);
+      }
+    } catch (err) {
+      console.error("Failed to toggle Hacienda status:", err);
+    } finally {
+      setTogglingHaciendaId(null);
+    }
+  };
 
   // Handle create new expense submit
   const handleCreateExpense = async (e: React.FormEvent) => {
@@ -1456,10 +1477,13 @@ export function FinancialDashboardTab({
                   <th className="py-2.5 px-3.5 text-right">Venta Bruta</th>
                   <th className="py-2.5 px-3.5 text-right">Costo Piezas</th>
                   <th className="py-2.5 px-3.5 text-right">Margen Bruto</th>
+                  <th className="py-2.5 px-3.5 text-center">Hacienda</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 font-medium text-slate-800">
-                {data.ordersPartsBreakdown.map((item) => (
+                {data.ordersPartsBreakdown.map((item) => {
+                  const isHac = Boolean(item.haciendaRegistered);
+                  return (
                   <tr key={item.orderId} className="hover:bg-indigo-50/20 transition">
                     <td className="py-3 px-3.5 font-mono font-bold text-indigo-700">
                       #{item.orderNumber}
@@ -1483,9 +1507,42 @@ export function FinancialDashboardTab({
                     </td>
                     <td className="py-3 px-3.5 text-right font-mono font-bold text-emerald-600">
                       +{currencyPrefix}{Math.round(formatVal(item.profitCRC)).toLocaleString()}
+                      {!isHac && (item.savedTaxProfitCRC || 0) > 0 && (
+                        <span className="block text-[9px] text-emerald-700 font-sans">
+                          {lang === "es" ? "Incluye IVA libre" : "Incl. tax-free VAT"}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3.5 text-center">
+                      <button
+                        type="button"
+                        disabled={togglingHaciendaId === item.orderId}
+                        onClick={() => handleToggleOrderHacienda(item.orderId, isHac)}
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold border transition cursor-pointer disabled:opacity-50 ${
+                          isHac
+                            ? "bg-blue-50 text-[#1E3A8A] border-blue-200 hover:bg-blue-100"
+                            : "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
+                        }`}
+                        title={
+                          isHac
+                            ? lang === "es"
+                              ? "Registrada en Hacienda (IVA + Renta). Clic para quitar."
+                              : "Registered with Hacienda (VAT + Renta). Click to disable."
+                            : lang === "es"
+                            ? "Sin Hacienda (IVA → Ganancia, ₡0 Renta). Clic para registrar."
+                            : "Not in Hacienda (VAT → Profit, ₡0 Renta). Click to register."
+                        }
+                      >
+                        {togglingHaciendaId === item.orderId
+                          ? "..."
+                          : isHac
+                          ? lang === "es" ? "Sí (IVA+Renta)" : "Yes (Taxed)"
+                          : lang === "es" ? "No (100% Gan.)" : "No (Tax-Free)"}
+                      </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

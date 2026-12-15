@@ -157,6 +157,8 @@ export async function GET(
       imageUrl: string;
       homeInstallation?: boolean;
       installationAvailable?: boolean;
+      installationPriceCRC?: number;
+      installationDurationMinutes?: number | null;
       type: "PRODUCT" | "COMBO";
     }>();
 
@@ -202,6 +204,7 @@ export async function GET(
                 imageUrl: true,
                 imagesJson: true,
                 installationPriceCRC: true,
+                installationDurationMinutes: true,
                 installationAvailable: true,
                 isInstallationIncluded: true,
                 homeInstallationAvailable: true,
@@ -222,6 +225,7 @@ export async function GET(
                 imageUrl: true,
                 imagesJson: true,
                 installationPriceCRC: true,
+                installationDurationMinutes: true,
                 installationAvailable: true,
                 homeInstallationAvailable: true,
               },
@@ -244,6 +248,8 @@ export async function GET(
           imageUrl: resolveFirstImageUrl(p.imageUrl, p.imagesJson),
           homeInstallation: isDeliveryOnly ? false : (p.homeInstallationAvailable ?? true),
           installationAvailable: !isDeliveryOnly,
+          installationPriceCRC: p.installationPriceCRC || 0,
+          installationDurationMinutes: p.installationDurationMinutes ?? null,
           type: "PRODUCT" as const,
         };
         itemMetaMap.set(p.id, meta);
@@ -278,6 +284,8 @@ export async function GET(
           imageUrl: resolveFirstImageUrl(c.imageUrl, c.imagesJson),
           homeInstallation: comboIncludesInstall ? (c.homeInstallationAvailable ?? true) : false,
           installationAvailable: comboIncludesInstall,
+          installationPriceCRC: c.installationPriceCRC || 0,
+          installationDurationMinutes: c.installationDurationMinutes ?? null,
           type: "COMBO" as const,
         };
         itemMetaMap.set(c.id, meta);
@@ -335,6 +343,14 @@ export async function GET(
             title: resolvedTitle,
             name: it.name || resolvedTitle,
             nameEs: it.nameEs || meta?.nameEs || resolvedTitle,
+            installationPriceCRC:
+              Number(it.installationPriceCRC) > 0
+                ? Number(it.installationPriceCRC)
+                : meta?.installationPriceCRC || 0,
+            installationDurationMinutes:
+              Number(it.installationDurationMinutes) > 0
+                ? Number(it.installationDurationMinutes)
+                : meta?.installationDurationMinutes ?? null,
             nameEn: it.nameEn || meta?.nameEn || resolvedTitle,
             brand: it.brand || meta?.brand,
             imageUrl:

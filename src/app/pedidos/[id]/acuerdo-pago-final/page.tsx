@@ -18,6 +18,7 @@ import {
   ReceiptOrderData,
 } from "@/lib/orderReceipt";
 import { generateLastPaymentAgreementText } from "@/lib/lastPaymentAgreement";
+import { computeOrderInstallationSummary } from "@/lib/orderFinancials";
 import {
   Printer,
   ArrowLeft,
@@ -108,6 +109,7 @@ export default function LastPaymentAgreementPage() {
   }, [orderId, claimToken, isEs]);
 
   const lp = useMemo(() => (order ? extractLastPayment(order) : null), [order]);
+  const lpInstall = useMemo(() => (order ? computeOrderInstallationSummary(order) : null), [order]);
   const items = useMemo(() => (order ? extractReceiptItems(order) : []), [order]);
   const deliveryEstimate = useMemo(
     () => (order ? resolveDeliveryEstimateLabel(order, selectedLang) : ""),
@@ -344,6 +346,14 @@ export default function LastPaymentAgreementPage() {
             <div><span className="text-slate-500">{isEs ? "Modalidad: " : "Mode: "}</span><strong className="text-[#1E3A8A]">Last Payment ({isEs ? "Pago Final" : "Final Payment"})</strong></div>
             <div><span className="text-slate-500">{isEs ? "Servicio: " : "Service: "}</span><strong className="text-slate-900">{deliveryMode}</strong></div>
             <div><span className="text-slate-500">{isEs ? "Entrega Estimada: " : "Est. Delivery: "}</span><strong className="text-slate-900">{deliveryEstimate}</strong></div>
+            {lpInstall && (
+              <div>
+                <span className="text-slate-500">{isEs ? "Instalación y Horas Estimadas: " : "Installation & Est. Hours: "}</span>
+                <strong className="text-slate-900 font-mono">
+                  {formatCRC(lpInstall.installationPriceCRC)} ({isEs ? lpInstall.formattedHoursEs : lpInstall.formattedHoursEn})
+                </strong>
+              </div>
+            )}
             <div>
               <span className="text-slate-500">{isEs ? "Comprobantes: " : "Proofs: "}</span>
               <strong className="text-slate-900">

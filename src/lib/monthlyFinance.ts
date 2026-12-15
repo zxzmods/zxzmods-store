@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { computeProductLivePricing } from "@/lib/productPricing";
 import { getLiveExchangeRate } from "@/lib/exchangeRate";
-import { extractSplitPayment } from "@/lib/splitPayment";
+import { extractSplitPayment, extractLastPayment, isLastPaymentFinalConfirmed } from "@/lib/splitPayment";
+import { isOrderRegisteredWithHacienda } from "@/lib/orderFinancials";
 
 export const MONTH_NAMES_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -87,11 +88,14 @@ export async function syncMonthlyClosure(month: number, year: number, persist = 
   }
 
   let totalSalesSubtotal = 0;
+  let haciendaSalesSubtotal = 0;
+  let nonHaciendaGrossTotal = 0;
   let incomeIvaTotal = 0;
   let grossIncomeWithVat = 0;
   let totalDiscountsCRC = 0;
 
   let totalPartsCostCRC = 0;
+  let haciendaPartsCostCRC = 0;
   let totalPickupGasExpenseCRC = 0;
   const ordersPartsBreakdown: Array<{
     orderId: string;
@@ -104,6 +108,8 @@ export async function syncMonthlyClosure(month: number, year: number, persist = 
     partsCostCRC: number;
     isCustomCost: boolean;
     profitCRC: number;
+    haciendaRegistered: boolean;
+    savedTaxProfitCRC: number;
     createdAt: string;
   }> = [];
 
@@ -122,10 +128,15 @@ export async function syncMonthlyClosure(month: number, year: number, persist = 
       } catch {}
     }
 
+    const isHacienda = isOrderRegisteredWithHacienda(order);
+    const lastPayment = extractLastPayment(order);
+    const isLpFinalConfirmed = Boolean(lastPayment && isLastPaymentFinalConfirmed(order));
+
     // A. Parts Sale Income:
     const hasPartsProof = Boolean(order.paymentProofUrl && order.paymentProofUrl.trim().length > 0);
     const isPartsPaymentConfirmed =
-      hasPartsProof &&
+      (hasPartsProof || isLpFinalConfirmed) &&
+      statusUpper !== "COTIZACION" &&
       statusUpper !== "PENDING" &&
       statusUpper !== "PAYMENT_PENDING" &&
       statusUpper !== "PAYMENT_CONFIRMATION" &&
@@ -149,17 +160,29 @@ export async function syncMonthlyClosure(month: number, year: number, persist = 
         (Number(order.partsSubtotalCRC) || Number(order.totalCRC) || 0) - discountCRC
       );
       const splitData = extractSplitPayment(order);
-      // For 70/30 split orders, count only the 70% confirmed deposit until the remaining 30% is confirmed
-      const partsTotalCRC = splitData
+      // For Last Payment or 70/30 split orders, count only the confirmed paid amount
+      const partsTotalCRC = lastPayment
+        ? isLpFinalConfirmed
+          ? rawPartsTotalCRC
+          : Math.min(rawPartsTotalCRC, lastPayment.initialAmountCRC)
+        : splitData
         ? splitData.remaining30Confirmed
           ? rawPartsTotalCRC
           : splitData.initial70AmountCRC
         : rawPartsTotalCRC;
+
+      const orderVat = calculateReverseVat(partsTotalCRC);
       if (partsTotalCRC > 0) {
-        const vat = calculateReverseVat(partsTotalCRC);
-        totalSalesSubtotal += vat.subtotal;
-        incomeIvaTotal += vat.ivaAmount;
-        grossIncomeWithVat += vat.totalAmount;
+        grossIncomeWithVat += partsTotalCRC;
+        if (isHacienda) {
+          totalSalesSubtotal += orderVat.subtotal;
+          haciendaSalesSubtotal += orderVat.subtotal;
+          incomeIvaTotal += orderVat.ivaAmount;
+        } else {
+          // Non-Hacienda order: all 13% IVA stays as full profit (0 IVA payable, 0 Renta)
+          totalSalesSubtotal += partsTotalCRC;
+          nonHaciendaGrossTotal += partsTotalCRC;
+        }
       }
 
       // Calculate wholesale Cost of Goods Sold (COGS) for these confirmed parts
@@ -201,8 +224,11 @@ export async function syncMonthlyClosure(month: number, year: number, persist = 
         : orderCalculatedPartsCostCRC;
 
       totalPartsCostCRC += effectiveOrderPartsCostCRC;
+      if (isHacienda) {
+        haciendaPartsCostCRC += effectiveOrderPartsCostCRC;
+      }
 
-      const orderVat = calculateReverseVat(partsTotalCRC);
+      const effectiveSaleForProfit = isHacienda ? orderVat.subtotal : partsTotalCRC;
       ordersPartsBreakdown.push({
         orderId: order.id,
         orderNumber: order.orderNumber,
@@ -210,10 +236,12 @@ export async function syncMonthlyClosure(month: number, year: number, persist = 
         itemsCount: itemsList.reduce((acc, it) => acc + (Number(it.quantity) || 1), 0),
         firstItemTitle: itemsList[0]?.title || itemsList[0]?.name || (lang => "Repuestos")("es"),
         partsSaleGrossCRC: partsTotalCRC,
-        partsSaleSubtotalCRC: orderVat.subtotal,
+        partsSaleSubtotalCRC: effectiveSaleForProfit,
         partsCostCRC: effectiveOrderPartsCostCRC,
         isCustomCost: hasCustomPartsCost,
-        profitCRC: Math.max(0, partsTotalCRC - effectiveOrderPartsCostCRC),
+        profitCRC: Math.max(0, Math.round(effectiveSaleForProfit - effectiveOrderPartsCostCRC)),
+        haciendaRegistered: isHacienda,
+        savedTaxProfitCRC: isHacienda ? 0 : Math.round(orderVat.ivaAmount),
         createdAt: order.createdAt.toISOString(),
       });
     }
@@ -238,10 +266,16 @@ export async function syncMonthlyClosure(month: number, year: number, persist = 
       const serviceTotalCRC =
         (Number(order.shippingCostCRC) || 0) + (Number(order.pickupCostCRC) || 0);
       if (serviceTotalCRC > 0) {
-        const vat = calculateReverseVat(serviceTotalCRC);
-        totalSalesSubtotal += vat.subtotal;
-        incomeIvaTotal += vat.ivaAmount;
-        grossIncomeWithVat += vat.totalAmount;
+        grossIncomeWithVat += serviceTotalCRC;
+        if (isHacienda) {
+          const vat = calculateReverseVat(serviceTotalCRC);
+          totalSalesSubtotal += vat.subtotal;
+          haciendaSalesSubtotal += vat.subtotal;
+          incomeIvaTotal += vat.ivaAmount;
+        } else {
+          totalSalesSubtotal += serviceTotalCRC;
+          nonHaciendaGrossTotal += serviceTotalCRC;
+        }
       }
 
       // Calculate pickup gasoline reference cost (500 colones per km):
@@ -290,10 +324,16 @@ export async function syncMonthlyClosure(month: number, year: number, persist = 
       const installTotalCRC =
         (Number(order.installationCostCRC) || 0) + (Number(order.laborSubtotalCRC) || 0);
       if (installTotalCRC > 0) {
-        const vat = calculateReverseVat(installTotalCRC);
-        totalSalesSubtotal += vat.subtotal;
-        incomeIvaTotal += vat.ivaAmount;
-        grossIncomeWithVat += vat.totalAmount;
+        grossIncomeWithVat += installTotalCRC;
+        if (isHacienda) {
+          const vat = calculateReverseVat(installTotalCRC);
+          totalSalesSubtotal += vat.subtotal;
+          haciendaSalesSubtotal += vat.subtotal;
+          incomeIvaTotal += vat.ivaAmount;
+        } else {
+          totalSalesSubtotal += installTotalCRC;
+          nonHaciendaGrossTotal += installTotalCRC;
+        }
       }
     }
   }
@@ -364,9 +404,14 @@ export async function syncMonthlyClosure(month: number, year: number, persist = 
   // Total Sales Subtotal (Income excl. VAT) - Parts Wholesale Cost Subtotal
   const grossProfit = Math.max(0, Math.round((totalSalesSubtotal - partsCostSubtotal) * 100) / 100);
 
-  // Income Tax Provision Formula (30% in Costa Rica):
+  // Income Tax Provision Formula (30% Renta in Costa Rica):
+  // ONLY applies to Hacienda-registered orders. Non-Hacienda orders add ₡0 to Renta
+  // and their 13% IVA stays 100% as profit/cash!
+  const taxableHaciendaProfit = Math.round(
+    (haciendaSalesSubtotal - haciendaPartsCostCRC - manualExpensesSubtotal) * 100
+  ) / 100;
   const incomeTaxProvision =
-    netProfitBeforeTax > 0 ? Math.round(netProfitBeforeTax * 0.3 * 100) / 100 : 0;
+    taxableHaciendaProfit > 0 ? Math.round(taxableHaciendaProfit * 0.3 * 100) / 100 : 0;
 
   // Partner Distributable Cash Formula:
   // net_profit - income_tax_provision.

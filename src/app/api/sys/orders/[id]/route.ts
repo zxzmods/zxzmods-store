@@ -538,6 +538,52 @@ export async function PATCH(
         updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
       }
     }
+    // Backdoor-only Hacienda registration toggle (determines IVA & Renta vs full tax-free profit)
+    if (body.haciendaRegistered !== undefined) {
+      let currentDocs: any = {};
+      try {
+        const baseDoc = updateData.serviceDocumentsJson || existingOrder.serviceDocumentsJson;
+        currentDocs = typeof baseDoc === "string" ? JSON.parse(baseDoc) : (baseDoc || {});
+      } catch {}
+      currentDocs.haciendaRegistered = Boolean(body.haciendaRegistered);
+      currentDocs.haciendaUpdatedAt = new Date().toISOString();
+      currentDocs.haciendaUpdatedBy = auth.session.email || auth.session.role;
+      updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
+    }
+
+    // Last Payment estimated installation cost & hours override
+    if (body.lastPaymentInstallCostCRC !== undefined || body.lastPaymentEstimatedHours !== undefined) {
+      let currentDocs: any = {};
+      try {
+        const baseDoc = updateData.serviceDocumentsJson || existingOrder.serviceDocumentsJson;
+        currentDocs = typeof baseDoc === "string" ? JSON.parse(baseDoc) : (baseDoc || {});
+      } catch {}
+      if (body.lastPaymentInstallCostCRC !== undefined) {
+        const cleanInstallCRC = Math.max(0, Math.round(Number(body.lastPaymentInstallCostCRC) || 0));
+        updateData.installationCostCRC = cleanInstallCRC;
+        if (currentDocs.lastPayment && typeof currentDocs.lastPayment === "object") {
+          const lpParts = Number(currentDocs.lastPayment.totalPartsCRC) || Math.max(0, (existingOrder.partsSubtotalCRC || existingOrder.totalCRC) - (existingOrder.discountCRC || 0));
+          const lpService = Number(currentDocs.lastPayment.serviceCostCRC) || ((existingOrder.shippingCostCRC || 0) + (existingOrder.pickupCostCRC || 0));
+          const freshLp = computeLastPaymentAmounts({
+            partsNetCRC: lpParts,
+            installationCostCRC: cleanInstallCRC,
+            serviceCostCRC: lpService,
+            initialMode: currentDocs.lastPayment.initialMode || "AMOUNT",
+            initialInputValue: currentDocs.lastPayment.initialInputValue ?? 0,
+          });
+          currentDocs.lastPayment = { ...currentDocs.lastPayment, ...freshLp };
+        }
+      }
+      if (body.lastPaymentEstimatedHours !== undefined) {
+        const cleanHours = Math.max(0, Math.round((Number(body.lastPaymentEstimatedHours) || 0) * 10) / 10);
+        currentDocs.installationDurationMinutes = Math.round(cleanHours * 60);
+        if (currentDocs.lastPayment && typeof currentDocs.lastPayment === "object") {
+          currentDocs.lastPayment.estimatedInstallHours = cleanHours > 0 ? cleanHours : null;
+        }
+      }
+      updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
+    }
+
     if (body.proformaDeliveryEstimate !== undefined || body.proformaCustomConditions !== undefined) {
       let currentDocs: any = {};
       try {

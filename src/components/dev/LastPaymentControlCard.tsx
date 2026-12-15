@@ -8,6 +8,7 @@ import {
   computeLastPaymentAmounts,
   extractLastPayment,
 } from "@/lib/splitPayment";
+import { computeOrderInstallationSummary } from "@/lib/orderFinancials";
 import { uploadPaymentProof } from "@/lib/clientPaymentUpload";
 import {
   FileText,
@@ -21,6 +22,7 @@ import {
   ShieldAlert,
   Clock,
   XCircle,
+  Wrench,
 } from "lucide-react";
 
 interface LastPaymentControlCardProps {
@@ -32,6 +34,8 @@ interface LastPaymentControlCardProps {
   onInitialModeChange: (mode: LastPaymentInitialMode) => void;
   initialValue: string;
   onInitialValueChange: (val: string) => void;
+  catalogProducts?: any[];
+  catalogCombos?: any[];
   showFinalProofControls?: boolean;
   onOrderUpdated?: (updatedOrder: any) => void;
 }
@@ -45,6 +49,8 @@ export function LastPaymentControlCard({
   onInitialModeChange,
   initialValue,
   onInitialValueChange,
+  catalogProducts = [],
+  catalogCombos = [],
   showFinalProofControls = false,
   onOrderUpdated,
 }: LastPaymentControlCardProps) {
@@ -52,9 +58,27 @@ export function LastPaymentControlCard({
   const isEs = lang === "es";
 
   const lp = extractLastPayment(order);
+  const autoInstall = computeOrderInstallationSummary(order, catalogProducts, catalogCombos);
+
+  const [installPriceInput, setInstallPriceInput] = useState<string>(
+    String(installationCostCRC > 0 ? installationCostCRC : autoInstall.installationPriceCRC)
+  );
+  const [estimatedHoursInput, setEstimatedHoursInput] = useState<string>(
+    String(
+      lp?.estimatedInstallHours && lp.estimatedInstallHours > 0
+        ? lp.estimatedInstallHours
+        : autoInstall.estimatedHours > 0
+        ? autoInstall.estimatedHours
+        : ""
+    )
+  );
+
+  const effectiveInstallCRC = Math.max(0, Math.round(Number(installPriceInput) || 0));
+  const effectiveEstHours = Math.max(0, Math.round((Number(estimatedHoursInput) || 0) * 10) / 10);
+
   const calc = computeLastPaymentAmounts({
     partsNetCRC,
-    installationCostCRC,
+    installationCostCRC: effectiveInstallCRC,
     serviceCostCRC,
     initialMode,
     initialInputValue: Math.max(0, parseFloat(initialValue) || 0),
@@ -83,6 +107,8 @@ export function LastPaymentControlCard({
           paymentPlan: "LAST_PAYMENT",
           lastPaymentInitialMode: initialMode,
           lastPaymentInitialValue: Math.max(0, parseFloat(initialValue) || 0),
+          lastPaymentInstallCostCRC: effectiveInstallCRC,
+          lastPaymentEstimatedHours: effectiveEstHours,
         }),
       });
       const data = await res.json().catch(() => null);
@@ -295,6 +321,55 @@ export function LastPaymentControlCard({
             onChange={(e) => onInitialValueChange(e.target.value)}
             className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-900 focus:outline-none focus:border-[#1E3A8A]"
           />
+        </div>
+      </div>
+
+      {/* Installation Price & Estimated Hours (Shown ONLY for Last Payment) */}
+      <div className="p-3 rounded-xl bg-white border border-blue-200/90 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#1E3A8A] flex items-center gap-1.5">
+            <Wrench className="w-3.5 h-3.5" />
+            <span>
+              {isEs
+                ? "Instalación y Horas Estimadas (reflejado en Proforma)"
+                : "Installation & Estimated Hours (shown on Proforma)"}
+            </span>
+          </span>
+          <span className="text-[10px] font-mono text-slate-500">
+            {effectiveEstHours > 0
+              ? `${effectiveEstHours} h`
+              : isEs ? autoInstall.formattedHoursEs : autoInstall.formattedHoursEn}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+              {isEs ? "Precio de Instalación (₡):" : "Installation Price (₡):"}
+            </label>
+            <input
+              type="number"
+              min="0"
+              value={installPriceInput}
+              onChange={(e) => setInstallPriceInput(e.target.value)}
+              onBlur={saveConfigSilently}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 focus:bg-white text-xs font-mono text-slate-900 focus:outline-none focus:border-[#1E3A8A]"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+              {isEs ? "Horas Estimadas de Instalación:" : "Estimated Installation Hours:"}
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="0.5"
+              value={estimatedHoursInput}
+              onChange={(e) => setEstimatedHoursInput(e.target.value)}
+              onBlur={saveConfigSilently}
+              placeholder={String(autoInstall.estimatedHours || 1)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 focus:bg-white text-xs font-mono text-slate-900 focus:outline-none focus:border-[#1E3A8A]"
+            />
+          </div>
         </div>
       </div>
 

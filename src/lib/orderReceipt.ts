@@ -7,6 +7,7 @@ import {
   extractLastPayment,
   isLastPaymentFinalConfirmed,
 } from "@/lib/splitPayment";
+import { computeOrderInstallationSummary } from "@/lib/orderFinancials";
 
 export interface ReceiptItem {
   id?: string;
@@ -328,7 +329,9 @@ export function generateProformaTextSummary(
   }
   lines.push(`${isEs ? "Total (100%, IVA incluido)" : "Total (100%, VAT included)"}: ${fmt(lastPayment ? lastPayment.grandTotalCRC : totalCRC)}`);
   if (lastPayment) {
+    const lpInstall = computeOrderInstallationSummary(order);
     lines.push(`${isEs ? "Plan de Pago" : "Payment Plan"}: Last Payment (${isEs ? "Pago Final al Terminar Instalación" : "Final Payment Upon Completion"})`);
+    lines.push(`  • ${isEs ? "Instalación Estimada" : "Estimated Installation"}: ${formatCRC(lpInstall.installationPriceCRC)} • ${isEs ? "Horas Estimadas" : "Estimated Hours"}: ${isEs ? lpInstall.formattedHoursEs : lpInstall.formattedHoursEn}`);
     lines.push(`  • ${isEs ? "Pago Inicial Acordado" : "Agreed Initial Payment"}: ${fmt(lastPayment.initialAmountCRC)}`);
     lines.push(`  • ${isEs ? "Saldo Final Consolidado (partes + instalación + servicios)" : "Consolidated Final Balance (parts + installation + services)"}: ${fmt(lastPayment.finalBalanceCRC)}`);
     lines.push(
@@ -687,10 +690,16 @@ export function generateReceiptHtml(
         <span>${formatPrice(lastPayment ? lastPayment.grandTotalCRC : fullTotalCRC)}</span>
       </div>
       <div class="secondary-total">${secondaryPrice(lastPayment ? lastPayment.grandTotalCRC : fullTotalCRC)}</div>
-      ${lastPayment ? `
+      ${lastPayment ? (() => {
+        const lpInstall = computeOrderInstallationSummary(order);
+        return `
         <div style="margin-top: 8px; padding: 7px 9px; border-radius: 6px; background: #eff6ff; border: 1px solid #bfdbfe; color: #0f172a; font-size: 10px; line-height: 1.45;">
           <div style="font-weight: 800; text-transform: uppercase; font-size: 9px; letter-spacing: 0.03em; color: #1e3a8a; margin-bottom: 3px;">
             ${isEs ? "Modalidad Seleccionada: Last Payment (Pago Final)" : "Selected Payment Plan: Last Payment (Final Balance)"}
+          </div>
+          <div style="display:flex; justify-content:space-between; font-weight: 700; color: #334155; margin-bottom: 2px;">
+            <span>${isEs ? "Instalación Estimada:" : "Estimated Installation:"}</span>
+            <span>${formatPrice(lpInstall.installationPriceCRC)} (${isEs ? lpInstall.formattedHoursEs : lpInstall.formattedHoursEn})</span>
           </div>
           <div style="display:flex; justify-content:space-between; font-weight: 700; color: #065f46;">
             <span>${isEs ? "Pago Inicial Acordado:" : "Agreed Initial Payment:"}</span>
@@ -706,7 +715,8 @@ export function generateReceiptHtml(
               : "Paid upon completion of installation & inspection (includes remaining parts, installation & services). Vehicle remains retained/impounded by the company until full payment."}
           </div>
         </div>
-      ` : splitPayment ? `
+      `;
+      })() : splitPayment ? `
         <div style="margin-top: 8px; padding: 7px 9px; border-radius: 6px; background: #f8fafc; border: 1px solid #cbd5e1; color: #0f172a; font-size: 10px; line-height: 1.45;">
           <div style="font-weight: 800; text-transform: uppercase; font-size: 9px; letter-spacing: 0.03em; color: #1e3a8a; margin-bottom: 3px;">
             ${isEs ? "Modalidad Seleccionada: Plan 70% / 30%" : "Selected Payment Plan: 70% / 30% Split"}

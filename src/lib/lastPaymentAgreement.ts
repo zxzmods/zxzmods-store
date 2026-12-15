@@ -9,6 +9,7 @@ import {
   getServiceTypeLabel,
   resolveDeliveryEstimateLabel,
 } from "@/lib/orderReceipt";
+import { computeOrderInstallationSummary } from "@/lib/orderFinancials";
 
 function escapeHtml(value: string): string {
   return value
@@ -37,6 +38,7 @@ export function generateLastPaymentAgreementText(
 ): string {
   const isEs = lang === "es";
   const lp = extractLastPayment(order);
+  const lpInstall = computeOrderInstallationSummary(order);
   const items = extractReceiptItems(order);
   const customerName =
     order.customerName || order.user?.displayName || (isEs ? "Cliente" : "Customer");
@@ -128,6 +130,7 @@ export function generateLastPaymentAgreementHtml(
   const sellRate = options.sellRate && options.sellRate > 300 ? options.sellRate : 455.21;
 
   const lp = extractLastPayment(order);
+  const lpInstall = computeOrderInstallationSummary(order);
   const items = extractReceiptItems(order);
   const deliveryEstimate = resolveDeliveryEstimateLabel(order, lang);
   const deliveryMode = getServiceTypeLabel(order.serviceType, lang);
@@ -260,6 +263,7 @@ export function generateLastPaymentAgreementHtml(
         <div><strong>${isEs ? "Modalidad:" : "Payment Mode:"}</strong> Last Payment (${isEs ? "Pago Final al Terminar" : "Final Payment Upon Completion"})</div>
         <div><strong>${isEs ? "Servicio:" : "Service Mode:"}</strong> ${escapeHtml(deliveryMode)}</div>
         <div><strong>${isEs ? "Entrega Estimada:" : "Estimated Delivery:"}</strong> ${escapeHtml(deliveryEstimate)}</div>
+        <div><strong>${isEs ? "Instalación y Horas Estimadas:" : "Installation & Est. Hours:"}</strong> ${fmt(lpInstall.installationPriceCRC)} (${escapeHtml(isEs ? lpInstall.formattedHoursEs : lpInstall.formattedHoursEn)})</div>
         <div><strong>${isEs ? "Comprobantes:" : "Required Proofs:"}</strong> ${initialAmountCRC > 0 ? (isEs ? "Inicial + Final Consolidado" : "Initial + Consolidated Final") : (isEs ? "Único Pago Final Consolidado" : "Single Consolidated Final Payment")}</div>
       </div>
     </div>

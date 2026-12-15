@@ -10,6 +10,7 @@ import {
   extractLastPayment,
   isLastPaymentFinalConfirmed,
 } from "@/lib/splitPayment";
+import { isOrderRegisteredWithHacienda } from "@/lib/orderFinancials";
 import {
   resolvePrimaryPaymentDate,
   resolveRemaining30PaymentDate,
@@ -525,6 +526,17 @@ export async function GET() {
           slice1TaxCRC = fullTaxCRC;
           slice1DiscountCRC = discountCRC;
         }
+      }
+
+      const isHacienda = isOrderRegisteredWithHacienda(order);
+      if (!isHacienda) {
+        // Non-Hacienda order: all 13% IVA on confirmed slices converts directly into profit (0 tax payable)
+        const savedIva1 = slice1GrossPartsCRC > 0 ? Math.round(slice1GrossPartsCRC - slice1GrossPartsCRC / 1.13) : 0;
+        const savedIva2 = slice2GrossPartsCRC > 0 ? Math.round(slice2GrossPartsCRC - slice2GrossPartsCRC / 1.13) : 0;
+        slice1ProfitCRC += savedIva1;
+        slice2ProfitCRC += savedIva2;
+        slice1TaxCRC = 0;
+        slice2TaxCRC = 0;
       }
 
       const effectiveGrossPartsCRC = slice1GrossPartsCRC + slice2GrossPartsCRC;

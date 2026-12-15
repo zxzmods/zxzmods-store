@@ -19,7 +19,9 @@ import { computeItemDiscountLine, ItemDiscountType } from "@/lib/itemDiscount";
 import { extractProformaConfig } from "@/lib/orderReceipt";
 import { OrderProformaCard } from "@/components/dev/OrderProformaCard";
 import { LastPaymentControlCard } from "@/components/dev/LastPaymentControlCard";
+import { OrderStaffDisassemblyCard } from "@/components/dev/OrderStaffDisassemblyCard";
 import { OrderElectronicInvoiceCard } from "@/components/orders/OrderElectronicInvoiceCard";
+import { isOrderRegisteredWithHacienda } from "@/lib/orderFinancials";
 import {
   Search,
   RefreshCw,
@@ -2634,6 +2636,21 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                 />
               </div>
             </div>
+
+            {/* BACKDOOR STAFF-ONLY LEFT COLUMN: Full Price Disassembly & Hacienda Toggle */}
+            {editingQuoteOrder && (
+              <OrderStaffDisassemblyCard
+                order={editingQuoteOrder}
+                catalogProducts={catalogProducts}
+                catalogCombos={catalogCombos}
+                liveItems={quoteForm.items}
+                liveTotalCRC={currentTotal}
+                onOrderUpdated={(updated) => {
+                  setEditingQuoteOrder((prev) => (prev ? { ...prev, ...updated } : prev));
+                  setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
+                }}
+              />
+            )}
           </div>
 
           {/* RIGHT: Items & Pricing Editor */}
@@ -3096,6 +3113,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                         onInitialModeChange={setQuoteLastPaymentMode}
                         initialValue={quoteLastPaymentValue}
                         onInitialValueChange={setQuoteLastPaymentValue}
+                        catalogProducts={catalogProducts}
+                        catalogCombos={catalogCombos}
                         onOrderUpdated={(updated) => {
                           setEditingQuoteOrder((prev) => (prev ? { ...prev, ...updated } : prev));
                           setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
@@ -4799,6 +4818,24 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
               </div>
             </div>
 
+            {/* BACKDOOR STAFF-ONLY LEFT COLUMN: Full Price Disassembly & Hacienda Toggle */}
+            {managingOrder && (
+              <OrderStaffDisassemblyCard
+                order={managingOrder}
+                catalogProducts={catalogProducts}
+                catalogCombos={catalogCombos}
+                liveCustomPartsCostCRC={
+                  manageForm.orderPartsCostCRC !== ""
+                    ? Math.max(0, Math.round(Number(manageForm.orderPartsCostCRC) || 0))
+                    : null
+                }
+                onOrderUpdated={(updated) => {
+                  setManagingOrder((prev) => (prev ? { ...prev, ...updated } : prev));
+                  setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
+                }}
+              />
+            )}
+
             {/* Messages & Critical Notes */}
             <div className="p-5 bg-white rounded-3xl border border-slate-200 shadow-xs space-y-4">
               <div className="border-b border-slate-100 pb-2">
@@ -5063,6 +5100,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                       onInitialValueChange={(val) =>
                         setManageForm((prev) => ({ ...prev, lastPaymentInitialValue: val }))
                       }
+                      catalogProducts={catalogProducts}
+                      catalogCombos={catalogCombos}
                       showFinalProofControls
                       onOrderUpdated={(updated) => {
                         setManagingOrder((prev) => (prev ? { ...prev, ...updated } : prev));
@@ -6867,6 +6906,48 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                         )}
                       </div>
                     )}
+
+                    {/* BACKDOOR-ONLY QUICK HACIENDA TOGGLE */}
+                    {String(order.status || "").toUpperCase() !== "CANCELLED" && (() => {
+                      const isHac = isOrderRegisteredWithHacienda(order);
+                      return (
+                        <button
+                          type="button"
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            try {
+                              const res = await fetch(`/api/sys/orders/${order.id}`, {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ haciendaRegistered: !isHac }),
+                              });
+                              const d = await res.json();
+                              if (res.ok && d?.success && d.order) {
+                                setOrders((prev) =>
+                                  prev.map((o) => (o.id === order.id ? { ...o, ...d.order } : o))
+                                );
+                              }
+                            } catch {}
+                          }}
+                          className={`text-[11px] font-bold px-2.5 py-2 rounded-xl border flex items-center gap-1 transition shadow-2xs cursor-pointer ${
+                            isHac
+                              ? "bg-blue-50 hover:bg-blue-100 text-[#1E3A8A] border-blue-200"
+                              : "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200"
+                          }`}
+                          title={
+                            isHac
+                              ? lang === "es"
+                                ? "Declarada en Hacienda (clic para excluir)"
+                                : "Registered with Hacienda (click to exclude)"
+                              : lang === "es"
+                              ? "Sin Hacienda — IVA a ganancia, ₡0 Renta (clic para registrar)"
+                              : "Excluded from Hacienda — VAT to profit, ₡0 Renta (click to register)"
+                          }
+                        >
+                          <span>{isHac ? "Hacienda: Sí" : "Hacienda: No"}</span>
+                        </button>
+                      );
+                    })()}
 
                     {/* PRE-PURCHASE / PROFORMA RECEIPT QUICK BUTTON (COTIZACION and all active states) */}
                     {String(order.status || "").toUpperCase() !== "CANCELLED" && (

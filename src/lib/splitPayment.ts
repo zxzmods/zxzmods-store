@@ -9,6 +9,7 @@ export interface LastPaymentData {
   initialInputValue: number;
   totalPartsCRC: number;
   installationCostCRC: number;
+  estimatedInstallHours?: number | null;
   serviceCostCRC: number;
   grandTotalCRC: number;
   initialAmountCRC: number;
@@ -278,6 +279,7 @@ export function computeLastPaymentAmounts(opts: {
   initialInputValue: number;
   totalPartsCRC: number;
   installationCostCRC: number;
+  estimatedInstallHours?: number | null;
   serviceCostCRC: number;
   grandTotalCRC: number;
   initialAmountCRC: number;
@@ -409,6 +411,10 @@ export function extractLastPayment(orderOrDocs: any): LastPaymentData | null {
     enabled: true,
     plan: "LAST_PAYMENT",
     ...computed,
+    estimatedInstallHours:
+      typeof rawLp?.estimatedInstallHours === "number" && rawLp.estimatedInstallHours > 0
+        ? rawLp.estimatedInstallHours
+        : null,
     initialConfirmed:
       rawLp?.initialConfirmed !== undefined
         ? Boolean(rawLp.initialConfirmed)
