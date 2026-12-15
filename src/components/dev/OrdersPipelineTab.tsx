@@ -3,7 +3,18 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useLanguage } from "@/context/LanguageContext";
 import { formatCRC, formatUSD } from "@/lib/i18n";
-import { resolveOptionColorHex, resolveDualParameterConnection } from "@/lib/products";
+import {
+  ConfigurableParameter,
+  resolveOptionColorHex,
+  resolveDualParameterConnection,
+} from "@/lib/products";
+import {
+  QuotationParameterSelectorModal,
+  extractSelectableParametersForQuotation,
+  QuotationCatalogCandidate,
+  ConfiguredQuotationItemResult,
+  SelectedQuotationParamEntry,
+} from "@/components/dev/QuotationParameterSelectorModal";
 import {
   extractSplitPayment,
   isSplitPaymentOrder,
@@ -331,6 +342,10 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
   const [catalogCombos, setCatalogCombos] = useState<any[]>([]);
   const [quoteItemSearch, setQuoteItemSearch] = useState("");
   const [isQuoteSearchOpen, setIsQuoteSearchOpen] = useState(false);
+  const [pendingQuoteParamModal, setPendingQuoteParamModal] = useState<{
+    item: QuotationCatalogCandidate;
+    parameters: ConfigurableParameter[];
+  } | null>(null);
 
   // Quotation Edit Screen state (ONLY for orders in status COTIZACION)
   const [editingQuoteOrder, setEditingQuoteOrder] = useState<OrderData | null>(null);
@@ -583,35 +598,73 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     const matchedProds = catalogProducts
       .filter(
         (p) =>
-          p.sku.toLowerCase().includes(q) ||
-          p.nameEs.toLowerCase().includes(q) ||
-          p.nameEn.toLowerCase().includes(q)
+          !p.isArchived &&
+          (String(p.sku || "").toLowerCase().includes(q) ||
+            String(p.nameEs || "").toLowerCase().includes(q) ||
+            String(p.nameEn || "").toLowerCase().includes(q))
       )
-      .slice(0, 5)
-      .map((p) => ({
-        id: p.id,
-        name: lang === "es" ? p.nameEs : p.nameEn,
-        sku: p.sku,
-        priceCRC: p.priceCRC,
-        type: "PRODUCT" as const,
-      }));
+      .slice(0, 6)
+      .map((p) => {
+        const isDeliveryOnly = p.installationAvailable === false;
+        const isFreeInstall = !isDeliveryOnly && Boolean(p.isInstallationIncluded);
+        const candidate: QuotationCatalogCandidate = {
+          id: p.id,
+          slug: p.slug || p.sku,
+          title: p.nameEs || p.nameEn,
+          name: lang === "es" ? p.nameEs || p.nameEn : p.nameEn || p.nameEs,
+          nameEs: p.nameEs || p.nameEn,
+          nameEn: p.nameEn || p.nameEs,
+          sku: p.sku,
+          priceCRC: p.priceCRC,
+          installationPriceCRC: isDeliveryOnly || isFreeInstall ? 0 : (p.installationPriceCRC || 0),
+          freeInstallation: isFreeInstall,
+          installationAvailable: !isDeliveryOnly,
+          homeInstallation: isDeliveryOnly ? false : (p.homeInstallationAvailable ?? true),
+          imageUrl: p.imageUrl || "/images/logo.png",
+          type: "PRODUCT" as const,
+          parameters: p.parameters,
+          parametersJson: p.parametersJson,
+        };
+        const hasParameters =
+          extractSelectableParametersForQuotation(candidate, catalogProducts, catalogCombos).length > 0;
+        return { ...candidate, hasParameters };
+      });
 
     const matchedCmb = catalogCombos
       .filter(
         (c) =>
-          c.slug.toLowerCase().includes(q) ||
-          c.titleEs.toLowerCase().includes(q) ||
-          c.titleEn.toLowerCase().includes(q) ||
-          c.category.toLowerCase().includes(q)
+          !c.isArchived &&
+          (String(c.slug || "").toLowerCase().includes(q) ||
+            String(c.titleEs || "").toLowerCase().includes(q) ||
+            String(c.titleEn || "").toLowerCase().includes(q) ||
+            String(c.category || "").toLowerCase().includes(q))
       )
       .slice(0, 5)
-      .map((c) => ({
-        id: c.id,
-        name: lang === "es" ? c.titleEs : c.titleEn,
-        sku: c.slug,
-        priceCRC: c.priceCRC,
-        type: "COMBO" as const,
-      }));
+      .map((c) => {
+        const comboIncludesInstall = c.installationAvailable !== false;
+        const candidate: QuotationCatalogCandidate = {
+          id: c.id,
+          slug: c.slug,
+          title: c.titleEs || c.titleEn,
+          name: lang === "es" ? c.titleEs || c.titleEn : c.titleEn || c.titleEs,
+          nameEs: c.titleEs || c.titleEn,
+          nameEn: c.titleEn || c.titleEs,
+          sku: c.slug,
+          priceCRC: c.priceCRC,
+          installationPriceCRC: 0,
+          freeInstallation: comboIncludesInstall,
+          installationAvailable: comboIncludesInstall,
+          homeInstallation: comboIncludesInstall ? (c.homeInstallationAvailable ?? true) : false,
+          imageUrl: c.imageUrl || "/images/logo.png",
+          type: "COMBO" as const,
+          parameters: c.parameters,
+          parametersJson: c.parametersJson,
+          itemsJson: c.itemsJson,
+        };
+        const hasParameters =
+          extractSelectableParametersForQuotation(candidate, catalogProducts, catalogCombos).length > 0;
+        return { ...candidate, hasParameters };
+      });
 
     return [...matchedProds, ...matchedCmb];
   }, [quoteItemSearch, catalogProducts, catalogCombos, lang]);
@@ -1674,17 +1727,29 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     setFeedback(null);
   };
 
-  const handleAddCatalogItemToQuote = (item: {
-    name: string;
-    sku?: string;
-    priceCRC: number;
-  }) => {
+  const commitCatalogItemToQuote = (
+    item: QuotationCatalogCandidate,
+    quantityToAdd: number,
+    effectivePriceCRC: number,
+    selectedParameters?: SelectedQuotationParamEntry[],
+    parametersSummary?: string,
+    chosenImageUrl?: string,
+    chosenSupplierUrl?: string
+  ) => {
+    const normalizedSummary = (parametersSummary || "").trim();
     const existingIndex = quoteForm.items.findIndex(
-      (it) => it.sku === item.sku || it.name === item.name
+      (it) =>
+        (it.id === item.id ||
+          (item.sku && it.sku === item.sku) ||
+          it.name === item.name) &&
+        ((it.parametersSummary || "").trim() === normalizedSummary)
     );
     if (existingIndex > -1) {
       const updated = [...quoteForm.items];
-      updated[existingIndex].quantity = (updated[existingIndex].quantity || 1) + 1;
+      updated[existingIndex] = {
+        ...updated[existingIndex],
+        quantity: (updated[existingIndex].quantity || 1) + quantityToAdd,
+      };
       setQuoteForm({ ...quoteForm, items: updated });
     } else {
       setQuoteForm({
@@ -1692,16 +1757,55 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
         items: [
           ...quoteForm.items,
           {
+            id: item.id,
+            slug: item.slug || item.sku,
             name: item.name,
+            title: item.title || item.nameEs || item.name,
             sku: item.sku,
-            priceCRC: item.priceCRC,
-            quantity: 1,
+            type: item.type,
+            imageUrl: chosenImageUrl || item.imageUrl || "/images/logo.png",
+            supplierUrl: chosenSupplierUrl || undefined,
+            priceCRC: effectivePriceCRC,
+            originalUnitPriceCRC: effectivePriceCRC,
+            installationPriceCRC: item.installationPriceCRC || 0,
+            freeInstallation: item.freeInstallation,
+            homeInstallation: item.homeInstallation,
+            quantity: quantityToAdd,
+            selectedParameters: selectedParameters?.length ? selectedParameters : undefined,
+            parametersSummary: normalizedSummary || undefined,
           },
         ],
       });
     }
     setQuoteItemSearch("");
     setIsQuoteSearchOpen(false);
+  };
+
+  const handleAddCatalogItemToQuote = (item: QuotationCatalogCandidate) => {
+    const selectableParams = extractSelectableParametersForQuotation(
+      item,
+      catalogProducts,
+      catalogCombos
+    );
+    if (selectableParams.length > 0) {
+      setIsQuoteSearchOpen(false);
+      setPendingQuoteParamModal({ item, parameters: selectableParams });
+      return;
+    }
+    commitCatalogItemToQuote(item, 1, item.priceCRC);
+  };
+
+  const handleConfirmQuoteItemParameters = (configured: ConfiguredQuotationItemResult) => {
+    commitCatalogItemToQuote(
+      configured,
+      configured.quantity,
+      configured.effectivePriceCRC,
+      configured.selectedParameters,
+      configured.parametersSummary,
+      configured.chosenImageUrl,
+      configured.chosenSupplierUrl
+    );
+    setPendingQuoteParamModal(null);
   };
 
   // SAVE EDITED QUOTATION
@@ -2716,6 +2820,12 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                             {item.name || item.title || "Artículo"}
                           </span>
                           {item.sku && <span className="text-[10px] text-slate-400 font-mono">SKU: {item.sku}</span>}
+                          {item.parametersSummary && (
+                            <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-[#1E3A8A] bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md break-words">
+                              <Sliders className="w-2.5 h-2.5 shrink-0" />
+                              <span>{item.parametersSummary}</span>
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-3">
@@ -2855,6 +2965,12 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                             </div>
 
                             <div className="flex items-center gap-2 shrink-0 pl-2">
+                              {item.hasParameters && (
+                                <span className="inline-flex items-center gap-1 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-blue-50 text-[#1E3A8A] border border-blue-200">
+                                  <Sliders className="w-2.5 h-2.5" />
+                                  <span>{lang === "es" ? "Opciones" : "Options"}</span>
+                                </span>
+                              )}
                               <span className="font-bold font-mono text-xs text-slate-900">
                                 {formatCRC(item.priceCRC)}
                               </span>
@@ -3483,6 +3599,13 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
             </div>
           </div>
         )}
+
+        <QuotationParameterSelectorModal
+          item={pendingQuoteParamModal?.item || null}
+          parameters={pendingQuoteParamModal?.parameters || []}
+          onClose={() => setPendingQuoteParamModal(null)}
+          onConfirm={handleConfirmQuoteItemParameters}
+        />
       </div>
     );
   }

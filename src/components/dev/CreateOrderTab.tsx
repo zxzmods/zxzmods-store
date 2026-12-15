@@ -18,6 +18,14 @@ import {
   ItemDiscountType,
   computeItemDiscountLine,
 } from "@/lib/itemDiscount";
+import { ConfigurableParameter } from "@/lib/products";
+import {
+  QuotationParameterSelectorModal,
+  extractSelectableParametersForQuotation,
+  QuotationCatalogCandidate,
+  ConfiguredQuotationItemResult,
+  SelectedQuotationParamEntry,
+} from "@/components/dev/QuotationParameterSelectorModal";
 import {
   UserCheck,
   Search,
@@ -36,6 +44,7 @@ import {
   Sparkles,
   ExternalLink,
   CreditCard,
+  Sliders,
 } from "lucide-react";
 
 interface UserResult {
@@ -60,6 +69,8 @@ interface ProductItem {
   homeInstallationAvailable?: boolean;
   sku: string;
   imageUrl?: string;
+  parameters?: ConfigurableParameter[];
+  parametersJson?: string | null;
 }
 
 interface ComboItem {
@@ -73,6 +84,9 @@ interface ComboItem {
   homeInstallationAvailable?: boolean;
   category: string;
   imageUrl?: string;
+  parameters?: ConfigurableParameter[];
+  parametersJson?: string | null;
+  itemsJson?: string | null;
 }
 
 interface SelectedItem {
@@ -86,12 +100,16 @@ interface SelectedItem {
   sku?: string;
   imageUrl?: string;
   priceCRC: number;
+  originalUnitPriceCRC?: number;
   installationPriceCRC?: number;
   freeInstallation?: boolean;
   installationAvailable?: boolean;
   homeInstallation?: boolean;
   quantity: number;
   type: "PRODUCT" | "COMBO" | "CUSTOM";
+  selectedParameters?: SelectedQuotationParamEntry[];
+  parametersSummary?: string;
+  supplierUrl?: string;
 }
 
 export function CreateOrderTab({
@@ -123,6 +141,10 @@ export function CreateOrderTab({
   const [itemSearchQuery, setItemSearchQuery] = useState("");
   const [isItemSearchFocused, setIsItemSearchFocused] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement>(null);
+  const [pendingParamModal, setPendingParamModal] = useState<{
+    item: QuotationCatalogCandidate;
+    parameters: ConfigurableParameter[];
+  } | null>(null);
 
   // Custom Item entry
   const [customItemName, setCustomItemName] = useState("");
@@ -225,7 +247,7 @@ export function CreateOrderTab({
           p.brandName ||
           (Array.isArray(p.brand) ? p.brand[0] : typeof p.brand === "string" ? p.brand : undefined);
         const displayName = lang === "es" ? (p.nameEs || p.nameEn) : (p.nameEn || p.nameEs);
-        return {
+        const candidate: QuotationCatalogCandidate = {
           id: p.id,
           slug: p.slug || p.sku,
           title: p.nameEs || p.nameEn,
@@ -241,7 +263,12 @@ export function CreateOrderTab({
           homeInstallation: isDeliveryOnly ? false : (p.homeInstallationAvailable ?? true),
           type: "PRODUCT" as const,
           imageUrl: p.imageUrl || "/images/logo.png",
+          parameters: p.parameters,
+          parametersJson: p.parametersJson,
         };
+        const hasParameters =
+          extractSelectableParametersForQuotation(candidate, catalogProducts, catalogCombos).length > 0;
+        return { ...candidate, hasParameters };
       });
 
     const matchedCmb = catalogCombos
@@ -256,7 +283,7 @@ export function CreateOrderTab({
       .map(({ c }) => {
         const comboIncludesInstall = c.installationAvailable !== false;
         const displayName = lang === "es" ? (c.titleEs || c.titleEn) : (c.titleEn || c.titleEs);
-        return {
+        const candidate: QuotationCatalogCandidate = {
           id: c.id,
           slug: c.slug,
           title: c.titleEs || c.titleEn,
@@ -272,34 +299,37 @@ export function CreateOrderTab({
           homeInstallation: comboIncludesInstall ? (c.homeInstallationAvailable ?? true) : false,
           type: "COMBO" as const,
           imageUrl: c.imageUrl || "/images/logo.png",
+          parameters: c.parameters,
+          parametersJson: c.parametersJson,
+          itemsJson: c.itemsJson,
         };
+        const hasParameters =
+          extractSelectableParametersForQuotation(candidate, catalogProducts, catalogCombos).length > 0;
+        return { ...candidate, hasParameters };
       });
 
     return [...matchedProds, ...matchedCmb];
   }, [itemSearchQuery, catalogProducts, catalogCombos, dealerBrandRefs, lang]);
 
-  const handleAddItem = (item: {
-    id: string;
-    slug?: string;
-    title?: string;
-    name: string;
-    nameEs?: string;
-    nameEn?: string;
-    brand?: string;
-    sku?: string;
-    imageUrl?: string;
-    priceCRC: number;
-    installationPriceCRC?: number;
-    freeInstallation?: boolean;
-    installationAvailable?: boolean;
-    homeInstallation?: boolean;
-    type: "PRODUCT" | "COMBO";
-  }) => {
-    const existingIndex = selectedItems.findIndex((it) => it.id === item.id);
+  const commitItemToSelection = (
+    item: QuotationCatalogCandidate,
+    quantityToAdd: number,
+    effectivePriceCRC: number,
+    selectedParameters?: SelectedQuotationParamEntry[],
+    parametersSummary?: string,
+    chosenImageUrl?: string,
+    chosenSupplierUrl?: string
+  ) => {
+    const normalizedSummary = (parametersSummary || "").trim();
+    const existingIndex = selectedItems.findIndex(
+      (it) =>
+        it.id === item.id &&
+        ((it.parametersSummary || "").trim() === normalizedSummary)
+    );
     let updated: SelectedItem[];
     if (existingIndex > -1) {
       updated = selectedItems.map((it, idx) =>
-        idx === existingIndex ? { ...it, quantity: it.quantity + 1 } : it
+        idx === existingIndex ? { ...it, quantity: it.quantity + quantityToAdd } : it
       );
     } else {
       updated = [
@@ -313,14 +343,18 @@ export function CreateOrderTab({
           nameEn: item.nameEn || item.title || item.name,
           brand: item.brand,
           sku: item.sku,
-          imageUrl: item.imageUrl || "/images/logo.png",
-          priceCRC: item.priceCRC,
+          imageUrl: chosenImageUrl || item.imageUrl || "/images/logo.png",
+          priceCRC: effectivePriceCRC,
+          originalUnitPriceCRC: effectivePriceCRC,
           installationPriceCRC: item.installationPriceCRC || 0,
           freeInstallation: item.freeInstallation,
           installationAvailable: item.installationAvailable,
           homeInstallation: item.homeInstallation,
-          quantity: 1,
+          quantity: quantityToAdd,
           type: item.type,
+          selectedParameters: selectedParameters?.length ? selectedParameters : undefined,
+          parametersSummary: normalizedSummary || undefined,
+          supplierUrl: chosenSupplierUrl || undefined,
         },
       ];
     }
@@ -328,6 +362,33 @@ export function CreateOrderTab({
 
     setItemSearchQuery("");
     setIsItemSearchFocused(false);
+  };
+
+  const handleAddItem = (item: QuotationCatalogCandidate) => {
+    const selectableParams = extractSelectableParametersForQuotation(
+      item,
+      catalogProducts,
+      catalogCombos
+    );
+    if (selectableParams.length > 0) {
+      setIsItemSearchFocused(false);
+      setPendingParamModal({ item, parameters: selectableParams });
+      return;
+    }
+    commitItemToSelection(item, 1, item.priceCRC);
+  };
+
+  const handleConfirmItemParameters = (configured: ConfiguredQuotationItemResult) => {
+    commitItemToSelection(
+      configured,
+      configured.quantity,
+      configured.effectivePriceCRC,
+      configured.selectedParameters,
+      configured.parametersSummary,
+      configured.chosenImageUrl,
+      configured.chosenSupplierUrl
+    );
+    setPendingParamModal(null);
   };
 
   const handleAddCustomItem = () => {
@@ -808,6 +869,12 @@ export function CreateOrderTab({
                         <div className="min-w-0">
                           <span className="font-semibold text-slate-900 block break-words">{it.name}</span>
                           {it.sku && <span className="text-[10px] text-slate-400 font-mono block truncate">{it.sku}</span>}
+                          {it.parametersSummary && (
+                            <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-[#1E3A8A] bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md break-words">
+                              <Sliders className="w-2.5 h-2.5 shrink-0" />
+                              <span>{it.parametersSummary}</span>
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -921,6 +988,12 @@ export function CreateOrderTab({
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0 pl-2">
+                        {item.hasParameters && (
+                          <span className="inline-flex items-center gap-1 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-blue-50 text-[#1E3A8A] border border-blue-200">
+                            <Sliders className="w-2.5 h-2.5" />
+                            <span>{lang === "es" ? "Opciones" : "Options"}</span>
+                          </span>
+                        )}
                         <span className="font-bold font-mono text-xs text-slate-900">
                           {formatCRC(item.priceCRC)}
                         </span>
@@ -1255,6 +1328,13 @@ export function CreateOrderTab({
           </button>
         </div>
       </form>
+
+      <QuotationParameterSelectorModal
+        item={pendingParamModal?.item || null}
+        parameters={pendingParamModal?.parameters || []}
+        onClose={() => setPendingParamModal(null)}
+        onConfirm={handleConfirmItemParameters}
+      />
     </div>
   );
 }
