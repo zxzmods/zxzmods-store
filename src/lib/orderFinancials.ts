@@ -1,12 +1,43 @@
-import { parseOrderDocs, extractLastPayment } from "@/lib/splitPayment";
+import {
+  parseOrderDocs,
+  extractLastPayment,
+  computeLastPaymentAmounts,
+  LastPaymentData,
+  LastPaymentInitialMode,
+} from "@/lib/splitPayment";
 import { computeProductLivePricing } from "@/lib/productPricing";
 
 export interface OrderInstallationSummary {
+  /** Total installation value across ALL products & combos (or manual staff override) */
   installationPriceCRC: number;
+  /** Additional installation charged to client (excludes combos / free-install items already in parts price) */
+  extraPayableInstallationCRC: number;
+  /** Portion of installation already included inside combo / free-install product prices */
+  includedInstallationValueCRC: number;
+  /** Pure auto-calculated sum from items (ignoring manual override) */
+  autoTotalInstallationCRC: number;
+  autoExtraPayableInstallationCRC: number;
+  autoIncludedInstallationCRC: number;
+  autoEstimatedMinutes: number;
+  autoEstimatedHours: number;
+  isManualOverride: boolean;
   estimatedMinutes: number;
   estimatedHours: number;
   formattedHoursEs: string;
   formattedHoursEn: string;
+}
+
+export interface ResolvedLastPaymentSummary {
+  lp: LastPaymentData;
+  installSummary: OrderInstallationSummary;
+  totalPartsCRC: number;
+  extraPayableInstallationCRC: number;
+  totalInstallationValueCRC: number;
+  includedInstallationValueCRC: number;
+  serviceCostCRC: number;
+  grandTotalCRC: number;
+  initialAmountCRC: number;
+  finalBalanceCRC: number;
 }
 
 export interface OrderFullDisassembly {
@@ -19,6 +50,8 @@ export interface OrderFullDisassembly {
   shippingCostUSD: number;
   transportFeeClientCRC: number;
   installationPriceCRC: number;
+  extraPayableInstallationCRC: number;
+  includedInstallationValueCRC: number;
   estimatedInstallMinutes: number;
   estimatedInstallHours: number;
   formattedHoursEs: string;
@@ -65,116 +98,303 @@ export function formatEstimatedHours(
   return lang === "es" ? `${hours} horas` : `${hours} hours`;
 }
 
+function normalizeLookupKey(val: any): string {
+  return typeof val === "string" ? val.trim().toLowerCase() : "";
+}
+
 /**
- * Computes total installation price and estimated installation hours for an order,
- * checking explicit staff overrides (Last Payment / serviceDocumentsJson) first,
- * then falling back to order fields + item/catalog metadata.
+ * Single Source of Truth for installation price & estimated installation duration across:
+ * - Backdoor Disassembly Card
+ * - Backdoor Edit / Manage Last Payment Card
+ * - Proforma PDF & Email
+ * - Acuerdo Legal PDF & Email
+ *
+ * Sums installation price & duration across ALL products and combos listed in the order,
+ * while tracking which portion is already included in product/combo prices (`includedInstallationValueCRC`)
+ * vs. payable separately (`extraPayableInstallationCRC`) so clients are never double-charged.
  */
 export function computeOrderInstallationSummary(
   order: any,
   catalogProducts: any[] = [],
   catalogCombos: any[] = []
 ): OrderInstallationSummary {
-  const docs = parseOrderDocs(order);
   const lp = extractLastPayment(order);
 
-  const prodMap = new Map<string, any>();
-  for (const p of catalogProducts || []) {
-    if (p?.id) prodMap.set(String(p.id), p);
-    if (p?.sku) prodMap.set(String(p.sku), p);
-    if (p?.slug) prodMap.set(String(p.slug), p);
+  // If the server (/api/orders/[id]) already pre-computed installationSummary with DB catalog data
+  // and the caller did not pass catalog arrays or custom live items, reuse the exact auto numbers.
+  const hasCatalogPassed =
+    (Array.isArray(catalogProducts) && catalogProducts.length > 0) ||
+    (Array.isArray(catalogCombos) && catalogCombos.length > 0);
+  const precomputed =
+    !hasCatalogPassed &&
+    order?.installationSummary &&
+    typeof order.installationSummary === "object" &&
+    typeof order.installationSummary.autoTotalInstallationCRC === "number"
+      ? (order.installationSummary as OrderInstallationSummary)
+      : null;
+
+  let autoTotalInstallationCRC = 0;
+  let autoExtraPayableInstallationCRC = 0;
+  let autoEstimatedMinutes = 0;
+
+  if (precomputed) {
+    autoTotalInstallationCRC = Math.max(0, Math.round(precomputed.autoTotalInstallationCRC));
+    autoExtraPayableInstallationCRC = Math.max(
+      0,
+      Math.round(precomputed.autoExtraPayableInstallationCRC)
+    );
+    autoEstimatedMinutes = Math.max(0, Math.round(precomputed.autoEstimatedMinutes));
+  } else {
+    const prodMap = new Map<string, any>();
+    for (const p of catalogProducts || []) {
+      const kId = normalizeLookupKey(p?.id);
+      const kSku = normalizeLookupKey(p?.sku);
+      const kSlug = normalizeLookupKey(p?.slug);
+      if (kId) prodMap.set(kId, p);
+      if (kSku) prodMap.set(kSku, p);
+      if (kSlug) prodMap.set(kSlug, p);
+    }
+    const comboMap = new Map<string, any>();
+    for (const c of catalogCombos || []) {
+      const kId = normalizeLookupKey(c?.id);
+      const kSlug = normalizeLookupKey(c?.slug);
+      if (kId) comboMap.set(kId, c);
+      if (kSlug) comboMap.set(kSlug, c);
+    }
+
+    let itemsList: any[] = [];
+    if (Array.isArray(order?.items)) {
+      itemsList = order.items;
+    } else if (order?.itemsJson) {
+      try {
+        const parsed =
+          typeof order.itemsJson === "string"
+            ? JSON.parse(order.itemsJson)
+            : order.itemsJson;
+        if (Array.isArray(parsed)) itemsList = parsed;
+      } catch {}
+    }
+
+    for (const it of itemsList) {
+      const qty = Math.max(1, Number(it?.quantity) || 1);
+      const rawId = normalizeLookupKey(String(it?.id || "").split("__")[0]);
+      const skuKey = normalizeLookupKey(it?.sku);
+      const slugKey = normalizeLookupKey(it?.slug);
+
+      const matchedCombo =
+        (rawId ? comboMap.get(rawId) : undefined) ||
+        (slugKey ? comboMap.get(slugKey) : undefined) ||
+        (skuKey ? comboMap.get(skuKey) : undefined);
+
+      const matchedProd = !matchedCombo
+        ? (rawId ? prodMap.get(rawId) : undefined) ||
+          (skuKey ? prodMap.get(skuKey) : undefined) ||
+          (slugKey ? prodMap.get(slugKey) : undefined)
+        : undefined;
+
+      const isDeliveryOnly =
+        it?.installationAvailable === false ||
+        matchedProd?.installationAvailable === false ||
+        matchedCombo?.installationAvailable === false;
+
+      if (isDeliveryOnly) continue;
+
+      const isComboItem =
+        Boolean(matchedCombo) ||
+        String(it?.type || "").toUpperCase() === "COMBO" ||
+        skuKey.startsWith("combo-");
+
+      // Total catalog installation value for this unit (even if included in product/combo T_price)
+      const catalogUnitInstall =
+        Number(matchedCombo?.installationPriceCRC) > 0
+          ? Math.round(Number(matchedCombo.installationPriceCRC))
+          : Number(matchedProd?.installationPriceCRC) > 0
+          ? Math.round(Number(matchedProd.installationPriceCRC))
+          : Number(it?.catalogInstallationPriceCRC) > 0
+          ? Math.round(Number(it.catalogInstallationPriceCRC))
+          : Number(it?.installationPriceCRC) > 0
+          ? Math.round(Number(it.installationPriceCRC))
+          : 0;
+
+      // Whether installation is ALREADY included inside the product or combo sale price
+      const isIncludedInItemPrice = Boolean(
+        isComboItem ||
+          it?.freeInstallation ||
+          it?.isFreeInstall ||
+          it?.isInstallationIncluded ||
+          matchedProd?.isInstallationIncluded
+      );
+
+      const payableUnitInstall = isIncludedInItemPrice ? 0 : catalogUnitInstall;
+
+      autoTotalInstallationCRC += catalogUnitInstall * qty;
+      autoExtraPayableInstallationCRC += payableUnitInstall * qty;
+
+      const unitDuration =
+        Number(matchedCombo?.installationDurationMinutes) > 0
+          ? Math.round(Number(matchedCombo.installationDurationMinutes))
+          : Number(matchedProd?.installationDurationMinutes) > 0
+          ? Math.round(Number(matchedProd.installationDurationMinutes))
+          : Number(it?.installationDurationMinutes) > 0
+          ? Math.round(Number(it.installationDurationMinutes))
+          : catalogUnitInstall > 0
+          ? 60
+          : 0;
+
+      autoEstimatedMinutes += unitDuration * qty;
+    }
   }
-  const comboMap = new Map<string, any>();
-  for (const c of catalogCombos || []) {
-    if (c?.id) comboMap.set(String(c.id), c);
-    if (c?.slug) comboMap.set(String(c.slug), c);
-  }
 
-  let itemsList: any[] = [];
-  if (Array.isArray(order?.items)) {
-    itemsList = order.items;
-  } else if (order?.itemsJson) {
-    try {
-      const parsed =
-        typeof order.itemsJson === "string"
-          ? JSON.parse(order.itemsJson)
-          : order.itemsJson;
-      if (Array.isArray(parsed)) itemsList = parsed;
-    } catch {}
-  }
-
-  let itemsInstallCRC = 0;
-  let itemsDurationMinutes = 0;
-
-  for (const it of itemsList) {
-    const qty = Math.max(1, Number(it?.quantity) || 1);
-    const rawId = String(it?.id || "").split("__")[0];
-    const matchedProd =
-      prodMap.get(rawId) ||
-      (it?.sku ? prodMap.get(String(it.sku)) : undefined) ||
-      (it?.slug ? prodMap.get(String(it.slug)) : undefined);
-    const matchedCombo =
-      comboMap.get(rawId) ||
-      (it?.slug ? comboMap.get(String(it.slug)) : undefined);
-
-    const unitInstall =
-      Number(it?.installationPriceCRC) > 0
-        ? Number(it.installationPriceCRC)
-        : Number(matchedProd?.installationPriceCRC) > 0
-        ? Number(matchedProd.installationPriceCRC)
-        : Number(matchedCombo?.installationPriceCRC) > 0
-        ? Number(matchedCombo.installationPriceCRC)
-        : 0;
-    itemsInstallCRC += unitInstall * qty;
-
-    const unitDuration =
-      Number(it?.installationDurationMinutes) > 0
-        ? Number(it.installationDurationMinutes)
-        : Number(matchedProd?.installationDurationMinutes) > 0
-        ? Number(matchedProd.installationDurationMinutes)
-        : Number(matchedCombo?.installationDurationMinutes) > 0
-        ? Number(matchedCombo.installationDurationMinutes)
-        : unitInstall > 0
-        ? 60
-        : 0;
-    itemsDurationMinutes += unitDuration * qty;
-  }
-
-  const orderInstallCRC = Math.max(
+  const autoIncludedInstallationCRC = Math.max(
     0,
-    Math.round(
-      (Number(order?.installationCostCRC) || 0) +
-        (Number(order?.laborSubtotalCRC) || 0)
-    )
+    autoTotalInstallationCRC - autoExtraPayableInstallationCRC
   );
-  const lpInstallCRC = lp && Number(lp.installationCostCRC) > 0 ? Math.round(lp.installationCostCRC) : 0;
+  const autoEstimatedHours = Math.round((autoEstimatedMinutes / 60) * 10) / 10;
 
-  const installationPriceCRC = Math.max(lpInstallCRC, orderInstallCRC, itemsInstallCRC);
+  // Respect explicit staff manual override ONLY when staff intentionally edited the override fields
+  const isManualOverride = Boolean(lp?.manualInstallOverride === true);
 
-  const explicitLpHours =
-    lp && typeof lp.estimatedInstallHours === "number" && lp.estimatedInstallHours > 0
-      ? lp.estimatedInstallHours
-      : null;
-  const explicitDocsMins =
-    typeof docs?.installationDurationMinutes === "number" && docs.installationDurationMinutes > 0
-      ? Math.round(docs.installationDurationMinutes)
-      : null;
+  let installationPriceCRC = autoTotalInstallationCRC;
+  let extraPayableInstallationCRC = autoExtraPayableInstallationCRC;
+  let includedInstallationValueCRC = autoIncludedInstallationCRC;
+  let estimatedMinutes = autoEstimatedMinutes;
 
-  const estimatedMinutes =
-    explicitLpHours !== null
-      ? Math.round(explicitLpHours * 60)
-      : explicitDocsMins !== null
-      ? explicitDocsMins
-      : itemsDurationMinutes;
+  if (isManualOverride && lp) {
+    const manualTotal =
+      typeof lp.totalInstallationValueCRC === "number" && lp.totalInstallationValueCRC >= 0
+        ? Math.round(lp.totalInstallationValueCRC)
+        : Math.max(0, Math.round(Number(lp.installationCostCRC) || 0));
+
+    installationPriceCRC = manualTotal;
+
+    if (typeof lp.includedInstallationValueCRC === "number" && lp.includedInstallationValueCRC >= 0) {
+      includedInstallationValueCRC = Math.min(
+        manualTotal,
+        Math.round(lp.includedInstallationValueCRC)
+      );
+      extraPayableInstallationCRC = Math.max(0, manualTotal - includedInstallationValueCRC);
+    } else if (typeof lp.installationCostCRC === "number" && lp.installationCostCRC >= 0) {
+      extraPayableInstallationCRC = Math.min(manualTotal, Math.round(lp.installationCostCRC));
+      includedInstallationValueCRC = Math.max(0, manualTotal - extraPayableInstallationCRC);
+    } else {
+      includedInstallationValueCRC = Math.min(manualTotal, autoIncludedInstallationCRC);
+      extraPayableInstallationCRC = Math.max(0, manualTotal - includedInstallationValueCRC);
+    }
+
+    if (typeof lp.estimatedInstallHours === "number" && lp.estimatedInstallHours > 0) {
+      estimatedMinutes = Math.round(lp.estimatedInstallHours * 60);
+    }
+  } else if (autoTotalInstallationCRC === 0) {
+    // Fallback only for purely custom orders with zero catalog items
+    const fallbackOrderInstall = Math.max(
+      0,
+      Math.round((Number(order?.installationCostCRC) || 0) + (Number(order?.laborSubtotalCRC) || 0))
+    );
+    if (fallbackOrderInstall > 0) {
+      installationPriceCRC = fallbackOrderInstall;
+      extraPayableInstallationCRC = fallbackOrderInstall;
+      includedInstallationValueCRC = 0;
+    }
+  }
 
   const estimatedHours = Math.round((estimatedMinutes / 60) * 10) / 10;
 
   return {
     installationPriceCRC,
+    extraPayableInstallationCRC,
+    includedInstallationValueCRC,
+    autoTotalInstallationCRC,
+    autoExtraPayableInstallationCRC,
+    autoIncludedInstallationCRC,
+    autoEstimatedMinutes,
+    autoEstimatedHours,
+    isManualOverride,
     estimatedMinutes,
     estimatedHours,
     formattedHoursEs: formatEstimatedHours(estimatedMinutes, "es"),
     formattedHoursEn: formatEstimatedHours(estimatedMinutes, "en"),
+  };
+}
+
+/**
+ * Resolves consistent Last Payment consolidated amounts using `computeOrderInstallationSummary`.
+ * Ensures Backdoor Edit/Gestionar, Proforma PDF/Email, and Acuerdo Legal PDF/Email
+ * NEVER disagree on installation price, hours, consolidated total, or final balance.
+ */
+export function resolveEffectiveLastPaymentAmounts(
+  order: any,
+  catalogProducts: any[] = [],
+  catalogCombos: any[] = [],
+  overrides?: {
+    items?: any[];
+    partsNetCRC?: number;
+    serviceCostCRC?: number;
+    initialMode?: LastPaymentInitialMode;
+    initialInputValue?: number;
+  }
+): ResolvedLastPaymentSummary | null {
+  const lp = extractLastPayment(order);
+  if (!lp) return null;
+
+  const orderForInstall = overrides?.items ? { ...order, items: overrides.items } : order;
+  const installSummary = computeOrderInstallationSummary(
+    orderForInstall,
+    catalogProducts,
+    catalogCombos
+  );
+
+  const totalPartsCRC =
+    overrides?.partsNetCRC !== undefined
+      ? Math.max(0, Math.round(overrides.partsNetCRC))
+      : (() => {
+          const pSub = Number(order?.partsSubtotalCRC) || 0;
+          const disc = Number(order?.discountCRC) || 0;
+          const tot = Number(order?.totalCRC) || 0;
+          if (pSub > 0) return Math.max(0, Math.round(pSub - disc));
+          if (tot > 0) return Math.max(0, Math.round(tot));
+          return Math.max(0, Math.round(lp.totalPartsCRC || 0));
+        })();
+
+  const serviceCostCRC =
+    overrides?.serviceCostCRC !== undefined
+      ? Math.max(0, Math.round(overrides.serviceCostCRC))
+      : Math.max(
+          0,
+          Math.round(
+            (Number(order?.shippingCostCRC) || 0) + (Number(order?.pickupCostCRC) || 0)
+          ) || Math.round(lp.serviceCostCRC || 0)
+        );
+
+  const extraPayableInstallationCRC = installSummary.extraPayableInstallationCRC;
+
+  const calc = computeLastPaymentAmounts({
+    partsNetCRC: totalPartsCRC,
+    installationCostCRC: extraPayableInstallationCRC,
+    serviceCostCRC,
+    initialMode: overrides?.initialMode ?? lp.initialMode,
+    initialInputValue:
+      overrides?.initialInputValue !== undefined
+        ? overrides.initialInputValue
+        : lp.initialInputValue,
+  });
+
+  return {
+    lp: {
+      ...lp,
+      ...calc,
+      totalInstallationValueCRC: installSummary.installationPriceCRC,
+      includedInstallationValueCRC: installSummary.includedInstallationValueCRC,
+      estimatedInstallHours: installSummary.estimatedHours,
+    },
+    installSummary,
+    totalPartsCRC: calc.totalPartsCRC,
+    extraPayableInstallationCRC: calc.installationCostCRC,
+    totalInstallationValueCRC: installSummary.installationPriceCRC,
+    includedInstallationValueCRC: installSummary.includedInstallationValueCRC,
+    serviceCostCRC: calc.serviceCostCRC,
+    grandTotalCRC: calc.grandTotalCRC,
+    initialAmountCRC: calc.initialAmountCRC,
+    finalBalanceCRC: calc.finalBalanceCRC,
   };
 }
 
@@ -206,9 +426,12 @@ export function computeOrderFullDisassembly(
 
   const prodMap = new Map<string, any>();
   for (const p of catalogProducts || []) {
-    if (p?.id) prodMap.set(String(p.id), p);
-    if (p?.sku) prodMap.set(String(p.sku), p);
-    if (p?.slug) prodMap.set(String(p.slug), p);
+    const kId = normalizeLookupKey(p?.id);
+    const kSku = normalizeLookupKey(p?.sku);
+    const kSlug = normalizeLookupKey(p?.slug);
+    if (kId) prodMap.set(kId, p);
+    if (kSku) prodMap.set(kSku, p);
+    if (kSlug) prodMap.set(kSlug, p);
   }
 
   let itemsList: any[] = [];
@@ -240,11 +463,11 @@ export function computeOrderFullDisassembly(
 
   for (const it of itemsList) {
     const qty = Math.max(1, Number(it?.quantity) || 1);
-    const rawId = String(it?.id || "").split("__")[0];
+    const rawId = normalizeLookupKey(String(it?.id || "").split("__")[0]);
     const matched =
-      prodMap.get(rawId) ||
-      (it?.sku ? prodMap.get(String(it.sku)) : undefined) ||
-      (it?.slug ? prodMap.get(String(it.slug)) : undefined);
+      (rawId ? prodMap.get(rawId) : undefined) ||
+      (it?.sku ? prodMap.get(normalizeLookupKey(it.sku)) : undefined) ||
+      (it?.slug ? prodMap.get(normalizeLookupKey(it.slug)) : undefined);
     const unitSaleCRC = Number(it?.priceCRC ?? it?.unitPriceCRC ?? matched?.priceCRC ?? 0);
 
     if (matched) {
@@ -258,9 +481,14 @@ export function computeOrderFullDisassembly(
 
       const unitBaseCost = pCRC + sCRC;
       const netSaleWithoutIva = Math.round(unitSaleCRC / 1.13);
-      const itemInstallIncluded = matched.isInstallationIncluded ? Math.max(0, Number(matched.installationPriceCRC) || 0) : 0;
+      const itemInstallIncluded = matched.isInstallationIncluded
+        ? Math.max(0, Number(matched.installationPriceCRC) || 0)
+        : 0;
       const derivedProfit = Math.max(0, netSaleWithoutIva - unitBaseCost - itemInstallIncluded);
-      catalogProfitCRC += (matched.profitCRC > 0 ? Math.min(derivedProfit || live.effectiveProfitCRC, live.effectiveProfitCRC) : derivedProfit) * qty;
+      catalogProfitCRC +=
+        (matched.profitCRC > 0
+          ? Math.min(derivedProfit || live.effectiveProfitCRC, live.effectiveProfitCRC)
+          : derivedProfit) * qty;
     } else {
       const estNet = Math.round(unitSaleCRC / 1.13);
       const estPieces = Math.round(estNet * 0.62);
@@ -291,23 +519,23 @@ export function computeOrderFullDisassembly(
     Math.round((Number(order?.shippingCostCRC) || 0) + (Number(order?.pickupCostCRC) || 0))
   );
 
-  const lp = extractLastPayment(order);
-  const grossClientTotalCRC =
-    overrides?.totalCRC !== undefined
-      ? Math.max(0, Math.round(overrides.totalCRC))
-      : lp
-      ? lp.grandTotalCRC
-      : Math.max(0, Math.round(Number(order?.totalCRC) || 0));
+  const resolvedLp = resolveEffectiveLastPaymentAmounts(order, catalogProducts, catalogCombos, {
+    items: itemsList,
+    partsNetCRC: overrides?.totalCRC,
+  });
+
+  const grossClientTotalCRC = resolvedLp
+    ? resolvedLp.grandTotalCRC
+    : overrides?.totalCRC !== undefined
+    ? Math.max(0, Math.round(overrides.totalCRC))
+    : Math.max(0, Math.round(Number(order?.totalCRC) || 0));
 
   const includedIvaCRC = Math.max(0, Math.round(grossClientTotalCRC - grossClientTotalCRC / 1.13));
   const netRevenueWithoutIvaCRC = Math.max(0, grossClientTotalCRC - includedIvaCRC);
   const totalDirectCostCRC = piecesCostCRC + shippingCostCRC;
 
   // Base profit (assuming 13% IVA goes to Hacienda)
-  const baseProfitCRC = Math.max(
-    0,
-    Math.round(netRevenueWithoutIvaCRC - totalDirectCostCRC)
-  );
+  const baseProfitCRC = Math.max(0, Math.round(netRevenueWithoutIvaCRC - totalDirectCostCRC));
 
   // Hacienda Rule:
   // - Registered with Hacienda: IVA 13% is payable tax, Renta 30% applies to net profit
@@ -330,6 +558,8 @@ export function computeOrderFullDisassembly(
     shippingCostUSD: Number(shippingCostUSD.toFixed(2)),
     transportFeeClientCRC,
     installationPriceCRC: installSummary.installationPriceCRC,
+    extraPayableInstallationCRC: installSummary.extraPayableInstallationCRC,
+    includedInstallationValueCRC: installSummary.includedInstallationValueCRC,
     estimatedInstallMinutes: installSummary.estimatedMinutes,
     estimatedInstallHours: installSummary.estimatedHours,
     formattedHoursEs: installSummary.formattedHoursEs,

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useLanguage } from "@/context/LanguageContext";
 import { formatCRC } from "@/lib/i18n";
 import {
@@ -23,6 +23,7 @@ import {
   Clock,
   XCircle,
   Wrench,
+  RotateCcw,
 } from "lucide-react";
 
 interface LastPaymentControlCardProps {
@@ -36,6 +37,7 @@ interface LastPaymentControlCardProps {
   onInitialValueChange: (val: string) => void;
   catalogProducts?: any[];
   catalogCombos?: any[];
+  liveItems?: any[];
   showFinalProofControls?: boolean;
   onOrderUpdated?: (updatedOrder: any) => void;
 }
@@ -43,7 +45,7 @@ interface LastPaymentControlCardProps {
 export function LastPaymentControlCard({
   order,
   partsNetCRC,
-  installationCostCRC,
+  installationCostCRC: _installationCostCRC,
   serviceCostCRC,
   initialMode,
   onInitialModeChange,
@@ -51,6 +53,7 @@ export function LastPaymentControlCard({
   onInitialValueChange,
   catalogProducts = [],
   catalogCombos = [],
+  liveItems,
   showFinalProofControls = false,
   onOrderUpdated,
 }: LastPaymentControlCardProps) {
@@ -58,27 +61,64 @@ export function LastPaymentControlCard({
   const isEs = lang === "es";
 
   const lp = extractLastPayment(order);
-  const autoInstall = computeOrderInstallationSummary(order, catalogProducts, catalogCombos);
+  const autoInstall = useMemo(
+    () =>
+      computeOrderInstallationSummary(
+        liveItems ? { ...order, items: liveItems } : order,
+        catalogProducts,
+        catalogCombos
+      ),
+    [order, liveItems, catalogProducts, catalogCombos]
+  );
 
+  const [isManualOverride, setIsManualOverride] = useState<boolean>(
+    Boolean(lp?.manualInstallOverride)
+  );
   const [installPriceInput, setInstallPriceInput] = useState<string>(
-    String(installationCostCRC > 0 ? installationCostCRC : autoInstall.installationPriceCRC)
+    String(
+      lp?.manualInstallOverride
+        ? autoInstall.installationPriceCRC
+        : autoInstall.autoTotalInstallationCRC
+    )
   );
   const [estimatedHoursInput, setEstimatedHoursInput] = useState<string>(
     String(
-      lp?.estimatedInstallHours && lp.estimatedInstallHours > 0
-        ? lp.estimatedInstallHours
-        : autoInstall.estimatedHours > 0
+      lp?.manualInstallOverride && autoInstall.estimatedHours > 0
         ? autoInstall.estimatedHours
+        : autoInstall.autoEstimatedHours > 0
+        ? autoInstall.autoEstimatedHours
         : ""
     )
   );
 
-  const effectiveInstallCRC = Math.max(0, Math.round(Number(installPriceInput) || 0));
+  // Keep installation price & estimated hours live-synced with items unless staff explicitly overrode them
+  useEffect(() => {
+    if (!isManualOverride) {
+      setInstallPriceInput(String(autoInstall.autoTotalInstallationCRC));
+      setEstimatedHoursInput(
+        autoInstall.autoEstimatedHours > 0 ? String(autoInstall.autoEstimatedHours) : ""
+      );
+    }
+  }, [
+    isManualOverride,
+    autoInstall.autoTotalInstallationCRC,
+    autoInstall.autoEstimatedHours,
+  ]);
+
+  const effectiveTotalInstallCRC = Math.max(0, Math.round(Number(installPriceInput) || 0));
+  const effectiveIncludedInstallCRC = Math.min(
+    effectiveTotalInstallCRC,
+    autoInstall.autoIncludedInstallationCRC
+  );
+  const effectivePayableInstallCRC = Math.max(
+    0,
+    effectiveTotalInstallCRC - effectiveIncludedInstallCRC
+  );
   const effectiveEstHours = Math.max(0, Math.round((Number(estimatedHoursInput) || 0) * 10) / 10);
 
   const calc = computeLastPaymentAmounts({
     partsNetCRC,
-    installationCostCRC: effectiveInstallCRC,
+    installationCostCRC: effectivePayableInstallCRC,
     serviceCostCRC,
     initialMode,
     initialInputValue: Math.max(0, parseFloat(initialValue) || 0),
@@ -98,7 +138,16 @@ export function LastPaymentControlCard({
       ? `${window.location.origin}/pedidos/${order.id}/acuerdo-pago-final?lang=${lang}`
       : `/pedidos/${order.id}/acuerdo-pago-final?lang=${lang}`;
 
-  const saveConfigSilently = async () => {
+  const saveConfigSilently = async (opts?: {
+    totalInstallCRC?: number;
+    payableInstallCRC?: number;
+    estHours?: number;
+    manualOverride?: boolean;
+  }) => {
+    const useManual = opts?.manualOverride ?? isManualOverride;
+    const totalCRC = opts?.totalInstallCRC ?? effectiveTotalInstallCRC;
+    const payableCRC = opts?.payableInstallCRC ?? effectivePayableInstallCRC;
+    const estH = opts?.estHours ?? effectiveEstHours;
     try {
       const res = await fetch(`/api/sys/orders/${order.id}`, {
         method: "PATCH",
@@ -107,8 +156,10 @@ export function LastPaymentControlCard({
           paymentPlan: "LAST_PAYMENT",
           lastPaymentInitialMode: initialMode,
           lastPaymentInitialValue: Math.max(0, parseFloat(initialValue) || 0),
-          lastPaymentInstallCostCRC: effectiveInstallCRC,
-          lastPaymentEstimatedHours: effectiveEstHours,
+          lastPaymentTotalInstallCRC: totalCRC,
+          lastPaymentInstallCostCRC: payableCRC,
+          lastPaymentEstimatedHours: estH,
+          lastPaymentManualOverride: useManual,
         }),
       });
       const data = await res.json().catch(() => null);
@@ -116,6 +167,20 @@ export function LastPaymentControlCard({
         onOrderUpdated(data.order);
       }
     } catch {}
+  };
+
+  const handleResetAutoInstall = async () => {
+    setIsManualOverride(false);
+    setInstallPriceInput(String(autoInstall.autoTotalInstallationCRC));
+    setEstimatedHoursInput(
+      autoInstall.autoEstimatedHours > 0 ? String(autoInstall.autoEstimatedHours) : ""
+    );
+    await saveConfigSilently({
+      totalInstallCRC: autoInstall.autoTotalInstallationCRC,
+      payableInstallCRC: autoInstall.autoExtraPayableInstallationCRC,
+      estHours: autoInstall.autoEstimatedHours,
+      manualOverride: false,
+    });
   };
 
   const handleOpenAgreement = async () => {
@@ -326,32 +391,48 @@ export function LastPaymentControlCard({
 
       {/* Installation Price & Estimated Hours (Shown ONLY for Last Payment) */}
       <div className="p-3 rounded-xl bg-white border border-blue-200/90 space-y-2">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#1E3A8A] flex items-center gap-1.5">
             <Wrench className="w-3.5 h-3.5" />
             <span>
               {isEs
-                ? "Instalación y Horas Estimadas (reflejado en Proforma)"
-                : "Installation & Estimated Hours (shown on Proforma)"}
+                ? "Instalación y Horas Estimadas (reflejado en Proforma y Acuerdo Legal)"
+                : "Installation & Estimated Hours (shown on Proforma & Legal Agreement)"}
             </span>
           </span>
-          <span className="text-[10px] font-mono text-slate-500">
-            {effectiveEstHours > 0
-              ? `${effectiveEstHours} h`
-              : isEs ? autoInstall.formattedHoursEs : autoInstall.formattedHoursEn}
-          </span>
+          <div className="flex items-center gap-2">
+            {isManualOverride && (
+              <button
+                type="button"
+                onClick={handleResetAutoInstall}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[10px] font-bold transition cursor-pointer"
+                title={isEs ? "Volver a la suma automática de productos y combos" : "Reset to automatic sum of products & combos"}
+              >
+                <RotateCcw className="w-2.5 h-2.5" />
+                <span>{isEs ? "Restablecer auto" : "Reset auto"}</span>
+              </button>
+            )}
+            <span className="text-[10px] font-mono text-slate-500">
+              {effectiveEstHours > 0
+                ? `${effectiveEstHours} h`
+                : isEs ? autoInstall.formattedHoursEs : autoInstall.formattedHoursEn}
+            </span>
+          </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <div>
             <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
-              {isEs ? "Precio de Instalación (₡):" : "Installation Price (₡):"}
+              {isEs ? "Instalación Total Productos + Combos (₡):" : "Total Installation Products + Combos (₡):"}
             </label>
             <input
               type="number"
               min="0"
               value={installPriceInput}
-              onChange={(e) => setInstallPriceInput(e.target.value)}
-              onBlur={saveConfigSilently}
+              onChange={(e) => {
+                setIsManualOverride(true);
+                setInstallPriceInput(e.target.value);
+              }}
+              onBlur={() => saveConfigSilently({ manualOverride: isManualOverride })}
               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 focus:bg-white text-xs font-mono text-slate-900 focus:outline-none focus:border-[#1E3A8A]"
             />
           </div>
@@ -364,13 +445,32 @@ export function LastPaymentControlCard({
               min="0"
               step="0.5"
               value={estimatedHoursInput}
-              onChange={(e) => setEstimatedHoursInput(e.target.value)}
-              onBlur={saveConfigSilently}
-              placeholder={String(autoInstall.estimatedHours || 1)}
+              onChange={(e) => {
+                setIsManualOverride(true);
+                setEstimatedHoursInput(e.target.value);
+              }}
+              onBlur={() => saveConfigSilently({ manualOverride: isManualOverride })}
+              placeholder={String(autoInstall.autoEstimatedHours || 1)}
               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 focus:bg-white text-xs font-mono text-slate-900 focus:outline-none focus:border-[#1E3A8A]"
             />
           </div>
         </div>
+        {effectiveIncludedInstallCRC > 0 && (
+          <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-600">
+            <span>
+              {isEs ? "Ya incluido en combos/productos:" : "Already included in combos/products:"}{" "}
+              <strong className="font-mono text-emerald-700">
+                {formatCRC(effectiveIncludedInstallCRC)}
+              </strong>
+            </span>
+            <span>
+              {isEs ? "Adicional en Saldo Final:" : "Additional in Final Balance:"}{" "}
+              <strong className="font-mono text-[#1E3A8A]">
+                {formatCRC(effectivePayableInstallCRC)}
+              </strong>
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Live Consolidated Amounts */}

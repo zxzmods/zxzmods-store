@@ -23,6 +23,7 @@ import {
   LastPaymentInitialMode,
 } from "@/lib/splitPayment";
 import { normalizeOrderItemWithDiscount } from "@/lib/itemDiscount";
+import { computeOrderInstallationSummaryFromDb } from "@/lib/orderInstallServer";
 
 export async function PATCH(
   request: Request,
@@ -551,37 +552,123 @@ export async function PATCH(
       updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
     }
 
-    // Last Payment estimated installation cost & hours override
-    if (body.lastPaymentInstallCostCRC !== undefined || body.lastPaymentEstimatedHours !== undefined) {
+    // Last Payment installation cost & hours synchronization (auto-summed from products & combos, with optional manual staff override)
+    if (
+      body.lastPaymentInstallCostCRC !== undefined ||
+      body.lastPaymentTotalInstallCRC !== undefined ||
+      body.lastPaymentEstimatedHours !== undefined ||
+      body.lastPaymentManualOverride !== undefined ||
+      body.paymentPlan === "LAST_PAYMENT" ||
+      body.items !== undefined ||
+      body.itemsJson !== undefined
+    ) {
       let currentDocs: any = {};
       try {
         const baseDoc = updateData.serviceDocumentsJson || existingOrder.serviceDocumentsJson;
         currentDocs = typeof baseDoc === "string" ? JSON.parse(baseDoc) : (baseDoc || {});
       } catch {}
-      if (body.lastPaymentInstallCostCRC !== undefined) {
-        const cleanInstallCRC = Math.max(0, Math.round(Number(body.lastPaymentInstallCostCRC) || 0));
-        updateData.installationCostCRC = cleanInstallCRC;
+
+      const effectiveItemsJson = updateData.itemsJson ?? existingOrder.itemsJson;
+      const isLastPaymentActive =
+        currentDocs.paymentPlan === "LAST_PAYMENT" ||
+        currentDocs.lastPayment?.enabled === true;
+
+      if (
+        isLastPaymentActive ||
+        body.lastPaymentInstallCostCRC !== undefined ||
+        body.lastPaymentTotalInstallCRC !== undefined ||
+        body.lastPaymentEstimatedHours !== undefined ||
+        body.lastPaymentManualOverride !== undefined
+      ) {
+        const { summary: dbInstallSummary } = await computeOrderInstallationSummaryFromDb({
+          itemsJson: effectiveItemsJson,
+          installationCostCRC: updateData.installationCostCRC ?? existingOrder.installationCostCRC,
+          laborSubtotalCRC: updateData.laborSubtotalCRC ?? existingOrder.laborSubtotalCRC,
+          serviceDocumentsJson: currentDocs,
+        });
+
+        const explicitManualFlag =
+          body.lastPaymentManualOverride !== undefined
+            ? Boolean(body.lastPaymentManualOverride)
+            : Boolean(currentDocs.lastPayment?.manualInstallOverride);
+
+        let finalTotalInstallCRC = dbInstallSummary.autoTotalInstallationCRC;
+        let finalIncludedInstallCRC = dbInstallSummary.autoIncludedInstallationCRC;
+        let finalPayableInstallCRC = dbInstallSummary.autoExtraPayableInstallationCRC;
+        let finalEstimatedHours = dbInstallSummary.autoEstimatedHours;
+
+        if (explicitManualFlag) {
+          const manualTotalInput =
+            body.lastPaymentTotalInstallCRC !== undefined
+              ? Math.max(0, Math.round(Number(body.lastPaymentTotalInstallCRC) || 0))
+              : body.lastPaymentInstallCostCRC !== undefined
+              ? Math.max(0, Math.round(Number(body.lastPaymentInstallCostCRC) || 0))
+              : typeof currentDocs.lastPayment?.totalInstallationValueCRC === "number"
+              ? Math.max(0, Math.round(currentDocs.lastPayment.totalInstallationValueCRC))
+              : dbInstallSummary.autoTotalInstallationCRC;
+
+          finalTotalInstallCRC = manualTotalInput;
+          finalIncludedInstallCRC = Math.min(manualTotalInput, dbInstallSummary.autoIncludedInstallationCRC);
+          finalPayableInstallCRC =
+            body.lastPaymentInstallCostCRC !== undefined && body.lastPaymentTotalInstallCRC !== undefined
+              ? Math.max(0, Math.round(Number(body.lastPaymentInstallCostCRC) || 0))
+              : Math.max(0, manualTotalInput - finalIncludedInstallCRC);
+
+          if (body.lastPaymentEstimatedHours !== undefined) {
+            finalEstimatedHours = Math.max(
+              0,
+              Math.round((Number(body.lastPaymentEstimatedHours) || 0) * 10) / 10
+            );
+          } else if (
+            typeof currentDocs.lastPayment?.estimatedInstallHours === "number" &&
+            currentDocs.lastPayment.estimatedInstallHours > 0
+          ) {
+            finalEstimatedHours = currentDocs.lastPayment.estimatedInstallHours;
+          }
+        }
+
+        updateData.installationCostCRC = finalPayableInstallCRC;
+        currentDocs.installationDurationMinutes = Math.round(finalEstimatedHours * 60);
+
         if (currentDocs.lastPayment && typeof currentDocs.lastPayment === "object") {
-          const lpParts = Number(currentDocs.lastPayment.totalPartsCRC) || Math.max(0, (existingOrder.partsSubtotalCRC || existingOrder.totalCRC) - (existingOrder.discountCRC || 0));
-          const lpService = Number(currentDocs.lastPayment.serviceCostCRC) || ((existingOrder.shippingCostCRC || 0) + (existingOrder.pickupCostCRC || 0));
+          const lpParts =
+            updateData.partsSubtotalCRC !== undefined || updateData.discountCRC !== undefined
+              ? Math.max(
+                  0,
+                  Math.round(Number(updateData.partsSubtotalCRC ?? existingOrder.partsSubtotalCRC) || 0) -
+                    Math.round(Number(updateData.discountCRC ?? existingOrder.discountCRC) || 0)
+                )
+              : Number(currentDocs.lastPayment.totalPartsCRC) ||
+                Math.max(
+                  0,
+                  (existingOrder.partsSubtotalCRC || existingOrder.totalCRC) -
+                    (existingOrder.discountCRC || 0)
+                );
+          const lpService =
+            Math.max(
+              0,
+              Math.round(Number(updateData.shippingCostCRC ?? existingOrder.shippingCostCRC) || 0) +
+                Math.round(Number(updateData.pickupCostCRC ?? existingOrder.pickupCostCRC) || 0)
+            ) || Number(currentDocs.lastPayment.serviceCostCRC) || 0;
+
           const freshLp = computeLastPaymentAmounts({
             partsNetCRC: lpParts,
-            installationCostCRC: cleanInstallCRC,
+            installationCostCRC: finalPayableInstallCRC,
             serviceCostCRC: lpService,
             initialMode: currentDocs.lastPayment.initialMode || "AMOUNT",
             initialInputValue: currentDocs.lastPayment.initialInputValue ?? 0,
           });
-          currentDocs.lastPayment = { ...currentDocs.lastPayment, ...freshLp };
+          currentDocs.lastPayment = {
+            ...currentDocs.lastPayment,
+            ...freshLp,
+            totalInstallationValueCRC: finalTotalInstallCRC,
+            includedInstallationValueCRC: finalIncludedInstallCRC,
+            manualInstallOverride: explicitManualFlag,
+            estimatedInstallHours: finalEstimatedHours > 0 ? finalEstimatedHours : null,
+          };
         }
+        updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
       }
-      if (body.lastPaymentEstimatedHours !== undefined) {
-        const cleanHours = Math.max(0, Math.round((Number(body.lastPaymentEstimatedHours) || 0) * 10) / 10);
-        currentDocs.installationDurationMinutes = Math.round(cleanHours * 60);
-        if (currentDocs.lastPayment && typeof currentDocs.lastPayment === "object") {
-          currentDocs.lastPayment.estimatedInstallHours = cleanHours > 0 ? cleanHours : null;
-        }
-      }
-      updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
     }
 
     if (body.proformaDeliveryEstimate !== undefined || body.proformaCustomConditions !== undefined) {

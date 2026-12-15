@@ -4,6 +4,7 @@ import { cleanExpiredQuotations, getQuotationDaysRemaining } from "@/lib/orders"
 import { getCustomerSession } from "@/lib/customerAuth";
 import { getStealthSession } from "@/lib/stealthAuth";
 import { fetchOrderUpdatesResponse } from "@/lib/orderUpdates";
+import { computeOrderInstallationSummary } from "@/lib/orderFinancials";
 
 export const dynamic = "force-dynamic";
 
@@ -175,11 +176,19 @@ export async function GET(
       return "/images/logo.png";
     };
 
+    let matchedDbProducts: any[] = [];
+    let matchedDbCombos: any[] = [];
+
     if (Array.isArray(items) && items.length > 0) {
       const identifiers = Array.from(
         new Set(
           items
-            .flatMap((i: any) => [i?.id, i?.sku, i?.slug])
+            .flatMap((i: any) => [
+              typeof i?.id === "string" ? i.id.split("__")[0] : i?.id,
+              i?.id,
+              i?.sku,
+              i?.slug,
+            ])
             .map((v: any) => (typeof v === "string" ? v.trim() : ""))
             .filter(Boolean)
         )
@@ -232,6 +241,8 @@ export async function GET(
             }),
           ])
         : [[], []];
+      matchedDbProducts = dbProducts;
+      matchedDbCombos = dbCombos;
 
       const priceMap = new Map<string, number>();
       dbProducts.forEach((p) => {
@@ -324,18 +335,28 @@ export async function GET(
 
     const sanitizedItems = Array.isArray(items)
       ? items.map((it: any) => {
+          const rawIdKey = typeof it?.id === "string" ? it.id.split("__")[0] : it?.id;
           const meta =
+            (rawIdKey ? itemMetaMap.get(rawIdKey) : undefined) ||
             itemMetaMap.get(it?.id) ||
             (it?.sku ? itemMetaMap.get(it.sku) : undefined) ||
             (it?.slug ? itemMetaMap.get(it.slug) : undefined);
-          const key = it.id || it.sku || it.slug;
+          const key = rawIdKey || it.id || it.sku || it.slug;
           const isFree = Boolean(
             it.freeInstallation ||
             it.isFreeInstall ||
             it.isInstallationIncluded ||
-            freeInstallMap.get(key)
+            freeInstallMap.get(key) ||
+            (it?.sku && freeInstallMap.get(it.sku)) ||
+            (it?.slug && freeInstallMap.get(it.slug))
           );
           const resolvedTitle = it.title || it.nameEs || it.name || meta?.title || it.nameEn || "Artículo";
+          const catalogInstallCRC =
+            Number(meta?.installationPriceCRC) > 0
+              ? Number(meta?.installationPriceCRC)
+              : Number(it.catalogInstallationPriceCRC) > 0
+              ? Number(it.catalogInstallationPriceCRC)
+              : Number(it.installationPriceCRC) || 0;
           const hydrated = {
             ...it,
             slug: it.slug || meta?.slug || it.sku,
@@ -343,14 +364,17 @@ export async function GET(
             title: resolvedTitle,
             name: it.name || resolvedTitle,
             nameEs: it.nameEs || meta?.nameEs || resolvedTitle,
+            catalogInstallationPriceCRC: catalogInstallCRC,
             installationPriceCRC:
               Number(it.installationPriceCRC) > 0
                 ? Number(it.installationPriceCRC)
                 : meta?.installationPriceCRC || 0,
             installationDurationMinutes:
-              Number(it.installationDurationMinutes) > 0
+              Number(meta?.installationDurationMinutes) > 0
+                ? Number(meta?.installationDurationMinutes)
+                : Number(it.installationDurationMinutes) > 0
                 ? Number(it.installationDurationMinutes)
-                : meta?.installationDurationMinutes ?? null,
+                : null,
             nameEn: it.nameEn || meta?.nameEn || resolvedTitle,
             brand: it.brand || meta?.brand,
             imageUrl:
@@ -373,6 +397,12 @@ export async function GET(
           return hydrated;
         })
       : items;
+
+    const installationSummary = computeOrderInstallationSummary(
+      { ...order, items: sanitizedItems },
+      matchedDbProducts,
+      matchedDbCombos
+    );
 
     // PRIVACY / SECURITY: Purchase proof is internal to staff only (un*)
     let finalServiceDocumentsJson = order.serviceDocumentsJson;
@@ -406,6 +436,7 @@ export async function GET(
         serviceSchedule: schedule,
         garageVehicle,
         installationCostCRC: resolvedInstallationCost,
+        installationSummary,
         laborSubtotalCRC: order.laborSubtotalCRC || 0,
         paymentProofUrl: order.paymentProofUrl || null,
         installationPaymentProofUrl,

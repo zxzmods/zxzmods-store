@@ -9,7 +9,10 @@ import {
   getServiceTypeLabel,
   resolveDeliveryEstimateLabel,
 } from "@/lib/orderReceipt";
-import { computeOrderInstallationSummary } from "@/lib/orderFinancials";
+import {
+  computeOrderInstallationSummary,
+  resolveEffectiveLastPaymentAmounts,
+} from "@/lib/orderFinancials";
 
 function escapeHtml(value: string): string {
   return value
@@ -37,8 +40,9 @@ export function generateLastPaymentAgreementText(
   shareUrl?: string
 ): string {
   const isEs = lang === "es";
-  const lp = extractLastPayment(order);
-  const lpInstall = computeOrderInstallationSummary(order);
+  const resolvedLp = resolveEffectiveLastPaymentAmounts(order);
+  const lp = resolvedLp?.lp || null;
+  const lpInstall = resolvedLp?.installSummary || computeOrderInstallationSummary(order);
   const items = extractReceiptItems(order);
   const customerName =
     order.customerName || order.user?.displayName || (isEs ? "Cliente" : "Customer");
@@ -75,8 +79,15 @@ export function generateLastPaymentAgreementText(
     lines.push("");
     lines.push(isEs ? "CONDICIONES FINANCIERAS DEL ACUERDO:" : "AGREEMENT FINANCIAL TERMS:");
     lines.push(`• ${isEs ? "Partes / Productos" : "Parts / Products"}: ${formatCRC(lp.totalPartsCRC)}`);
-    if (lp.installationCostCRC > 0) {
-      lines.push(`• ${isEs ? "Instalación / Mano de Obra" : "Installation / Labor"}: ${formatCRC(lp.installationCostCRC)}`);
+    if (lpInstall.installationPriceCRC > 0) {
+      lines.push(
+        `• ${isEs ? "Instalación Total y Horas Estimadas" : "Total Installation & Est. Hours"}: ${formatCRC(lpInstall.installationPriceCRC)} (${isEs ? lpInstall.formattedHoursEs : lpInstall.formattedHoursEn})`
+      );
+      if (lpInstall.includedInstallationValueCRC > 0) {
+        lines.push(
+          `  (${isEs ? `Incluido en productos/combos: ${formatCRC(lpInstall.includedInstallationValueCRC)} • Adicional en Saldo Final: ${formatCRC(lp.installationCostCRC)}` : `Included in products/combos: ${formatCRC(lpInstall.includedInstallationValueCRC)} • Additional in Final Balance: ${formatCRC(lp.installationCostCRC)}`})`
+        );
+      }
     }
     if (lp.serviceCostCRC > 0) {
       lines.push(`• ${isEs ? "Servicios / Transporte" : "Services / Logistics"}: ${formatCRC(lp.serviceCostCRC)}`);
@@ -129,8 +140,9 @@ export function generateLastPaymentAgreementHtml(
   const isEmail = options.isEmail === true;
   const sellRate = options.sellRate && options.sellRate > 300 ? options.sellRate : 455.21;
 
-  const lp = extractLastPayment(order);
-  const lpInstall = computeOrderInstallationSummary(order);
+  const resolvedLp = resolveEffectiveLastPaymentAmounts(order);
+  const lp = resolvedLp?.lp || null;
+  const lpInstall = resolvedLp?.installSummary || computeOrderInstallationSummary(order);
   const items = extractReceiptItems(order);
   const deliveryEstimate = resolveDeliveryEstimateLabel(order, lang);
   const deliveryMode = getServiceTypeLabel(order.serviceType, lang);
@@ -285,8 +297,8 @@ export function generateLastPaymentAgreementHtml(
         <tbody>
           ${itemsRows}
           ${
-            installCRC > 0
-              ? `<tr><td colspan="3" style="padding:6px 8px; border-bottom:1px solid #e2e8f0; font-weight:700;">${isEs ? "Mano de Obra / Instalación Especializada (incluida en Saldo Final)" : "Specialized Installation / Labor (included in Final Balance)"}</td><td style="padding:6px 8px; border-bottom:1px solid #e2e8f0; text-align:right; font-weight:700; font-family:monospace;">${fmt(installCRC)}</td></tr>`
+            lpInstall.installationPriceCRC > 0
+              ? `<tr><td colspan="3" style="padding:6px 8px; border-bottom:1px solid #e2e8f0;"><div style="font-weight:700; color:#0f172a;">${isEs ? `Mano de Obra / Instalación Especializada (${escapeHtml(lpInstall.formattedHoursEs)})` : `Specialized Installation / Labor (${escapeHtml(lpInstall.formattedHoursEn)})`}</div><div style="font-size:9px; color:#64748b;">${lpInstall.includedInstallationValueCRC > 0 ? (isEs ? `Instalación total productos + combos: ${fmt(lpInstall.installationPriceCRC)} • Incluido en piezas/combos: ${fmt(lpInstall.includedInstallationValueCRC)} • Cargo adicional consolidado en Saldo Final` : `Total products + combos installation: ${fmt(lpInstall.installationPriceCRC)} • Included in items/combos: ${fmt(lpInstall.includedInstallationValueCRC)} • Additional fee consolidated in Final Balance`) : (isEs ? "Consolidada en el Saldo Final al concluir la instalación e inspección" : "Consolidated in Final Balance upon installation & inspection completion")}</div></td><td style="padding:6px 8px; border-bottom:1px solid #e2e8f0; text-align:right; font-weight:700; font-family:monospace;">${installCRC > 0 ? fmt(installCRC) : (isEs ? "Incluida" : "Included")}</td></tr>`
               : ""
           }
           ${

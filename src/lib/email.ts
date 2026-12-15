@@ -317,7 +317,14 @@ export async function sendOrderReceiptEmail({
       : `ZxZ Mods Purchase Receipt #${order.orderNumber}`;
   }
 
-  const html = generateReceiptHtml(order, lang, { isEmail: true, receiptType, companyInfo });
+  let enrichedOrder: any = order;
+  try {
+    const { computeOrderInstallationSummaryFromDb } = await import("@/lib/orderInstallServer");
+    const { summary } = await computeOrderInstallationSummaryFromDb(order as any);
+    enrichedOrder = { ...order, installationSummary: summary };
+  } catch {}
+
+  const html = generateReceiptHtml(enrichedOrder, lang, { isEmail: true, receiptType, companyInfo });
 
   return sendEmailSafely({
     from: smtpFrom,
@@ -378,8 +385,15 @@ export async function sendLastPaymentAgreementEmail({
     }
   } catch {}
 
+  let enrichedOrder: any = order;
+  try {
+    const { computeOrderInstallationSummaryFromDb } = await import("@/lib/orderInstallServer");
+    const { summary } = await computeOrderInstallationSummaryFromDb(order as any);
+    enrichedOrder = { ...order, installationSummary: summary };
+  } catch {}
+
   const { generateLastPaymentAgreementHtml } = await import("@/lib/lastPaymentAgreement");
-  const html = generateLastPaymentAgreementHtml(order, lang, {
+  const html = generateLastPaymentAgreementHtml(enrichedOrder, lang, {
     isEmail: true,
     companyInfo,
   });

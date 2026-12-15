@@ -18,7 +18,10 @@ import {
   ReceiptOrderData,
 } from "@/lib/orderReceipt";
 import { generateLastPaymentAgreementText } from "@/lib/lastPaymentAgreement";
-import { computeOrderInstallationSummary } from "@/lib/orderFinancials";
+import {
+  computeOrderInstallationSummary,
+  resolveEffectiveLastPaymentAmounts,
+} from "@/lib/orderFinancials";
 import {
   Printer,
   ArrowLeft,
@@ -108,8 +111,12 @@ export default function LastPaymentAgreementPage() {
     };
   }, [orderId, claimToken, isEs]);
 
-  const lp = useMemo(() => (order ? extractLastPayment(order) : null), [order]);
-  const lpInstall = useMemo(() => (order ? computeOrderInstallationSummary(order) : null), [order]);
+  const resolvedLp = useMemo(
+    () => (order ? resolveEffectiveLastPaymentAmounts(order) : null),
+    [order]
+  );
+  const lp = resolvedLp?.lp || null;
+  const lpInstall = resolvedLp?.installSummary || (order ? computeOrderInstallationSummary(order) : null);
   const items = useMemo(() => (order ? extractReceiptItems(order) : []), [order]);
   const deliveryEstimate = useMemo(
     () => (order ? resolveDeliveryEstimateLabel(order, selectedLang) : ""),
@@ -409,12 +416,29 @@ export default function LastPaymentAgreementPage() {
                     </tr>
                   );
                 })}
-                {lp.installationCostCRC > 0 && (
+                {lpInstall && lpInstall.installationPriceCRC > 0 && (
                   <tr className="bg-slate-50/50">
-                    <td colSpan={3} className="py-2 px-2 font-bold text-slate-900">
-                      {isEs ? "Mano de Obra / Instalación Especializada (consolidada en Saldo Final)" : "Specialized Installation / Labor (consolidated in Final Balance)"}
+                    <td colSpan={3} className="py-2 px-2">
+                      <div className="font-bold text-slate-900">
+                        {isEs
+                          ? `Mano de Obra / Instalación Especializada (${lpInstall.formattedHoursEs})`
+                          : `Specialized Installation / Labor (${lpInstall.formattedHoursEn})`}
+                      </div>
+                      <div className="text-[9.5px] text-slate-500">
+                        {lpInstall.includedInstallationValueCRC > 0
+                          ? isEs
+                            ? `Instalación total productos + combos: ${formatCRC(lpInstall.installationPriceCRC)} • Incluido en piezas/combos: ${formatCRC(lpInstall.includedInstallationValueCRC)} • Cargo adicional consolidado en Saldo Final`
+                            : `Total products + combos installation: ${formatCRC(lpInstall.installationPriceCRC)} • Included in items/combos: ${formatCRC(lpInstall.includedInstallationValueCRC)} • Additional fee consolidated in Final Balance`
+                          : isEs
+                          ? "Consolidada en el Saldo Final al concluir la instalación e inspección"
+                          : "Consolidated in Final Balance upon installation & inspection completion"}
+                      </div>
                     </td>
-                    <td className="py-2 px-2 text-right font-bold font-mono">{formatCRC(lp.installationCostCRC)}</td>
+                    <td className="py-2 px-2 text-right font-bold font-mono">
+                      {lp.installationCostCRC > 0
+                        ? formatCRC(lp.installationCostCRC)
+                        : isEs ? "Incluida" : "Included"}
+                    </td>
                   </tr>
                 )}
                 {lp.serviceCostCRC > 0 && (

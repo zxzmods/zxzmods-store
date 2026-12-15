@@ -10,6 +10,7 @@ import {
   LastPaymentInitialMode,
 } from "@/lib/splitPayment";
 import { normalizeOrderItemWithDiscount } from "@/lib/itemDiscount";
+import { computeOrderInstallationSummary } from "@/lib/orderFinancials";
 
 export async function POST(request: Request) {
   const auth = await requireStealthSession();
@@ -167,6 +168,8 @@ export async function POST(request: Request) {
               brandName: true,
               imageUrl: true,
               imagesJson: true,
+              installationPriceCRC: true,
+              installationDurationMinutes: true,
               installationAvailable: true,
               isInstallationIncluded: true,
               homeInstallationAvailable: true,
@@ -186,6 +189,8 @@ export async function POST(request: Request) {
               titleEn: true,
               imageUrl: true,
               imagesJson: true,
+              installationPriceCRC: true,
+              installationDurationMinutes: true,
               installationAvailable: true,
               homeInstallationAvailable: true,
             },
@@ -296,20 +301,39 @@ export async function POST(request: Request) {
         : "AMOUNT";
     const lpInitialVal = Math.max(0, Number(lastPaymentInitialValue) || 0);
 
+    const installSummary = computeOrderInstallationSummary(
+      { items: enrichedItems, installationCostCRC: numInstall },
+      dbProducts,
+      dbCombos
+    );
+    const effectiveOrderInstallCRC =
+      normalizedPaymentPlan === "LAST_PAYMENT"
+        ? installSummary.extraPayableInstallationCRC
+        : numInstall;
+
     const initialServiceDocs: Record<string, any> = {
       paymentPlan: normalizedPaymentPlan,
       staffSelectedPaymentPlan: true,
+      ...(installSummary.estimatedMinutes > 0
+        ? { installationDurationMinutes: installSummary.estimatedMinutes }
+        : {}),
       ...(normalizedPaymentPlan === "SPLIT_70_30"
         ? { splitPayment: createInitialSplitPaymentData(finalTotalCRC) }
         : normalizedPaymentPlan === "LAST_PAYMENT"
         ? {
-            lastPayment: createInitialLastPaymentData({
-              partsNetCRC: Math.max(0, numParts - discountCRC),
-              installationCostCRC: numInstall,
-              serviceCostCRC: numShipping + numPickup,
-              initialMode: lpInitialMode,
-              initialInputValue: lpInitialVal,
-            }),
+            lastPayment: {
+              ...createInitialLastPaymentData({
+                partsNetCRC: Math.max(0, numParts - discountCRC),
+                installationCostCRC: installSummary.extraPayableInstallationCRC,
+                serviceCostCRC: numShipping + numPickup,
+                initialMode: lpInitialMode,
+                initialInputValue: lpInitialVal,
+              }),
+              totalInstallationValueCRC: installSummary.installationPriceCRC,
+              includedInstallationValueCRC: installSummary.includedInstallationValueCRC,
+              estimatedInstallHours: installSummary.estimatedHours > 0 ? installSummary.estimatedHours : null,
+              manualInstallOverride: false,
+            },
           }
         : {}),
     };
@@ -329,7 +353,7 @@ export async function POST(request: Request) {
         totalCRC: finalTotalCRC,
         partsSubtotalCRC: numParts,
         laborSubtotalCRC: 0,
-        installationCostCRC: numInstall,
+        installationCostCRC: effectiveOrderInstallCRC,
         shippingCostCRC: numShipping,
         pickupCostCRC: numPickup,
         discountCRC,

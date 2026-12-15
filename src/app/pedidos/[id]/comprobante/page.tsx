@@ -33,7 +33,10 @@ import {
   extractLastPayment,
   isLastPaymentFinalConfirmed,
 } from "@/lib/splitPayment";
-import { computeOrderInstallationSummary } from "@/lib/orderFinancials";
+import {
+  computeOrderInstallationSummary,
+  resolveEffectiveLastPaymentAmounts,
+} from "@/lib/orderFinancials";
 import {
   Printer,
   ArrowLeft,
@@ -110,7 +113,11 @@ export default function OrderReceiptPage() {
   const anyPaid = useMemo(() => (order ? hasAnyConfirmedPayment(order) : false), [order]);
   const canProforma = useMemo(() => (order ? canGenerateProformaReceipt(order) : false), [order]);
   const splitPayment = useMemo(() => (order ? extractSplitPayment(order) : null), [order]);
-  const lastPayment = useMemo(() => (order ? extractLastPayment(order) : null), [order]);
+  const resolvedLastPayment = useMemo(
+    () => (order ? resolveEffectiveLastPaymentAmounts(order) : null),
+    [order]
+  );
+  const lastPayment = resolvedLastPayment?.lp || null;
   const lastPaymentFinalPaid = useMemo(() => (order ? isLastPaymentFinalConfirmed(order) : false), [order]);
   const proformaCfg = useMemo(() => (order ? extractProformaConfig(order) : {}), [order]);
   const facturaData = useMemo(() => (order ? extractElectronicInvoice(order) : null), [order]);
@@ -889,7 +896,15 @@ export default function OrderReceiptPage() {
                   <span>{isEs ? "Subtotal de Partes:" : "Parts Subtotal:"}</span>
                   <span className="font-semibold text-neutral-800">{formatPrice(order.partsSubtotalCRC || order.totalCRC)}</span>
                 </div>
-                {(activeType === "COMPLETE" || isProformaView) && (order.laborSubtotalCRC || 0) > 0 && (
+                {isProformaView && resolvedLastPayment && resolvedLastPayment.extraPayableInstallationCRC > 0 && (
+                  <div className="flex justify-between">
+                    <span>{isEs ? "Instalación Adicional:" : "Additional Installation:"}</span>
+                    <span className="font-semibold text-neutral-800">
+                      {formatPrice(resolvedLastPayment.extraPayableInstallationCRC)}
+                    </span>
+                  </div>
+                )}
+                {(activeType === "COMPLETE" || (isProformaView && !resolvedLastPayment)) && (order.laborSubtotalCRC || 0) > 0 && (
                   <div className="flex justify-between">
                     <span>{isEs ? "Subtotal de Mano de Obra:" : "Labor Subtotal:"}</span>
                     <span className="font-semibold text-neutral-800">{formatPrice(order.laborSubtotalCRC)}</span>
@@ -969,26 +984,35 @@ export default function OrderReceiptPage() {
             <div className="text-[10px] text-neutral-500 text-right font-medium">
               {secondaryPrice(displayTotalCRC)}
             </div>
-            {lastPayment && (isProformaView || activeType === "ORDER") && (() => {
-              const lpInstall = computeOrderInstallationSummary(order);
+            {resolvedLastPayment && lastPayment && (isProformaView || activeType === "ORDER") && (() => {
+              const lpInstall = resolvedLastPayment.installSummary;
               return (
               <div className="mt-2 p-2.5 rounded-lg border bg-blue-50/80 border-blue-200 text-slate-900 text-[10px] space-y-1">
                 <div className="text-[9px] font-black uppercase tracking-wider text-[#1E3A8A]">
                   {isEs ? "Modalidad Seleccionada: Last Payment (Pago Final)" : "Selected Payment Plan: Last Payment (Final Balance)"}
                 </div>
-                <div className="flex justify-between font-bold text-slate-700 border-b border-blue-200/70 pb-1">
-                  <span>{isEs ? "Instalación y Horas Estimadas:" : "Installation & Est. Hours:"}</span>
-                  <span className="font-mono">
-                    {formatPrice(lpInstall.installationPriceCRC)} • {isEs ? lpInstall.formattedHoursEs : lpInstall.formattedHoursEn}
-                  </span>
+                <div className="border-b border-blue-200/70 pb-1 space-y-0.5">
+                  <div className="flex justify-between font-bold text-slate-700">
+                    <span>{isEs ? "Instalación Total y Horas Estimadas:" : "Total Installation & Est. Hours:"}</span>
+                    <span className="font-mono">
+                      {formatPrice(lpInstall.installationPriceCRC)} • {isEs ? lpInstall.formattedHoursEs : lpInstall.formattedHoursEn}
+                    </span>
+                  </div>
+                  {lpInstall.includedInstallationValueCRC > 0 && (
+                    <div className="text-[9px] text-slate-600 text-right">
+                      {isEs
+                        ? `Incluye ${formatPrice(lpInstall.includedInstallationValueCRC)} en combos/productos • Adicional: ${formatPrice(lpInstall.extraPayableInstallationCRC)}`
+                        : `Includes ${formatPrice(lpInstall.includedInstallationValueCRC)} in combos/items • Additional: ${formatPrice(lpInstall.extraPayableInstallationCRC)}`}
+                    </div>
+                  )}
                 </div>
                 <div className="flex justify-between font-bold text-emerald-800">
                   <span>{isEs ? "Pago Inicial Acordado:" : "Agreed Initial Payment:"}</span>
-                  <span className="font-mono">{formatPrice(lastPayment.initialAmountCRC)}</span>
+                  <span className="font-mono">{formatPrice(resolvedLastPayment.initialAmountCRC)}</span>
                 </div>
                 <div className="flex justify-between font-extrabold text-[#1E3A8A]">
                   <span>{isEs ? "Saldo Final Consolidado:" : "Consolidated Final Balance:"}</span>
-                  <span className="font-mono">{formatPrice(lastPayment.finalBalanceCRC)}</span>
+                  <span className="font-mono">{formatPrice(resolvedLastPayment.finalBalanceCRC)}</span>
                 </div>
                 <div className="text-[9px] text-[#991B1B] font-semibold pt-0.5 leading-snug">
                   {lastPaymentFinalPaid
@@ -1037,7 +1061,7 @@ export default function OrderReceiptPage() {
                 </div>
               </div>
             )}
-            {isProformaView && !splitPayment && (
+            {isProformaView && !splitPayment && !lastPayment && (
               <div className="mt-1 text-[9.5px] text-neutral-500 text-right">
                 {isEs ? "Modalidad de pago: Pago único 100% (IVA incluido)" : "Payment plan: Single 100% payment (VAT included)"}
               </div>

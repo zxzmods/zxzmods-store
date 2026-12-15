@@ -32,7 +32,10 @@ import { OrderProformaCard } from "@/components/dev/OrderProformaCard";
 import { LastPaymentControlCard } from "@/components/dev/LastPaymentControlCard";
 import { OrderStaffDisassemblyCard } from "@/components/dev/OrderStaffDisassemblyCard";
 import { OrderElectronicInvoiceCard } from "@/components/orders/OrderElectronicInvoiceCard";
-import { isOrderRegisteredWithHacienda } from "@/lib/orderFinancials";
+import {
+  isOrderRegisteredWithHacienda,
+  computeOrderInstallationSummary,
+} from "@/lib/orderFinancials";
 import {
   Search,
   RefreshCw,
@@ -3149,12 +3152,16 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                       </span>
                       <span
                         className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${
-                          quotePaymentPlan === "SPLIT_70_30"
+                          quotePaymentPlan === "LAST_PAYMENT"
+                            ? "bg-blue-100 text-[#1E3A8A] border-blue-300"
+                            : quotePaymentPlan === "SPLIT_70_30"
                             ? "bg-amber-100 text-amber-900 border-amber-300"
                             : "bg-emerald-50 text-emerald-800 border-emerald-200"
                         }`}
                       >
-                        {quotePaymentPlan === "SPLIT_70_30"
+                        {quotePaymentPlan === "LAST_PAYMENT"
+                          ? "Last Payment"
+                          : quotePaymentPlan === "SPLIT_70_30"
                           ? t.manualOrderPaymentPlanSplitLabel
                           : t.manualOrderPaymentPlanFullLabel}
                       </span>
@@ -3231,6 +3238,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                         onInitialValueChange={setQuoteLastPaymentValue}
                         catalogProducts={catalogProducts}
                         catalogCombos={catalogCombos}
+                        liveItems={quoteForm.items}
                         onOrderUpdated={(updated) => {
                           setEditingQuoteOrder((prev) => (prev ? { ...prev, ...updated } : prev));
                           setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
@@ -3268,6 +3276,17 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
               {/* Summary Card with Subtotal, Discount, Payment Plan & Net Total */}
               {(() => {
                 const quoteSplit = computeSplitPaymentAmounts(currentTotal);
+                const quoteInstallSummary = computeOrderInstallationSummary(
+                  { ...editingQuoteOrder, items: quoteForm.items },
+                  catalogProducts,
+                  catalogCombos
+                );
+                const quoteServiceTotal =
+                  (editingQuoteOrder?.shippingCostCRC || 0) + (editingQuoteOrder?.pickupCostCRC || 0);
+                const displayedBottomTotal =
+                  quotePaymentPlan === "LAST_PAYMENT"
+                    ? currentTotal + quoteInstallSummary.extraPayableInstallationCRC + quoteServiceTotal
+                    : currentTotal;
                 return (
                   <div className="p-4 bg-slate-900 text-white rounded-2xl space-y-2">
                     <div className="flex items-center justify-between text-xs text-slate-400">
@@ -3280,19 +3299,31 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                         <span className="font-mono font-semibold">-{formatCRC(discountCRC)}</span>
                       </div>
                     )}
+                    {quotePaymentPlan === "LAST_PAYMENT" && quoteInstallSummary.extraPayableInstallationCRC > 0 && (
+                      <div className="flex items-center justify-between text-xs text-blue-300">
+                        <span>{lang === "es" ? "Instalación Adicional:" : "Additional Installation:"}</span>
+                        <span className="font-mono font-semibold">
+                          +{formatCRC(quoteInstallSummary.extraPayableInstallationCRC)}
+                        </span>
+                      </div>
+                    )}
                     <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
                       <div>
                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                          Total Cotización (100%)
+                          {quotePaymentPlan === "LAST_PAYMENT"
+                            ? lang === "es" ? "Total Consolidado (Last Payment)" : "Consolidated Total (Last Payment)"
+                            : "Total Cotización (100%)"}
                         </span>
                         <span className="text-[10px] text-slate-400">
-                          {quotePaymentPlan === "SPLIT_70_30"
+                          {quotePaymentPlan === "LAST_PAYMENT"
+                            ? lang === "es" ? "Last Payment (Pago Final Consolidado)" : "Last Payment (Consolidated Final)"
+                            : quotePaymentPlan === "SPLIT_70_30"
                             ? t.manualOrderPaymentPlanSplitLabel
                             : t.manualOrderPaymentPlanFullLabel}
                         </span>
                       </div>
                       <span className="text-xl font-black font-mono text-emerald-400">
-                        {formatCRC(currentTotal)}
+                        {formatCRC(displayedBottomTotal)}
                       </span>
                     </div>
                     {quotePaymentPlan === "SPLIT_70_30" && (
@@ -4899,12 +4930,16 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                     </span>
                     <span
                       className={`inline-block mt-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                        manageForm.paymentPlan === "SPLIT_70_30"
+                        manageForm.paymentPlan === "LAST_PAYMENT"
+                          ? "bg-blue-500/20 text-blue-300 border border-blue-400/40"
+                          : manageForm.paymentPlan === "SPLIT_70_30"
                           ? "bg-amber-500/20 text-amber-300 border border-amber-400/40"
                           : "bg-emerald-500/20 text-emerald-300 border border-emerald-400/40"
                       }`}
                     >
-                      {manageForm.paymentPlan === "SPLIT_70_30"
+                      {manageForm.paymentPlan === "LAST_PAYMENT"
+                        ? "Last Payment"
+                        : manageForm.paymentPlan === "SPLIT_70_30"
                         ? t.manualOrderPaymentPlanSplitLabel
                         : t.manualOrderPaymentPlanFullLabel}
                     </span>

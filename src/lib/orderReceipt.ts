@@ -7,7 +7,10 @@ import {
   extractLastPayment,
   isLastPaymentFinalConfirmed,
 } from "@/lib/splitPayment";
-import { computeOrderInstallationSummary } from "@/lib/orderFinancials";
+import {
+  computeOrderInstallationSummary,
+  resolveEffectiveLastPaymentAmounts,
+} from "@/lib/orderFinancials";
 
 export interface ReceiptItem {
   id?: string;
@@ -321,19 +324,23 @@ export function generateProformaTextSummary(
     lines.push(`${isEs ? "Descuento" : "Discount"}: -${formatCRC(order.discountCRC || 0)}`);
   }
   const totalCRC = splitPayment ? splitPayment.totalOrderCRC : order.totalCRC;
-  const lastPayment = extractLastPayment(order);
+  const resolvedLp = resolveEffectiveLastPaymentAmounts(order);
+  const lastPayment = resolvedLp?.lp || null;
   if (facturaData) {
-    const { netCRC, vatCRC } = computeIncludedVatBreakdown(lastPayment ? lastPayment.grandTotalCRC : totalCRC);
+    const { netCRC, vatCRC } = computeIncludedVatBreakdown(resolvedLp ? resolvedLp.grandTotalCRC : totalCRC);
     lines.push(`${isEs ? "Subtotal Neto (sin IVA)" : "Net Subtotal (excl. VAT)"}: ${formatCRC(netCRC)}`);
     lines.push(`${isEs ? "IVA (13% incluido)" : "VAT (13% included)"}: ${formatCRC(vatCRC)}`);
   }
-  lines.push(`${isEs ? "Total (100%, IVA incluido)" : "Total (100%, VAT included)"}: ${fmt(lastPayment ? lastPayment.grandTotalCRC : totalCRC)}`);
-  if (lastPayment) {
-    const lpInstall = computeOrderInstallationSummary(order);
+  lines.push(`${isEs ? "Total (100%, IVA incluido)" : "Total (100%, VAT included)"}: ${fmt(resolvedLp ? resolvedLp.grandTotalCRC : totalCRC)}`);
+  if (resolvedLp && lastPayment) {
+    const lpInstall = resolvedLp.installSummary;
     lines.push(`${isEs ? "Plan de Pago" : "Payment Plan"}: Last Payment (${isEs ? "Pago Final al Terminar Instalación" : "Final Payment Upon Completion"})`);
-    lines.push(`  • ${isEs ? "Instalación Estimada" : "Estimated Installation"}: ${formatCRC(lpInstall.installationPriceCRC)} • ${isEs ? "Horas Estimadas" : "Estimated Hours"}: ${isEs ? lpInstall.formattedHoursEs : lpInstall.formattedHoursEn}`);
-    lines.push(`  • ${isEs ? "Pago Inicial Acordado" : "Agreed Initial Payment"}: ${fmt(lastPayment.initialAmountCRC)}`);
-    lines.push(`  • ${isEs ? "Saldo Final Consolidado (partes + instalación + servicios)" : "Consolidated Final Balance (parts + installation + services)"}: ${fmt(lastPayment.finalBalanceCRC)}`);
+    lines.push(`  • ${isEs ? "Instalación Total y Horas Estimadas" : "Total Installation & Est. Hours"}: ${formatCRC(lpInstall.installationPriceCRC)} • ${isEs ? lpInstall.formattedHoursEs : lpInstall.formattedHoursEn}`);
+    if (lpInstall.includedInstallationValueCRC > 0) {
+      lines.push(`    (${isEs ? `Incluye ${formatCRC(lpInstall.includedInstallationValueCRC)} en combos/productos • Adicional en saldo final: ${formatCRC(lpInstall.extraPayableInstallationCRC)}` : `Includes ${formatCRC(lpInstall.includedInstallationValueCRC)} in combos/items • Additional in final balance: ${formatCRC(lpInstall.extraPayableInstallationCRC)}`})`);
+    }
+    lines.push(`  • ${isEs ? "Pago Inicial Acordado" : "Agreed Initial Payment"}: ${fmt(resolvedLp.initialAmountCRC)}`);
+    lines.push(`  • ${isEs ? "Saldo Final Consolidado (partes + instalación + servicios)" : "Consolidated Final Balance (parts + installation + services)"}: ${fmt(resolvedLp.finalBalanceCRC)}`);
     lines.push(
       isEs
         ? "  • Cláusula de Retención: Si el saldo final no es cancelado al concluir la instalación e inspección, el vehículo permanecerá retenido en custodia por ZxZ Mods hasta la cancelación total."
@@ -514,7 +521,8 @@ export function generateReceiptHtml(
 
   const orderPaid = isOrderPaymentConfirmed(order);
   const remaining30Paid = isRemaining30PaymentConfirmed(order);
-  const lastPayment = extractLastPayment(order);
+  const resolvedLastPayment = resolveEffectiveLastPaymentAmounts(order);
+  const lastPayment = resolvedLastPayment?.lp || null;
   const lastPaymentFinalPaid = isLastPaymentFinalConfirmed(order);
   const installPaid = isInstallationPaymentConfirmed(order);
   const servicePaid = isServicePaymentConfirmed(order);
@@ -661,7 +669,12 @@ export function generateReceiptHtml(
         <span>${isEs ? "Subtotal de Partes:" : "Parts Subtotal:"}</span>
         <span>${formatPrice(order.partsSubtotalCRC || order.totalCRC)}</span>
       </div>
-      ${(order.laborSubtotalCRC || 0) > 0 ? `
+      ${resolvedLastPayment && resolvedLastPayment.extraPayableInstallationCRC > 0 ? `
+        <div class="summary-row">
+          <span>${isEs ? "Instalación Adicional:" : "Additional Installation:"}</span>
+          <span>${formatPrice(resolvedLastPayment.extraPayableInstallationCRC)}</span>
+        </div>
+      ` : (order.laborSubtotalCRC || 0) > 0 ? `
         <div class="summary-row">
           <span>${isEs ? "Mano de Obra / Instalación:" : "Labor / Installation:"}</span>
           <span>${formatPrice(order.laborSubtotalCRC)}</span>
@@ -687,27 +700,34 @@ export function generateReceiptHtml(
       ` : ""}
       <div class="summary-row total">
         <span>${isEs ? "TOTAL COTIZADO (100%):" : "QUOTED TOTAL (100%):"}</span>
-        <span>${formatPrice(lastPayment ? lastPayment.grandTotalCRC : fullTotalCRC)}</span>
+        <span>${formatPrice(resolvedLastPayment ? resolvedLastPayment.grandTotalCRC : fullTotalCRC)}</span>
       </div>
-      <div class="secondary-total">${secondaryPrice(lastPayment ? lastPayment.grandTotalCRC : fullTotalCRC)}</div>
-      ${lastPayment ? (() => {
-        const lpInstall = computeOrderInstallationSummary(order);
+      <div class="secondary-total">${secondaryPrice(resolvedLastPayment ? resolvedLastPayment.grandTotalCRC : fullTotalCRC)}</div>
+      ${resolvedLastPayment && lastPayment ? (() => {
+        const lpInstall = resolvedLastPayment.installSummary;
         return `
         <div style="margin-top: 8px; padding: 7px 9px; border-radius: 6px; background: #eff6ff; border: 1px solid #bfdbfe; color: #0f172a; font-size: 10px; line-height: 1.45;">
           <div style="font-weight: 800; text-transform: uppercase; font-size: 9px; letter-spacing: 0.03em; color: #1e3a8a; margin-bottom: 3px;">
             ${isEs ? "Modalidad Seleccionada: Last Payment (Pago Final)" : "Selected Payment Plan: Last Payment (Final Balance)"}
           </div>
           <div style="display:flex; justify-content:space-between; font-weight: 700; color: #334155; margin-bottom: 2px;">
-            <span>${isEs ? "Instalación Estimada:" : "Estimated Installation:"}</span>
+            <span>${isEs ? "Instalación Total y Horas Estimadas:" : "Total Installation & Est. Hours:"}</span>
             <span>${formatPrice(lpInstall.installationPriceCRC)} (${isEs ? lpInstall.formattedHoursEs : lpInstall.formattedHoursEn})</span>
           </div>
+          ${lpInstall.includedInstallationValueCRC > 0 ? `
+          <div style="font-size: 9px; color: #475569; text-align: right; margin-bottom: 3px;">
+            ${isEs
+              ? `Incluye ${formatPrice(lpInstall.includedInstallationValueCRC)} en combos/productos • Adicional: ${formatPrice(lpInstall.extraPayableInstallationCRC)}`
+              : `Includes ${formatPrice(lpInstall.includedInstallationValueCRC)} in combos/items • Additional: ${formatPrice(lpInstall.extraPayableInstallationCRC)}`}
+          </div>
+          ` : ""}
           <div style="display:flex; justify-content:space-between; font-weight: 700; color: #065f46;">
             <span>${isEs ? "Pago Inicial Acordado:" : "Agreed Initial Payment:"}</span>
-            <span>${formatPrice(lastPayment.initialAmountCRC)}</span>
+            <span>${formatPrice(resolvedLastPayment.initialAmountCRC)}</span>
           </div>
           <div style="display:flex; justify-content:space-between; font-weight: 800; color: #1e3a8a; margin-top: 2px;">
             <span>${isEs ? "Saldo Final Consolidado:" : "Consolidated Final Balance:"}</span>
-            <span>${formatPrice(lastPayment.finalBalanceCRC)}</span>
+            <span>${formatPrice(resolvedLastPayment.finalBalanceCRC)}</span>
           </div>
           <div style="margin-top: 4px; font-size: 9px; color: #991b1b; font-weight: 600;">
             ${isEs

@@ -245,6 +245,13 @@ export function OrderStaffDisassemblyCard({
                   {d.estimatedInstallMinutes > 0 ? ` (${d.estimatedInstallMinutes} min)` : ""}
                 </span>
               </span>
+              {d.includedInstallationValueCRC > 0 && (
+                <span className="text-[9.5px] text-slate-500 block mt-0.5">
+                  {isEs
+                    ? `Incluido en piezas/combos: ${formatCRC(d.includedInstallationValueCRC)} • Adicional: ${formatCRC(d.extraPayableInstallationCRC)}`
+                    : `Included in items/combos: ${formatCRC(d.includedInstallationValueCRC)} • Additional: ${formatCRC(d.extraPayableInstallationCRC)}`}
+                </span>
+              )}
             </div>
           </div>
           <span className="font-mono font-extrabold text-slate-900">
