@@ -38,6 +38,7 @@ import {
 import { uploadMediaDirect } from "@/lib/clientDirectUpload";
 import { DealerBrandsManagerSection } from "./DealerBrandsManagerSection";
 import { BarrialCrManagerSection } from "./BarrialCrManagerSection";
+import { BackdoorConfirmDialog } from "./BackdoorDesignPrimitives";
 
 export interface RelatedItem {
   id: string;
@@ -434,16 +435,24 @@ export function HomePageManagerTab({ userRole }: HomePageManagerTabProps) {
     }
   };
 
-  const handleDelete = async (item: HomePageItemRecord) => {
-    if (!window.confirm(t.backdoorHomeDeleteConfirm)) return;
+  const [pendingDeleteItem, setPendingDeleteItem] = useState<HomePageItemRecord | null>(null);
+  const [deletingItem, setDeletingItem] = useState(false);
+
+  const handleDelete = (item: HomePageItemRecord) => {
+    setPendingDeleteItem(item);
+  };
+
+  const handleConfirmDeleteItem = async () => {
+    if (!pendingDeleteItem) return;
+    setDeletingItem(true);
 
     try {
-      const res = await fetch(`/api/sys/homepage-items/${item.id}`, {
+      const res = await fetch(`/api/sys/homepage-items/${pendingDeleteItem.id}`, {
         method: "DELETE",
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        setItems((prev) => prev.filter((it) => it.id !== item.id));
+        setItems((prev) => prev.filter((it) => it.id !== pendingDeleteItem.id));
         setFeedbackMessage({
           type: "success",
           text: t.backdoorHomeSuccessDeleted,
@@ -459,6 +468,9 @@ export function HomePageManagerTab({ userRole }: HomePageManagerTabProps) {
         type: "error",
         text: "Error al eliminar el elemento",
       });
+    } finally {
+      setDeletingItem(false);
+      setPendingDeleteItem(null);
     }
   };
 
@@ -1372,7 +1384,13 @@ export function HomePageManagerTab({ userRole }: HomePageManagerTabProps) {
                             if (supabaseKeyInput.trim()) {
                               localStorage.setItem("zxz_supabase_service_role_key", supabaseKeyInput.trim());
                               setShowKeyModal(false);
-                              alert(lang === "es" ? "Clave guardada exitosamente. Ahora selecciona tu video nuevamente para subirlo." : "Key saved. Now select your video again to upload.");
+                              setFeedbackMessage({
+                                type: "success",
+                                text:
+                                  lang === "es"
+                                    ? "Clave guardada exitosamente. Ahora selecciona tu video nuevamente para subirlo."
+                                    : "Key saved. Now select your video again to upload.",
+                              });
                             }
                           }}
                           className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs transition"
@@ -1952,6 +1970,17 @@ export function HomePageManagerTab({ userRole }: HomePageManagerTabProps) {
       )}
         </>
       )}
+
+      <BackdoorConfirmDialog
+        isOpen={Boolean(pendingDeleteItem)}
+        onClose={() => setPendingDeleteItem(null)}
+        onConfirm={handleConfirmDeleteItem}
+        loading={deletingItem}
+        title={lang === "es" ? "Eliminar Elemento de Portada" : "Delete Home Page Item"}
+        description={t.backdoorHomeDeleteConfirm}
+        confirmLabel={lang === "es" ? "Sí, Eliminar" : "Yes, Delete"}
+        cancelLabel={lang === "es" ? "Cancelar" : "Cancel"}
+      />
     </div>
   );
 

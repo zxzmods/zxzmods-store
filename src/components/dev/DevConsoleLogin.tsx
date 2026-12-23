@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { Lock, Eye, EyeOff, Globe, ShieldAlert, ArrowRight, KeyRound, Sparkles } from "lucide-react";
+import Image from "next/image";
+import { Lock, Eye, EyeOff, Globe, ShieldAlert, ArrowRight, KeyRound } from "lucide-react";
 import { useLanguage } from "@/context/LanguageContext";
 
 interface DevConsoleLoginProps {
@@ -16,6 +17,7 @@ interface DevConsoleLoginProps {
 
 export function DevConsoleLogin({ onSuccess }: DevConsoleLoginProps) {
   const { t, lang, setLang } = useLanguage();
+  const isEs = lang === "es";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -51,72 +53,87 @@ export function DevConsoleLogin({ onSuccess }: DevConsoleLoginProps) {
       onSuccess(data.user);
     } catch (err) {
       console.error("Login network error:", err);
-      setErrorMsg("Connection error. Could not connect to the system.");
+      setErrorMsg(
+        isEs
+          ? "Error de conexión. No se pudo conectar con el sistema."
+          : "Connection error. Could not connect to the system."
+      );
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-[#F2F2F4] flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white border border-black/[0.05] rounded-[32px] shadow-[0_12px_40px_rgba(0,0,0,0.06)] overflow-hidden">
-        {/* Top Header */}
-        <div className="px-7 pt-7 pb-5 border-b border-black/[0.05] flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div
-              className="w-11 h-11 rounded-full text-white flex items-center justify-center font-bold text-xs tracking-wider shadow-sm"
-              style={{
-                background: "linear-gradient(145deg, #FF7340 0%, #EE4D20 55%, #D93412 100%)",
-              }}
-            >
-              <Sparkles className="w-5 h-5" />
+    <div className="min-h-[100dvh] bg-[#F8FAFC] flex items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-md zxz-card zxz-stage-enter overflow-hidden shadow-[0_8px_30px_rgba(15,23,42,0.06)]">
+        {/* Header */}
+        <div className="px-6 pt-6 pb-5 border-b border-[#E2E8F0] flex items-center justify-between gap-3 bg-white">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center shrink-0 px-1.5">
+              <Image
+                src="/images/logo.png"
+                alt="ZxZ Mods"
+                width={72}
+                height={24}
+                className="h-5 w-auto object-contain"
+                priority
+              />
             </div>
-            <div>
-              <span className="font-bold text-[#141414] text-base tracking-tight block">
+            <div className="min-w-0">
+              <span className="font-bold text-[#0F172A] text-base tracking-tight block truncate">
                 ZxZ Control Hub
               </span>
-              <span className="text-[11px] text-[#71717A]">
-                {lang === "es" ? "Acceso exclusivo personal" : "Authorized personnel only"}
+              <span className="text-xs text-[#64748B] block truncate">
+                {isEs ? "Acceso exclusivo personal autorizado" : "Authorized personnel access only"}
               </span>
             </div>
           </div>
 
-          {/* Bilingual Switch */}
           <button
             type="button"
-            onClick={() => setLang(lang === "es" ? "en" : "es")}
-            className="flex items-center gap-1.5 text-xs text-[#52525B] hover:text-[#141414] px-3 py-1.5 rounded-full border border-black/[0.06] bg-[#F6F6F8] hover:bg-[#ECECEF] transition cursor-pointer"
+            onClick={() => setLang(isEs ? "en" : "es")}
+            className="zxz-btn-secondary !min-h-[36px] !px-3 !py-1.5 shrink-0"
+            aria-label={isEs ? "Switch to English" : "Cambiar a Español"}
           >
-            <Globe className="w-3.5 h-3.5 text-[#71717A]" />
+            <Globe className="w-3.5 h-3.5 text-[#64748B]" />
             <span className="uppercase font-bold text-[11px]">{lang}</span>
           </button>
         </div>
 
-        {/* Login Body */}
-        <div className="p-7 space-y-6">
+        {/* Body */}
+        <div className="p-6 space-y-5 bg-white">
+          <div className="space-y-1">
+            <h1 className="text-lg font-bold text-[#0F172A]">
+              {isEs ? "Bienvenido de nuevo" : "Welcome Back"}
+            </h1>
+            <p className="text-xs text-[#64748B]">
+              {isEs
+                ? "Ingresa tus credenciales corporativas para acceder al Backdoor."
+                : "Sign in with your corporate credentials to access the Backdoor."}
+            </p>
+          </div>
+
           {/* Error Banner */}
           {errorMsg && (
-            <div className="p-4 rounded-2xl bg-[#FFF0EB] border border-[#F05526]/30 text-[#D93412] text-xs flex items-start gap-2.5">
-              <ShieldAlert className="w-4 h-4 shrink-0 text-[#F05526] mt-0.5" />
-              <div className="space-y-0.5">
-                <span className="font-bold">
-                  {lang === "es" ? "Error de acceso:" : "Access error:"}
+            <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-xs flex items-start gap-2.5">
+              <ShieldAlert className="w-4 h-4 shrink-0 text-[#991B1B] mt-0.5" />
+              <div className="space-y-0.5 min-w-0">
+                <span className="font-bold block">
+                  {isEs ? "Error de autenticación" : "Authentication error"}
                 </span>
-                <p>{errorMsg}</p>
-                {lockSeconds && (
-                  <p className="text-[#141414] font-semibold mt-1">
-                    {lang === "es" ? "Tiempo de espera:" : "Cooldown:"} {lockSeconds}s
+                <p className="leading-relaxed break-words">{errorMsg}</p>
+                {lockSeconds ? (
+                  <p className="text-[#0F172A] font-mono tabular-nums font-semibold mt-1">
+                    {isEs ? "Tiempo de espera:" : "Cooldown:"} {lockSeconds}s
                   </p>
-                )}
+                ) : null}
               </div>
             </div>
           )}
 
           {/* Form */}
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[#141414] block">
-                {t.devAuthEmail}
-              </label>
+            <div>
+              <label className="zxz-label">{t.devAuthEmail}</label>
               <input
                 type="email"
                 value={email}
@@ -124,14 +141,15 @@ export function DevConsoleLogin({ onSuccess }: DevConsoleLoginProps) {
                 placeholder="staff@zxzmods.com"
                 required
                 disabled={loading}
-                className="w-full bg-[#F6F6F8] border border-black/[0.06] rounded-2xl px-4 py-3 text-sm text-[#141414] placeholder:text-[#A1A1AA] focus:outline-none focus:bg-white focus:border-[#141414] transition"
+                autoComplete="email"
+                className="zxz-input min-h-[44px]"
               />
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[#141414] flex items-center justify-between">
+            <div>
+              <label className="zxz-label flex items-center justify-between">
                 <span>{t.devAuthPasskey}</span>
-                <Lock className="w-3.5 h-3.5 text-[#71717A]" />
+                <Lock className="w-3.5 h-3.5 text-[#64748B]" />
               </label>
               <div className="relative">
                 <input
@@ -141,34 +159,44 @@ export function DevConsoleLogin({ onSuccess }: DevConsoleLoginProps) {
                   placeholder="••••••••••••"
                   required
                   disabled={loading}
-                  className="w-full bg-[#F6F6F8] border border-black/[0.06] rounded-2xl pl-4 pr-11 py-3 text-sm text-[#141414] placeholder:text-[#A1A1AA] focus:outline-none focus:bg-white focus:border-[#141414] transition"
+                  autoComplete="current-password"
+                  className="zxz-input min-h-[44px] pr-11"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#71717A] hover:text-[#141414] transition cursor-pointer"
+                  aria-label={
+                    showPassword
+                      ? isEs
+                        ? "Ocultar contraseña"
+                        : "Hide password"
+                      : isEs
+                      ? "Mostrar contraseña"
+                      : "Show password"
+                  }
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
             </div>
 
-            <div className="pt-2">
+            <div className="pt-1">
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full bg-[#141414] hover:bg-black/85 active:bg-black disabled:opacity-50 text-white font-semibold py-3.5 px-5 rounded-full flex items-center justify-center gap-2 text-sm transition shadow-sm cursor-pointer"
+                className="zxz-btn-primary w-full min-h-[44px] text-sm"
               >
                 {loading ? (
                   <>
-                    <div className="w-4 h-4 border-2 border-white/20 border-t-white rounded-full animate-spin" />
+                    <div className="w-4 h-4 border-2 border-white/25 border-t-white rounded-full animate-spin" />
                     <span>{t.devAuthAuthenticating}</span>
                   </>
                 ) : (
                   <>
-                    <KeyRound className="w-4 h-4 text-[#F05526]" />
+                    <KeyRound className="w-4 h-4" />
                     <span>{t.devAuthLoginBtn}</span>
-                    <ArrowRight className="w-4 h-4 ml-1" />
+                    <ArrowRight className="w-4 h-4 ml-0.5" />
                   </>
                 )}
               </button>
@@ -176,12 +204,12 @@ export function DevConsoleLogin({ onSuccess }: DevConsoleLoginProps) {
           </form>
 
           {/* Footer Status */}
-          <div className="pt-4 border-t border-black/[0.05] flex items-center justify-between text-[11px] text-[#71717A]">
+          <div className="pt-4 border-t border-[#E2E8F0] flex items-center justify-between text-[11px] text-[#64748B]">
             <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              <span className="w-2 h-2 rounded-full bg-[#059669]" />
               {t.devAuthSecuredConnection}
             </span>
-            <span className="font-semibold text-[#141414]">ZxZ Mods Backdoor</span>
+            <span className="font-semibold text-[#0F172A]">ZxZ Mods Backdoor</span>
           </div>
         </div>
       </div>

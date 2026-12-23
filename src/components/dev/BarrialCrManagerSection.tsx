@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { uploadMediaDirect } from "@/lib/clientDirectUpload";
+import { BackdoorConfirmDialog } from "./BackdoorDesignPrimitives";
 
 export interface BarrialCrConfigData {
   id: string;
@@ -187,17 +188,18 @@ export function BarrialCrManagerSection({ userRole }: BarrialCrManagerSectionPro
     }
   };
 
-  const handleDeleteRide = async (rideId: string) => {
-    if (
-      !window.confirm(
-        lang === "es"
-          ? "¿Estás seguro de que deseas eliminar esta ruta de BarrialCR del calendario?"
-          : "Are you sure you want to delete this BarrialCR ride from the calendar?"
-      )
-    )
-      return;
+  const [pendingDeleteRideId, setPendingDeleteRideId] = useState<string | null>(null);
+  const [deletingRide, setDeletingRide] = useState(false);
+
+  const handleDeleteRide = (rideId: string) => {
+    setPendingDeleteRideId(rideId);
+  };
+
+  const handleConfirmDeleteRide = async () => {
+    if (!pendingDeleteRideId) return;
+    setDeletingRide(true);
     try {
-      const res = await fetch(`/api/sys/services?id=${rideId}`, {
+      const res = await fetch(`/api/sys/services?id=${pendingDeleteRideId}`, {
         method: "DELETE",
       });
       const data = await res.json();
@@ -209,7 +211,7 @@ export function BarrialCrManagerSection({ userRole }: BarrialCrManagerSectionPro
               ? "Ruta eliminada del calendario exitosamente"
               : "Ride removed from calendar successfully",
         });
-        setRides((prev) => prev.filter((r) => r.id !== rideId));
+        setRides((prev) => prev.filter((r) => r.id !== pendingDeleteRideId));
       } else {
         setFeedback({
           type: "error",
@@ -221,6 +223,9 @@ export function BarrialCrManagerSection({ userRole }: BarrialCrManagerSectionPro
         type: "error",
         text: "Error al eliminar la ruta",
       });
+    } finally {
+      setDeletingRide(false);
+      setPendingDeleteRideId(null);
     }
   };
 
@@ -1042,6 +1047,21 @@ export function BarrialCrManagerSection({ userRole }: BarrialCrManagerSectionPro
           </form>
         </div>
       )}
+
+      <BackdoorConfirmDialog
+        isOpen={Boolean(pendingDeleteRideId)}
+        onClose={() => setPendingDeleteRideId(null)}
+        onConfirm={handleConfirmDeleteRide}
+        loading={deletingRide}
+        title={lang === "es" ? "Eliminar Ruta BarrialCR" : "Delete BarrialCR Ride"}
+        description={
+          lang === "es"
+            ? "¿Estás seguro de que deseas eliminar esta ruta de BarrialCR del calendario?"
+            : "Are you sure you want to delete this BarrialCR ride from the calendar?"
+        }
+        confirmLabel={lang === "es" ? "Sí, Eliminar" : "Yes, Delete"}
+        cancelLabel={lang === "es" ? "Cancelar" : "Cancel"}
+      />
     </div>
   );
 }

@@ -294,68 +294,68 @@ export function ProductsAnalysisTab({
     fetchData(false, timeframe);
   }, [fetchData, timeframe]);
 
-  // Animated Skeleton Loader (Rule 7: Continuous shimmer on the same layout)
+  // Animated Skeleton Loader (Rule 7: Monochromatic glide shimmer on the same layout)
   if (loading) {
     return (
-      <div className="space-y-6 animate-pulse">
-        {/* Header Skeleton */}
-        <div className="bg-white rounded-3xl p-6 border border-black/[0.04] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="space-y-5">
+        <div className="zxz-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-2">
-            <div className="h-6 w-48 bg-gray-200 rounded-lg" />
-            <div className="h-4 w-72 bg-gray-100 rounded-md" />
+            <div className="zxz-skeleton h-6 w-52" />
+            <div className="zxz-skeleton h-4 w-72 max-w-full" />
           </div>
           <div className="flex gap-2">
-            <div className="h-9 w-28 bg-gray-200 rounded-xl" />
-            <div className="h-9 w-20 bg-gray-200 rounded-xl" />
+            <div className="zxz-skeleton h-9 w-36 rounded-xl" />
+            <div className="zxz-skeleton h-9 w-20 rounded-xl" />
           </div>
         </div>
 
-        {/* 4 Core Spotlight Cards Skeleton */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="bg-white rounded-3xl p-5 border border-black/[0.04] space-y-3">
+            <div key={i} className="zxz-card p-5 space-y-3">
               <div className="flex items-center justify-between">
-                <div className="h-4 w-28 bg-gray-200 rounded" />
-                <div className="w-8 h-8 rounded-xl bg-gray-200" />
+                <div className="zxz-skeleton h-5 w-28" />
+                <div className="zxz-skeleton w-8 h-8 rounded-xl" />
               </div>
-              <div className="h-7 w-40 bg-gray-300 rounded" />
-              <div className="h-4 w-32 bg-gray-100 rounded" />
-              <div className="pt-2 border-t border-gray-100 h-4 w-24 bg-gray-100 rounded" />
+              <div className="zxz-skeleton h-7 w-40" />
+              <div className="zxz-skeleton h-4 w-32" />
+              <div className="pt-2 border-t border-[#E2E8F0]">
+                <div className="zxz-skeleton h-4 w-24" />
+              </div>
             </div>
           ))}
         </div>
 
-        {/* Top 5 Categories Comparison Skeleton */}
-        <div className="bg-white rounded-3xl p-6 border border-black/[0.04] space-y-4">
-          <div className="h-6 w-64 bg-gray-200 rounded" />
-          <div className="h-8 w-full bg-gray-100 rounded-xl" />
+        <div className="zxz-card p-5 space-y-4">
+          <div className="zxz-skeleton h-6 w-64" />
+          <div className="zxz-skeleton h-8 w-full rounded-xl" />
           <div className="grid grid-cols-1 md:grid-cols-5 gap-3 pt-2">
             {[1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className="h-28 bg-gray-50 rounded-2xl border border-gray-100" />
+              <div key={i} className="zxz-skeleton h-28 rounded-xl" />
             ))}
           </div>
         </div>
 
-        {/* Rankings Table Skeleton */}
-        <div className="bg-white rounded-3xl p-6 border border-black/[0.04] h-72 bg-gray-50" />
+        <div className="zxz-card p-5">
+          <div className="zxz-skeleton h-64 w-full rounded-xl" />
+        </div>
       </div>
     );
   }
 
   if (error || !data) {
     return (
-      <div className="bg-white rounded-3xl p-10 text-center border border-rose-200 space-y-4 max-w-lg mx-auto shadow-sm">
-        <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+      <div className="zxz-card p-8 text-center border-[#FECACA] space-y-4 max-w-lg mx-auto">
+        <div className="w-12 h-12 rounded-xl bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA] flex items-center justify-center mx-auto">
           <AlertCircle className="w-6 h-6" />
         </div>
-        <h3 className="text-base font-bold text-gray-900">
+        <h3 className="text-base font-bold text-[#0F172A]">
           {lang === "es" ? "Error al cargar análisis de productos" : "Failed to load product analytics"}
         </h3>
-        <p className="text-xs text-gray-500">{error}</p>
+        <p className="text-xs text-[#64748B]">{error}</p>
         <button
           type="button"
           onClick={() => fetchData()}
-          className="px-4 py-2 rounded-xl bg-[#141414] text-white text-xs font-bold hover:bg-[#F05526] transition shadow-xs cursor-pointer"
+          className="zxz-btn-primary"
         >
           {lang === "es" ? "Reintentar" : "Retry"}
         </button>
@@ -368,59 +368,59 @@ export function ProductsAnalysisTab({
 
   // Colors array for category comparison bars
   const categoryColors = [
-    "from-orange-500 to-amber-500",
-    "from-blue-600 to-cyan-500",
-    "from-emerald-500 to-teal-500",
-    "from-purple-600 to-indigo-500",
-    "from-rose-500 to-pink-500",
+    "from-[#C02030] to-[#991B1B]",
+    "from-[#0284C7] to-[#0369A1]",
+    "from-[#059669] to-[#047857]",
+    "from-[#0F172A] to-[#334155]",
+    "from-[#64748B] to-[#475569]",
   ];
 
   const categoryBgPills = [
-    "bg-orange-50 text-orange-800 border-orange-200",
-    "bg-blue-50 text-blue-800 border-blue-200",
-    "bg-emerald-50 text-emerald-800 border-emerald-200",
-    "bg-purple-50 text-purple-800 border-purple-200",
-    "bg-rose-50 text-rose-800 border-rose-200",
+    "bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]",
+    "bg-[#EFF6FF] text-[#1E40AF] border-[#BFDBFE]",
+    "bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]",
+    "bg-[#F1F5F9] text-[#0F172A] border-[#CBD5E1]",
+    "bg-[#F8FAFC] text-[#334155] border-[#E2E8F0]",
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* =====================================================================
           1. HEADER SECTION: TITLE, TIMEFRAME FILTER, REFRESH & CURRENCY TOGGLE
          ===================================================================== */}
-      <section className="bg-white rounded-3xl p-5 sm:p-6 shadow-[0_2px_16px_rgba(0,0,0,0.03)] border border-black/[0.04] flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <section className="zxz-card p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-[11px] font-bold text-[#F05526] uppercase tracking-wider mb-2">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#FEF2F2] border border-[#FECACA] text-[11px] font-semibold text-[#991B1B] uppercase tracking-wider mb-2">
             <BarChart3 className="w-3.5 h-3.5" />
             <span>{lang === "es" ? "Consola de Inteligencia de Catálogo" : "Catalog Intelligence Console"}</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-black text-[#141414] tracking-tight">
-            {lang === "es" ? "Análisis de Productos & Ventas" : "Products & Sales Analysis"}
+          <h1 className="text-lg sm:text-xl font-bold text-[#0F172A] tracking-tight">
+            {lang === "es" ? "Análisis de Productos y Ventas" : "Products & Sales Analysis"}
           </h1>
-          <p className="text-xs text-[#71717A] max-w-2xl mt-0.5">
+          <p className="text-xs text-[#64748B] max-w-2xl mt-0.5">
             {lang === "es"
-              ? "Métricas en tiempo real disponibles para todo el equipo: marcas más vendidas, artículos líderes, combos con mayor rotación, comparativa de las 5 categorías más solicitadas y márgenes de ganancia."
+              ? "Métricas en tiempo real disponibles para todo el equipo: marcas más vendidas, artículos líderes, combos con mayor rotación, comparativa de categorías y márgenes de ganancia."
               : "Real-time metrics for all staff: top-selling brands, best-selling items, high-rotation combos, top 5 category comparison, and profit margin leaders."}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {/* Timeframe Selector Pill Bar */}
-          <div className="flex items-center bg-slate-100 p-1 rounded-2xl border border-slate-200 text-xs">
+          <div className="flex items-center bg-[#F1F5F9] p-1 rounded-xl border border-[#E2E8F0] text-xs overflow-x-auto max-w-full">
             <button
               type="button"
               onClick={() => setTimeframe("all")}
-              className={`px-3 py-1.5 rounded-xl font-bold transition-all ${
-                timeframe === "all" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500 hover:text-slate-900"
+              className={`px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                timeframe === "all" ? "bg-[#0F172A] text-white shadow-2xs" : "text-[#475569] hover:text-[#0F172A]"
               }`}
             >
-              {lang === "es" ? "Histórico Total" : "All Time"}
+              {lang === "es" ? "Histórico" : "All Time"}
             </button>
             <button
               type="button"
               onClick={() => setTimeframe("month")}
-              className={`px-3 py-1.5 rounded-xl font-bold transition-all ${
-                timeframe === "month" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500 hover:text-slate-900"
+              className={`px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                timeframe === "month" ? "bg-[#0F172A] text-white shadow-2xs" : "text-[#475569] hover:text-[#0F172A]"
               }`}
             >
               {lang === "es" ? "Este Mes" : "This Month"}
@@ -428,11 +428,11 @@ export function ProductsAnalysisTab({
             <button
               type="button"
               onClick={() => setTimeframe("30days")}
-              className={`px-3 py-1.5 rounded-xl font-bold transition-all ${
-                timeframe === "30days" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500 hover:text-slate-900"
+              className={`px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                timeframe === "30days" ? "bg-[#0F172A] text-white shadow-2xs" : "text-[#475569] hover:text-[#0F172A]"
               }`}
             >
-              {lang === "es" ? "Últimos 30d" : "Last 30d"}
+              {lang === "es" ? "30 Días" : "Last 30d"}
             </button>
           </div>
 
@@ -441,7 +441,7 @@ export function ProductsAnalysisTab({
             <button
               type="button"
               onClick={onToggleCurrency}
-              className="px-3.5 py-1.5 rounded-2xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 font-mono font-bold text-xs transition flex items-center gap-1.5 shadow-2xs"
+              className="zxz-btn-secondary !min-h-[36px] !px-3 !py-1.5 !text-xs font-mono tabular-nums"
             >
               <span>{currency === "USD" ? "$ USD" : "₡ CRC"}</span>
             </button>
@@ -452,101 +452,115 @@ export function ProductsAnalysisTab({
             type="button"
             onClick={() => fetchData(true, timeframe)}
             disabled={refreshing}
-            className="p-2.5 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 transition cursor-pointer shadow-2xs"
+            className="zxz-btn-secondary !min-h-[36px] !px-2.5 !py-1.5"
             title={lang === "es" ? "Actualizar Métricas" : "Refresh Metrics"}
           >
-            <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin text-[#F05526]" : ""}`} />
+            <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin text-[#C02030]" : ""}`} />
           </button>
         </div>
       </section>
 
       {/* =====================================================================
-          2. KPI SUMMARY QUICK STRIP (4 Micro KPIs)
+          2. KPI SUMMARY QUICK STRIP (4 Crisp White KPIs)
          ===================================================================== */}
-      <section className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-        <div className="bg-white rounded-2xl p-4 border border-black/[0.04] shadow-2xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-            {lang === "es" ? "Unidades Totales Vendidas" : "Total Units Sold"}
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="zxz-card p-4">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] block">
+            {lang === "es" ? "Unidades Vendidas" : "Total Units Sold"}
           </span>
-          <div className="text-xl sm:text-2xl font-black text-slate-900 font-mono mt-1">
-            {data.totalUnitsSold} <span className="text-xs font-normal text-slate-400">{lang === "es" ? "uds" : "units"}</span>
+          <div className="text-xl sm:text-2xl font-bold text-[#0F172A] font-mono tabular-nums mt-1">
+            {data.totalUnitsSold}{" "}
+            <span className="text-xs font-sans font-normal text-[#64748B]">
+              {lang === "es" ? "uds" : "units"}
+            </span>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-black/[0.04] shadow-2xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+        <div className="zxz-card p-4 border-l-2 border-l-[#C02030]">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] block">
             {lang === "es" ? "Facturación de Catálogo" : "Total Catalog Revenue"}
           </span>
-          <div className="text-xl sm:text-2xl font-black text-[#F05526] font-mono mt-1">
-            {currencyPrefix}{Math.round(formatVal(data.totalRevenueCRC)).toLocaleString()}
+          <div className="text-xl sm:text-2xl font-bold text-[#0F172A] font-mono tabular-nums mt-1">
+            {currencyPrefix}
+            {Math.round(formatVal(data.totalRevenueCRC)).toLocaleString()}
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-black/[0.04] shadow-2xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+        <div className="zxz-card p-4">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] block">
             {lang === "es" ? "Órdenes Confirmadas" : "Confirmed Orders"}
           </span>
-          <div className="text-xl sm:text-2xl font-black text-slate-900 font-mono mt-1">
-            {data.totalConfirmedOrders} <span className="text-xs font-normal text-slate-400">{lang === "es" ? "pedidos" : "orders"}</span>
+          <div className="text-xl sm:text-2xl font-bold text-[#0F172A] font-mono tabular-nums mt-1">
+            {data.totalConfirmedOrders}{" "}
+            <span className="text-xs font-sans font-normal text-[#64748B]">
+              {lang === "es" ? "pedidos" : "orders"}
+            </span>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-black/[0.04] shadow-2xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-            {lang === "es" ? "Ticket Promedio por Pieza" : "Avg Revenue per Unit"}
+        <div className="zxz-card p-4">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] block">
+            {lang === "es" ? "Ticket Promedio / Pieza" : "Avg Revenue per Unit"}
           </span>
-          <div className="text-xl sm:text-2xl font-black text-emerald-700 font-mono mt-1">
-            {currencyPrefix}{Math.round(formatVal(data.averageItemPriceCRC)).toLocaleString()}
+          <div className="text-xl sm:text-2xl font-bold text-[#065F46] font-mono tabular-nums mt-1">
+            {currencyPrefix}
+            {Math.round(formatVal(data.averageItemPriceCRC)).toLocaleString()}
           </div>
         </div>
       </section>
 
       {/* =====================================================================
-          3. 4 CORE SPOTLIGHT CARDS: Brand, Item, Combo, Profit Margin
+          3. 4 CORE SPOTLIGHT CARDS: Crisp White #FFFFFF Surfaces
          ===================================================================== */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {/* Card 1: Most Sold Brand */}
-        <div className="bg-gradient-to-br from-amber-50/70 via-white to-orange-50/30 rounded-3xl p-5 border border-amber-200/90 shadow-2xs flex flex-col justify-between space-y-3">
+        <div className="zxz-card p-5 flex flex-col justify-between space-y-3">
           <div>
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-md bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]">
                 {lang === "es" ? "Marca Más Vendida" : "Most Sold Brand"}
               </span>
-              <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-xs">
+              <div className="w-8 h-8 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-[#0F172A] flex items-center justify-center shrink-0">
                 <Award className="w-4 h-4" />
               </div>
             </div>
-            <div className="text-xl sm:text-2xl font-black text-gray-900 mt-2 truncate">
+            <div className="text-lg sm:text-xl font-bold text-[#0F172A] mt-2.5 truncate">
               {metrics.mostSoldBrand?.unitsSold
                 ? metrics.mostSoldBrand.brandName
-                : (lang === "es" ? "Sin ventas registradas" : "No sales recorded")}
+                : lang === "es"
+                ? "Sin ventas registradas"
+                : "No sales recorded"}
             </div>
-            <div className="text-xs text-amber-800 font-semibold mt-0.5">
-              {metrics.mostSoldBrand?.unitsSold || 0} {lang === "es" ? "unidades vendidas" : "units sold"}
-              {metrics.mostSoldBrand?.marketSharePct ? ` (${metrics.mostSoldBrand.marketSharePct}% cuota)` : ""}
+            <div className="text-xs text-[#64748B] font-medium mt-0.5">
+              {metrics.mostSoldBrand?.unitsSold || 0}{" "}
+              {lang === "es" ? "unidades vendidas" : "units sold"}
+              {metrics.mostSoldBrand?.marketSharePct
+                ? ` (${metrics.mostSoldBrand.marketSharePct}%)`
+                : ""}
             </div>
           </div>
-          <div className="pt-2 border-t border-amber-100 text-[11px] text-gray-600 flex justify-between items-center">
+          <div className="pt-2.5 border-t border-[#E2E8F0] text-[11px] text-[#64748B] flex justify-between items-center">
             <span>{lang === "es" ? "Ventas Totales:" : "Total Sales:"}</span>
-            <span className="font-mono font-bold text-gray-900">
-              {currencyPrefix}{Math.round(formatVal(metrics.mostSoldBrand?.totalRevenueCRC || 0)).toLocaleString()}
+            <span className="font-mono tabular-nums font-bold text-[#0F172A]">
+              {currencyPrefix}
+              {Math.round(formatVal(metrics.mostSoldBrand?.totalRevenueCRC || 0)).toLocaleString()}
             </span>
           </div>
         </div>
 
         {/* Card 2: Most Sold Item */}
-        <div className="bg-gradient-to-br from-blue-50/70 via-white to-indigo-50/30 rounded-3xl p-5 border border-blue-200/90 shadow-2xs flex flex-col justify-between space-y-3">
+        <div className="zxz-card p-5 flex flex-col justify-between space-y-3">
           <div>
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-blue-100 text-blue-900 border border-blue-200">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-md bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE]">
                 {lang === "es" ? "Artículo Más Vendido" : "Most Sold Item"}
               </span>
-              <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs">
+              <div className="w-8 h-8 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-[#0284C7] flex items-center justify-center shrink-0">
                 <ShoppingBag className="w-4 h-4" />
               </div>
             </div>
             <div
-              className="text-lg font-black text-gray-900 mt-2 line-clamp-1"
+              className="text-base font-bold text-[#0F172A] mt-2.5 line-clamp-1"
               title={getI18n(metrics.mostSoldItem?.nameEs, metrics.mostSoldItem?.nameEn)}
             >
               {getI18n(
@@ -555,33 +569,35 @@ export function ProductsAnalysisTab({
                 lang === "es" ? "Sin artículos registrados" : "No items recorded"
               )}
             </div>
-            <div className="text-xs text-blue-800 font-semibold mt-0.5">
-              {metrics.mostSoldItem?.unitsSold || 0} {lang === "es" ? "unidades vendidas" : "units sold"}
+            <div className="text-xs text-[#64748B] font-medium mt-0.5">
+              {metrics.mostSoldItem?.unitsSold || 0}{" "}
+              {lang === "es" ? "unidades vendidas" : "units sold"}
             </div>
           </div>
-          <div className="pt-2 border-t border-blue-100 text-[11px] text-gray-600 flex justify-between items-center">
+          <div className="pt-2.5 border-t border-[#E2E8F0] text-[11px] text-[#64748B] flex justify-between items-center">
             <span className="truncate max-w-[130px]">
               {metrics.mostSoldItem?.brandName || (lang === "es" ? "Sin marca" : "No brand")}
             </span>
-            <span className="font-mono font-bold text-gray-900">
-              {currencyPrefix}{Math.round(formatVal(metrics.mostSoldItem?.totalRevenueCRC || 0)).toLocaleString()}
+            <span className="font-mono tabular-nums font-bold text-[#0F172A]">
+              {currencyPrefix}
+              {Math.round(formatVal(metrics.mostSoldItem?.totalRevenueCRC || 0)).toLocaleString()}
             </span>
           </div>
         </div>
 
         {/* Card 3: Most Sold Combo */}
-        <div className="bg-gradient-to-br from-purple-50/70 via-white to-fuchsia-50/30 rounded-3xl p-5 border border-purple-200/90 shadow-2xs flex flex-col justify-between space-y-3">
+        <div className="zxz-card p-5 flex flex-col justify-between space-y-3">
           <div>
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-purple-100 text-purple-900 border border-purple-200">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-md bg-[#F1F5F9] text-[#0F172A] border border-[#CBD5E1]">
                 {lang === "es" ? "Combo Más Vendido" : "Most Sold Combo"}
               </span>
-              <div className="w-8 h-8 rounded-xl bg-purple-600 text-white flex items-center justify-center shadow-xs">
+              <div className="w-8 h-8 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-[#0F172A] flex items-center justify-center shrink-0">
                 <Layers className="w-4 h-4" />
               </div>
             </div>
             <div
-              className="text-lg font-black text-gray-900 mt-2 line-clamp-1"
+              className="text-base font-bold text-[#0F172A] mt-2.5 line-clamp-1"
               title={getI18n(metrics.mostSoldCombo?.titleEs, metrics.mostSoldCombo?.titleEn)}
             >
               {getI18n(
@@ -590,34 +606,40 @@ export function ProductsAnalysisTab({
                 lang === "es" ? "Sin combos vendidos" : "No combos sold"
               )}
             </div>
-            <div className="text-xs text-purple-800 font-semibold mt-0.5">
-              {metrics.mostSoldCombo?.unitsSold || 0} {lang === "es" ? "paquetes vendidos" : "packs sold"}
+            <div className="text-xs text-[#64748B] font-medium mt-0.5">
+              {metrics.mostSoldCombo?.unitsSold || 0}{" "}
+              {lang === "es" ? "paquetes vendidos" : "packs sold"}
             </div>
           </div>
-          <div className="pt-2 border-t border-purple-100 text-[11px] text-gray-600 flex justify-between items-center">
+          <div className="pt-2.5 border-t border-[#E2E8F0] text-[11px] text-[#64748B] flex justify-between items-center">
             <span className="truncate max-w-[120px]">
-              {metrics.mostSoldCombo?.badgeEs || (lang === "es" ? "Sin combo activo" : "No active combo")}
+              {metrics.mostSoldCombo?.badgeEs ||
+                (lang === "es" ? "Sin combo activo" : "No active combo")}
             </span>
-            <span className="font-mono font-bold text-gray-900">
-              {currencyPrefix}{Math.round(formatVal(metrics.mostSoldCombo?.totalRevenueCRC || 0)).toLocaleString()}
+            <span className="font-mono tabular-nums font-bold text-[#0F172A]">
+              {currencyPrefix}
+              {Math.round(formatVal(metrics.mostSoldCombo?.totalRevenueCRC || 0)).toLocaleString()}
             </span>
           </div>
         </div>
 
-        {/* Card 4: Product or Combo with Highest Profit Margin (Dollar-Adjusted Live Profit) */}
-        <div className="bg-gradient-to-br from-emerald-50/80 via-white to-teal-50/40 rounded-3xl p-5 border-2 border-emerald-300 shadow-xs flex flex-col justify-between space-y-3">
+        {/* Card 4: Highest Profit Margin */}
+        <div className="zxz-card p-5 border-l-2 border-l-[#059669] flex flex-col justify-between space-y-3">
           <div>
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-950 border border-emerald-300">
-                {lang === "es" ? "Mayor Margen Real (Dólar Hoy)" : "Highest Live Margin (USD Adj.)"}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-md bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]">
+                {lang === "es" ? "Mayor Margen Real" : "Highest Live Margin"}
               </span>
-              <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+              <div className="w-8 h-8 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] flex items-center justify-center shrink-0">
                 <TrendingUp className="w-4 h-4" />
               </div>
             </div>
             <div
-              className="text-lg font-black text-gray-900 mt-2 line-clamp-1"
-              title={getI18n(metrics.highestMarginOverall?.nameEs, metrics.highestMarginOverall?.nameEn)}
+              className="text-base font-bold text-[#0F172A] mt-2.5 line-clamp-1"
+              title={getI18n(
+                metrics.highestMarginOverall?.nameEs,
+                metrics.highestMarginOverall?.nameEn
+              )}
             >
               {getI18n(
                 metrics.highestMarginOverall?.nameEs,
@@ -626,18 +648,23 @@ export function ProductsAnalysisTab({
               )}
             </div>
             <div className="flex items-center gap-2 mt-0.5">
-              <span className="text-2xl font-black text-emerald-700 font-mono">
+              <span className="text-xl font-bold text-[#065F46] font-mono tabular-nums">
                 {metrics.highestMarginOverall?.marginPct || 0}%
               </span>
-              <span className="text-[11px] font-semibold text-emerald-800">
-                {metrics.highestMarginOverall?.type === "combo" ? "Combo Pack" : (lang === "es" ? "Producto" : "Product")}
+              <span className="text-[11px] font-medium text-[#64748B]">
+                {metrics.highestMarginOverall?.type === "combo"
+                  ? "Combo Pack"
+                  : lang === "es"
+                  ? "Producto"
+                  : "Product"}
               </span>
             </div>
           </div>
-          <div className="pt-2 border-t border-emerald-100 text-[11px] text-gray-700 flex justify-between items-center">
-            <span>{lang === "es" ? "Ganancia Real (con Dólar):" : "Live Profit (USD Adj.):"}</span>
-            <span className="font-mono font-bold text-emerald-800">
-              +{currencyPrefix}{Math.round(formatVal(metrics.highestMarginOverall?.profitCRC || 0)).toLocaleString()}
+          <div className="pt-2.5 border-t border-[#E2E8F0] text-[11px] text-[#64748B] flex justify-between items-center">
+            <span>{lang === "es" ? "Ganancia Real:" : "Live Profit:"}</span>
+            <span className="font-mono tabular-nums font-bold text-[#065F46]">
+              +{currencyPrefix}
+              {Math.round(formatVal(metrics.highestMarginOverall?.profitCRC || 0)).toLocaleString()}
             </span>
           </div>
         </div>

@@ -10,7 +10,10 @@ import {
   extractLastPayment,
   isLastPaymentFinalConfirmed,
 } from "@/lib/splitPayment";
-import { isOrderRegisteredWithHacienda } from "@/lib/orderFinancials";
+import {
+  isOrderRegisteredWithHacienda,
+  resolveOrderDiscountCRC,
+} from "@/lib/orderFinancials";
 import {
   resolvePrimaryPaymentDate,
   resolveRemaining30PaymentDate,
@@ -48,6 +51,8 @@ export interface TimeBucketStat {
   grossOrdersCRC: number;
   ordersProfitCRC: number;
   partsCostCRC: number;
+  realShippingCostCRC?: number;
+  shippingTaxInFavorCRC?: number;
   grossServiceCRC: number;
   grossInstallationCRC: number;
   totalProfitCRC: number;
@@ -74,6 +79,7 @@ export async function GET() {
       vehiclesCount,
       auditLogs,
       ratesConfig,
+      realCostEntries,
     ] = await Promise.all([
       prisma.order.findMany({
         include: {
@@ -143,6 +149,9 @@ export async function GET() {
       prisma.logisticsRateConfig.findUnique({
         where: { id: "rates-config" },
       }),
+      prisma.orderRealCostEntry.findMany({
+        orderBy: { paidAt: "desc" },
+      }),
     ]);
 
     const dbRate =
@@ -158,6 +167,24 @@ export async function GET() {
       productMap.set(p.id, p);
       productMap.set(p.sku, p);
       productMap.set(p.slug, p);
+    }
+
+    // Build lookup map for real cost entries by orderId
+    const realCostByOrderMap = new Map<string, typeof realCostEntries>();
+    let totalRealProductCostCRC = 0;
+    let totalRealShippingCostCRC = 0;
+    let totalShippingTaxInFavorCRC = 0;
+    for (const rc of realCostEntries) {
+      const list = realCostByOrderMap.get(rc.orderId) || [];
+      list.push(rc);
+      realCostByOrderMap.set(rc.orderId, list);
+      if (rc.entryType === "SHIPPING_COST") {
+        totalRealShippingCostCRC += rc.amountCRC;
+        totalShippingTaxInFavorCRC += rc.taxInFavorCRC;
+      } else {
+        totalRealProductCostCRC += rc.amountCRC;
+        totalShippingTaxInFavorCRC += rc.taxInFavorCRC;
+      }
     }
 
     // Build lookup map for schedules by orderId or orderNumber
@@ -383,19 +410,40 @@ export async function GET() {
         } catch {}
       }
 
-      const discountCRC = Number(order.discountCRC) || 0;
+      const discountCRC = resolveOrderDiscountCRC(order);
       const orderGrossPartsCRC = Math.max(
         0,
         (Number(order.partsSubtotalCRC) || Number(order.totalCRC) || 0) - discountCRC
       );
 
-      // Support custom parts cost entered by staff in managing order
-      if (typeof parsedDoc?.orderPartsCostCRC === "number" && parsedDoc.orderPartsCostCRC >= 0) {
+      // Prefer registered real product & net shipping costs from OrderRealCostEntry when available
+      const orderRealEntries = realCostByOrderMap.get(order.id) || [];
+      let usedExplicitCostOverride = false;
+      if (orderRealEntries.length > 0) {
+        const realProdCRC = orderRealEntries
+          .filter((e) => e.entryType === "PRODUCT_COST")
+          .reduce((s, e) => s + e.amountCRC, 0);
+        const realShipNetCRC = orderRealEntries
+          .filter((e) => e.entryType === "SHIPPING_COST")
+          .reduce((s, e) => s + e.netCostExclTaxCRC, 0);
+        if (realProdCRC > 0 || realShipNetCRC > 0) {
+          orderItemsCostCRC = Math.round(
+            (realProdCRC > 0 ? realProdCRC : orderItemsCostCRC) + realShipNetCRC
+          );
+          const netSaleExclVat = Math.round(orderGrossPartsCRC / 1.13);
+          orderItemsProfitCRC = Math.max(0, netSaleExclVat - orderItemsCostCRC);
+          usedExplicitCostOverride = true;
+        }
+      } else if (typeof parsedDoc?.orderPartsCostCRC === "number" && parsedDoc.orderPartsCostCRC >= 0) {
         orderItemsCostCRC = Number(parsedDoc.orderPartsCostCRC);
-        orderItemsProfitCRC = Math.max(0, orderGrossPartsCRC - orderItemsCostCRC);
+        const netSaleExclVat = Math.round(orderGrossPartsCRC / 1.13);
+        orderItemsProfitCRC = Math.max(0, netSaleExclVat - orderItemsCostCRC);
+        usedExplicitCostOverride = true;
       }
 
-      const netOrderProfitCRC = Math.max(0, orderItemsProfitCRC - discountCRC);
+      const netOrderProfitCRC = usedExplicitCostOverride
+        ? orderItemsProfitCRC
+        : Math.max(0, orderItemsProfitCRC - discountCRC);
 
       // Service / Transport gross income for this order
       const matchedSched =
@@ -757,6 +805,27 @@ export async function GET() {
       });
     }
 
+    // Bucket registered real shipping costs & tax-in-favor into time buckets by paidAt date
+    for (const rc of realCostEntries) {
+      const cr = toCostaRicaDateParts(rc.paidAt);
+      const targets: TimeBucketStat[] = [];
+      if (cr.year === currentYear && monthlyBuckets[cr.month]) {
+        targets.push(monthlyBuckets[cr.month]);
+      }
+      const db = dailyMap.get(cr.dateKey);
+      if (db) targets.push(db);
+      if (hourlyBuckets[cr.hour]) targets.push(hourlyBuckets[cr.hour]);
+      for (const b of targets) {
+        if (rc.entryType === "SHIPPING_COST") {
+          b.realShippingCostCRC = (b.realShippingCostCRC || 0) + Math.round(rc.amountCRC);
+        }
+        if (rc.taxInFavorCRC > 0) {
+          b.shippingTaxInFavorCRC =
+            (b.shippingTaxInFavorCRC || 0) + Math.round(rc.taxInFavorCRC);
+        }
+      }
+    }
+
     const totalProfitCRC =
       ordersProfitCRC + Math.max(0, grossServiceIncomeCRC - totalPickupGasExpenseCRC) + grossInstallationIncomeCRC;
     const totalConsolidatedGrossCRC =
@@ -813,6 +882,9 @@ export async function GET() {
         grossOrdersIncomeCRC,
         ordersProfitCRC,
         totalPartsCostCRC,
+        totalRealProductCostCRC: Math.round(totalRealProductCostCRC),
+        totalRealShippingCostCRC: Math.round(totalRealShippingCostCRC),
+        totalShippingTaxInFavorCRC: Math.round(totalShippingTaxInFavorCRC),
         grossServiceIncomeCRC,
         totalPickupGasExpenseCRC,
         grossInstallationIncomeCRC,

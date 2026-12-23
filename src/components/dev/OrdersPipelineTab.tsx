@@ -939,11 +939,17 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
           msg: lang === "es" ? "Servicio de retorno (50% tarifa) configurado exitosamente." : "Vehicle return service (50% rate) configured successfully.",
         });
       } else {
-        alert(data.error || "Error al configurar el retorno.");
+        setFeedback({
+          type: "error",
+          msg: data.error || (lang === "es" ? "Error al configurar el retorno." : "Failed to configure vehicle return."),
+        });
       }
     } catch (err) {
       console.error("Error setting return delivery:", err);
-      alert("Error de conexión al guardar el retorno.");
+      setFeedback({
+        type: "error",
+        msg: lang === "es" ? "Error de conexión al guardar el retorno." : "Connection error saving vehicle return.",
+      });
     } finally {
       setSavingReturnDelivery(false);
     }
@@ -973,11 +979,17 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
           msg: lang === "es" ? "Pago de instalación / mano de obra confirmado exitosamente." : "Installation payment confirmed successfully.",
         });
       } else {
-        alert(data.error || "Error al confirmar el pago de instalación.");
+        setFeedback({
+          type: "error",
+          msg: data.error || (lang === "es" ? "Error al confirmar el pago de instalación." : "Failed to confirm installation payment."),
+        });
       }
     } catch (err) {
       console.error("Error confirming installation payment:", err);
-      alert("Error de conexión al confirmar pago de instalación.");
+      setFeedback({
+        type: "error",
+        msg: lang === "es" ? "Error de conexión al confirmar pago de instalación." : "Connection error confirming installation payment.",
+      });
     } finally {
       setConfirmingInstallPayment(false);
     }
@@ -1031,11 +1043,17 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
               : "30% balance confirmed. Final receipt sent and order advanced to Program Service.",
         });
       } else {
-        alert(data.error || "Error al confirmar el pago del 30% restante.");
+        setFeedback({
+          type: "error",
+          msg: data.error || (lang === "es" ? "Error al confirmar el pago del 30% restante." : "Failed to confirm remaining 30% payment."),
+        });
       }
     } catch (err) {
       console.error("Error confirming 30% remaining payment:", err);
-      alert("Error de conexión al confirmar el pago del 30% restante.");
+      setFeedback({
+        type: "error",
+        msg: lang === "es" ? "Error de conexión al confirmar el pago del 30% restante." : "Connection error confirming remaining 30% payment.",
+      });
     } finally {
       setConfirmingRem30Payment(false);
     }
@@ -1078,11 +1096,17 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
           msg: lang === "es" ? `Pago de servicio confirmado. Orden avanzada a ${getStageLabel(nextStage)}.` : `Service payment confirmed. Order advanced to ${getStageLabel(nextStage)}.`,
         });
       } else {
-        alert(data.error || "Error al confirmar el pago de servicio.");
+        setFeedback({
+          type: "error",
+          msg: data.error || (lang === "es" ? "Error al confirmar el pago de servicio." : "Failed to confirm service payment."),
+        });
       }
     } catch (err) {
       console.error("Error confirming service payment:", err);
-      alert("Error de conexión al confirmar pago de servicio.");
+      setFeedback({
+        type: "error",
+        msg: lang === "es" ? "Error de conexión al confirmar pago de servicio." : "Connection error confirming service payment.",
+      });
     } finally {
       setConfirmingServicePayment(false);
     }
@@ -5954,23 +5978,23 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
 
                     {/* Calculated Gasoline Cost for Pick-up Service */}
                     {isPickup && gasCostCRC > 0 && (
-                      <div className="p-3 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-300 rounded-2xl flex items-center justify-between shadow-2xs">
-                        <div className="flex items-center gap-2.5">
-                          <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#FF6B35] to-[#E03A10] text-white flex items-center justify-center shrink-0 shadow-xs">
+                      <div className="p-3 bg-[#FFFBEB] border border-[#FDE68A] rounded-xl flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-8 h-8 rounded-xl bg-[#92400E] text-white flex items-center justify-center shrink-0">
                             <Fuel className="w-4 h-4" />
                           </span>
-                          <div>
-                            <div className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[#92400E] flex flex-wrap items-center gap-1.5">
                               <span>
                                 {lang === "es"
                                   ? "Gasto de Gasolina Retiro (₡500/km)"
                                   : "Pickup Gasoline Cost (₡500/km)"}
                               </span>
-                              <span className="text-[10px] font-mono bg-amber-200/80 text-amber-900 px-1.5 py-0.2 rounded font-bold">
+                              <span className="text-[10px] font-mono bg-white text-[#92400E] border border-[#FDE68A] px-1.5 py-0.5 rounded font-bold">
                                 {pickupKm} km
                               </span>
                             </div>
-                            <div className="text-[10px] text-amber-800">
+                            <div className="text-[10px] text-[#92400E]/85">
                               {lang === "es"
                                 ? "Regístrelo manualmente en 'Cierre Financiero' al tanquear el vehículo"
                                 : "Register manually in 'Financial Dashboard' when refueling vehicle"}
@@ -5978,7 +6002,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                           </div>
                         </div>
                         <div className="text-right shrink-0">
-                          <span className="text-base font-black font-mono text-[#D93412] bg-white px-2.5 py-1 rounded-xl border border-amber-300 shadow-2xs block">
+                          <span className="text-base font-bold font-mono tabular-nums text-[#92400E] bg-white px-2.5 py-1 rounded-xl border border-[#FDE68A] block">
                             ₡{gasCostCRC.toLocaleString()}
                           </span>
                         </div>
@@ -6254,10 +6278,16 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                           });
                           await fetchOrders(false);
                         } else {
-                          alert(data.error || "Error al guardar tiempo de instalación");
+                          setFeedback({
+                            type: "error",
+                            msg: data.error || "Error al guardar tiempo de instalación",
+                          });
                         }
                       } catch (e: any) {
-                        alert(e.message || "Error al conectar");
+                        setFeedback({
+                          type: "error",
+                          msg: e.message || "Error al conectar",
+                        });
                       } finally {
                         setSavingDuration(false);
                       }
@@ -6933,10 +6963,10 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                         const gasVal = pKm * 500;
                         return (
                           <span
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-bold"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A] text-[10px] font-bold"
                             title={`Costo combustible traslado UTV: ₡500/km x ${pKm} km`}
                           >
-                            <Fuel className="w-3 h-3 text-[#F05526]" />
+                            <Fuel className="w-3 h-3 text-[#92400E]" />
                             <span>Gasolina: ₡{gasVal.toLocaleString()} ({pKm} km)</span>
                           </span>
                         );

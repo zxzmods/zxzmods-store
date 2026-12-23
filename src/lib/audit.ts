@@ -34,9 +34,12 @@ export type AuditAction =
   | "APPROVE_PRICE_DECREASE_REGULAR"
   | "APPROVE_PRICE_INCREASE"
   | "DISMISS_PRICE_DECREASE"
-  | "DISMISS_PRICE_INCREASE";
+  | "DISMISS_PRICE_INCREASE"
+  | "ORDER_REAL_COST_CREATE"
+  | "ORDER_REAL_COST_UPDATE"
+  | "ORDER_REAL_COST_DELETE";
 
-export type AuditEntityType = "PRODUCT" | "COMBO" | "ORDER" | "USER" | "SYSTEM" | "HOMEPAGE_ITEM" | "DEALER_BRAND" | "DISCOUNT_CODE" | "CATALOG";
+export type AuditEntityType = "PRODUCT" | "COMBO" | "ORDER" | "ORDER_REAL_COST" | "USER" | "SYSTEM" | "HOMEPAGE_ITEM" | "DEALER_BRAND" | "DISCOUNT_CODE" | "CATALOG";
 export type AuditActorRole = "MASTER" | "STAFF" | "SYSTEM";
 
 export interface CreateAuditLogParams {

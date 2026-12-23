@@ -595,3 +595,35 @@ model SupplierPriceDecrease {
   @@index([productId, status])
   @@index([status, detectedAt])
 }
+
+model OrderRealCostEntry {
+  id                   String   @id @default(cuid())
+  orderId              String
+  orderNumber          String
+  entryType            String   // PRODUCT_COST | SHIPPING_COST
+  itemKey              String?  // Optional item identifier inside order (id/sku/index)
+  itemTitle            String?
+  itemSku              String?
+  quantityCovered      Float    @default(1)
+  currency             String   @default("USD") // USD | CRC
+  exchangeRateUsed     Float    @default(455.21)
+  amountOriginal       Float
+  amountCRC            Float
+  amountUSD            Float
+  weightLb             Float?
+  ratePerLbUSD         Float?
+  includesTax          Boolean  @default(true)
+  taxInFavorCRC        Float    @default(0) // 13% IVA credit in favor from shipping (or custom invoice override)
+  netCostExclTaxCRC    Float    @default(0)
+  supplierName         String?
+  invoiceOrTrackingRef String?
+  notes                String?
+  paidAt               DateTime @default(now())
+  registeredBy         String
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([orderId])
+  @@index([paidAt])
+  @@index([entryType, paidAt])
+}

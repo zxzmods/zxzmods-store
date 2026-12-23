@@ -2,32 +2,30 @@
 
 import React, { useState, useMemo } from "react";
 import {
-  ArrowUpRight,
-  ArrowDownLeft,
   Search,
-  SlidersHorizontal,
   TrendingUp,
   Wallet,
-  Wrench,
   Truck,
   ShoppingBag,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  MoreHorizontal,
-  BarChart3,
-  Activity,
   Layers,
-  DollarSign,
+  Plus,
+  AlertTriangle,
+  Calendar,
+  ArrowRight,
+  Users,
+  Car,
 } from "lucide-react";
 import { useLanguage } from "@/context/LanguageContext";
 import {
   AnimatedStatNumber,
   VertixLineChart,
-  VertixHatchedProgressBar,
+  MetalicSemiDonutGauge,
   type LineChartDatum,
-  type CapsuleBarDatum,
 } from "./BackdoorAnimatedPrimitives";
+import {
+  MetalicKpiCard,
+  BackdoorSelect,
+} from "./BackdoorDesignPrimitives";
 import type { TimeBucketStat } from "@/app/api/sys/analytics/route";
 
 export interface AnalyticsPayload {
@@ -38,16 +36,20 @@ export interface AnalyticsPayload {
     slug: string;
     nameEs: string;
     nameEn: string;
-    priceCRC: number;
+    priceCRC?: number;
+    lockedTPriceCRC?: number;
     effectiveProfitCRC: number;
     profitLossPercent: number;
     suggestedTPriceCRC: number;
-    hasProfitAlert: boolean;
+    hasProfitAlert?: boolean;
   }>;
   kpis: {
     grossOrdersIncomeCRC: number;
     ordersProfitCRC: number;
     totalPartsCostCRC: number;
+    totalRealProductCostCRC?: number;
+    totalRealShippingCostCRC?: number;
+    totalShippingTaxInFavorCRC?: number;
     grossServiceIncomeCRC: number;
     grossInstallationIncomeCRC: number;
     totalProfitCRC: number;
@@ -107,10 +109,7 @@ type StatChartOption =
   | "profit_vs_gross"
   | "parts_vs_profit"
   | "gross_orders"
-  | "orders_profit"
-  | "gross_service"
-  | "gross_installation"
-  | "orders_in_progress";
+  | "shipping_vs_tax";
 
 interface BackdoorOverviewTabProps {
   analytics: AnalyticsPayload | null;
@@ -120,14 +119,93 @@ interface BackdoorOverviewTabProps {
   onNavigateTab: (tab: any) => void;
 }
 
+function OverviewSkeleton() {
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="zxz-skeleton h-7 w-48" />
+        <div className="flex gap-2">
+          <div className="zxz-skeleton h-10 w-32 rounded-xl" />
+          <div className="zxz-skeleton h-10 w-40 rounded-xl" />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="zxz-card p-5 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="zxz-skeleton w-9 h-9 rounded-xl" />
+              <div className="space-y-2 flex-1">
+                <div className="zxz-skeleton h-3.5 w-24" />
+                <div className="zxz-skeleton h-6 w-32" />
+              </div>
+            </div>
+            <div className="zxz-skeleton h-8 w-full rounded-lg" />
+          </div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-8 zxz-card p-5 space-y-4">
+          <div className="zxz-skeleton h-6 w-52" />
+          <div className="zxz-skeleton h-56 w-full rounded-xl" />
+        </div>
+        <div className="lg:col-span-4 zxz-card p-5 space-y-4">
+          <div className="zxz-skeleton h-6 w-40" />
+          <div className="zxz-skeleton h-56 w-full rounded-xl" />
+        </div>
+      </div>
+
+      <div className="zxz-card p-5 space-y-3">
+        <div className="zxz-skeleton h-10 w-full rounded-xl" />
+        {[0, 1, 2, 3].map((r) => (
+          <div key={r} className="zxz-skeleton h-12 w-full rounded-xl" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function getOrderStatusMeta(status: string, isEs: boolean) {
+  const s = String(status || "").toUpperCase();
+  if (s === "COMPLETED" || s === "DELIVERED") {
+    return {
+      label: isEs ? "Completado" : "Completed",
+      cls: "bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]",
+    };
+  }
+  if (s === "COTIZACION") {
+    return {
+      label: isEs ? "Cotización" : "Quotation",
+      cls: "bg-[#F1F5F9] text-[#334155] border-[#CBD5E1]",
+    };
+  }
+  if (s.includes("REJECT") || s === "CANCELLED") {
+    return {
+      label: isEs ? "Rechazado" : "Rejected",
+      cls: "bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]",
+    };
+  }
+  if (s.includes("CONFIRM") || s.includes("PAYMENT")) {
+    return {
+      label: isEs ? "Por Validar" : "Pending Review",
+      cls: "bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]",
+    };
+  }
+  return {
+    label: isEs ? "En Proceso" : "In Progress",
+    cls: "bg-[#EFF6FF] text-[#1E40AF] border-[#BFDBFE]",
+  };
+}
+
 export function BackdoorOverviewTab({
   analytics,
   loading,
   currency,
-  onToggleCurrency,
   onNavigateTab,
 }: BackdoorOverviewTabProps) {
   const { lang } = useLanguage();
+  const isEs = lang === "es";
 
   const [timeframe, setTimeframe] = useState<TimeframeOption>("months");
   const [chartMetric, setChartMetric] = useState<StatChartOption>("profit_vs_gross");
@@ -136,973 +214,583 @@ export function BackdoorOverviewTab({
 
   const rate = analytics?.exchangeRate || 455.21;
   const isUSD = currency === "USD";
-  const currencyPrefix = isUSD ? "$" : "₡";
+  const prefix = isUSD ? "$" : "₡";
   const decimals = isUSD ? 2 : 0;
 
   const convertVal = (crc: number): number => {
-    if (!isUSD) return crc;
-    return Number((crc / rate).toFixed(2));
+    if (!isUSD) return Math.round(crc || 0);
+    return Number(((crc || 0) / rate).toFixed(2));
   };
 
-  const kpis = analytics?.kpis || {
-    grossOrdersIncomeCRC: 0,
-    ordersProfitCRC: 0,
-    totalPartsCostCRC: 0,
-    grossServiceIncomeCRC: 0,
-    grossInstallationIncomeCRC: 0,
-    totalProfitCRC: 0,
-    totalConsolidatedGrossCRC: 0,
-    totalTaxCRC: 0,
-    totalDiscountCRC: 0,
-    averageOrderValueCRC: 0,
-    profitMarginPercent: 0,
-    monthGrowthPercent: 0,
-    ordersInProgressCount: 0,
-    ordersCompletedCount: 0,
-    ordersPendingPaymentCount: 0,
-    ordersCancelledCount: 0,
-    totalOrdersCount: 0,
-    scheduledServicesCount: 0,
-    electronicInvoicesCount: 0,
-    totalUnitsSold: 0,
-    usersCount: 0,
-    vehiclesCount: 0,
-    activeProductsCount: 0,
-    activeCombosCount: 0,
-    packagesCount: 0,
+  const fmtMoney = (crc: number): string => {
+    const val = convertVal(crc);
+    return `${prefix}${val.toLocaleString("en-US", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    })}`;
   };
 
-  // Build chart data based on selected timeframe (months / days / hours) & stat metric
+  const kpis = analytics?.kpis;
+
   const chartConfig = useMemo(() => {
     const rawSeries = analytics?.series?.[timeframe] || [];
-    // For overview compactness: show 8 recent months, 8 recent days, or 8 active 3-hour/peak hour slots
-    let slicedSeries = rawSeries;
+    let sliced = rawSeries;
     if (timeframe === "months") {
-      const curMonth = new Date().getMonth();
-      const start = Math.max(0, Math.min(4, curMonth - 6));
-      slicedSeries = rawSeries.slice(start, start + 8);
+      sliced = rawSeries;
     } else if (timeframe === "days") {
-      slicedSeries = rawSeries.slice(-8);
-    } else if (timeframe === "hours") {
-      // Show hours that have data or standard business hours (08:00 to 23:00 step 2)
-      const activeHours = rawSeries.filter((h, i) => h.totalGrossCRC > 0 || h.ordersCount > 0 || (i >= 8 && i <= 22 && i % 2 === 0));
-      slicedSeries = activeHours.slice(0, 8);
+      sliced = rawSeries.slice(-10);
+    } else {
+      const activeHours = rawSeries.filter(
+        (h, i) => h.totalGrossCRC > 0 || h.ordersCount > 0 || (i >= 8 && i <= 22 && i % 2 === 0)
+      );
+      sliced = activeHours.slice(0, 9);
     }
 
-    const data: CapsuleBarDatum[] = slicedSeries.map((b) => {
-      const label = lang === "es" ? b.labelEs : b.labelEn;
-      if (chartMetric === "profit_vs_gross") {
-        return {
-          key: b.key,
-          label,
-          subLabel: b.subLabel,
-          primaryValue: convertVal(b.totalProfitCRC),
-          secondaryValue: convertVal(b.partsCostCRC || Math.max(0, b.totalGrossCRC - b.totalProfitCRC)),
-          tooltipPrimaryLabel: lang === "es" ? "Ganancia Total" : "Total Profit",
-          tooltipSecondaryLabel: lang === "es" ? "Costo Base" : "Base Cost",
-        };
-      }
+    let primaryLegend = isEs ? "Ingresos Confirmados" : "Confirmed Revenue";
+    let secondaryLegend = isEs ? "Ganancia Neta" : "Net Profit";
+    let headlineCRC = kpis?.totalConsolidatedGrossCRC || 0;
+
+    const data: LineChartDatum[] = sliced.map((b) => {
+      const label = isEs ? b.labelEs : b.labelEn;
       if (chartMetric === "parts_vs_profit") {
+        primaryLegend = isEs ? "Ganancia Órdenes" : "Orders Profit";
+        secondaryLegend = isEs ? "Costo Piezas" : "Parts Cost";
+        headlineCRC = kpis?.ordersProfitCRC || 0;
         return {
           key: b.key,
           label,
           subLabel: b.subLabel,
           primaryValue: convertVal(b.ordersProfitCRC),
           secondaryValue: convertVal(b.partsCostCRC),
-          tooltipPrimaryLabel: lang === "es" ? "Ganancia de Órdenes" : "Orders Profit",
-          tooltipSecondaryLabel: lang === "es" ? "Costo Base Piezas" : "Parts Base Cost",
+          tooltipPrimaryLabel: primaryLegend,
+          tooltipSecondaryLabel: secondaryLegend,
         };
       }
       if (chartMetric === "gross_orders") {
+        primaryLegend = isEs ? "Ventas Repuestos" : "Parts Sales";
+        secondaryLegend = isEs ? "Instalación + Servicios" : "Install + Services";
+        headlineCRC = kpis?.grossOrdersIncomeCRC || 0;
         return {
           key: b.key,
           label,
           subLabel: b.subLabel,
           primaryValue: convertVal(b.grossOrdersCRC),
-          secondaryValue: convertVal(b.ordersProfitCRC),
-          tooltipPrimaryLabel: lang === "es" ? "Ingreso Bruto Órdenes" : "Gross Orders Income",
-          tooltipSecondaryLabel: lang === "es" ? "Ganancia Órdenes" : "Orders Profit",
+          secondaryValue: convertVal(b.grossInstallationCRC + b.grossServiceCRC),
+          tooltipPrimaryLabel: primaryLegend,
+          tooltipSecondaryLabel: secondaryLegend,
         };
       }
-      if (chartMetric === "orders_profit") {
+      if (chartMetric === "shipping_vs_tax") {
+        primaryLegend = isEs ? "Envío Real Pagado" : "Real Shipping Paid";
+        secondaryLegend = isEs ? "IVA 13% a Favor" : "13% VAT Credit";
+        headlineCRC = kpis?.totalRealShippingCostCRC || 0;
         return {
           key: b.key,
           label,
           subLabel: b.subLabel,
-          primaryValue: convertVal(b.ordersProfitCRC),
-          secondaryValue: convertVal(b.partsCostCRC),
-          tooltipPrimaryLabel: lang === "es" ? "Ganancia Órdenes" : "Orders Profit",
-          tooltipSecondaryLabel: lang === "es" ? "Costo Proveedor" : "Supplier Cost",
+          primaryValue: convertVal(b.realShippingCostCRC || 0),
+          secondaryValue: convertVal(b.shippingTaxInFavorCRC || 0),
+          tooltipPrimaryLabel: primaryLegend,
+          tooltipSecondaryLabel: secondaryLegend,
         };
       }
-      if (chartMetric === "gross_service") {
-        return {
-          key: b.key,
-          label,
-          subLabel: b.subLabel,
-          primaryValue: convertVal(b.grossServiceCRC),
-          secondaryValue: convertVal(b.grossInstallationCRC),
-          tooltipPrimaryLabel: lang === "es" ? "Ingreso Servicios" : "Gross Service",
-          tooltipSecondaryLabel: lang === "es" ? "Ingreso Instalación" : "Gross Install",
-        };
-      }
-      if (chartMetric === "gross_installation") {
-        return {
-          key: b.key,
-          label,
-          subLabel: b.subLabel,
-          primaryValue: convertVal(b.grossInstallationCRC),
-          secondaryValue: convertVal(b.grossServiceCRC),
-          tooltipPrimaryLabel: lang === "es" ? "Ingreso Instalación" : "Gross Installation",
-          tooltipSecondaryLabel: lang === "es" ? "Ingreso Servicios" : "Gross Service",
-        };
-      }
-      // orders_in_progress
       return {
         key: b.key,
         label,
         subLabel: b.subLabel,
-        primaryValue: b.ordersInProgress,
-        secondaryValue: b.ordersCompleted,
-        tooltipPrimaryLabel: lang === "es" ? "En Progreso" : "In Progress",
-        tooltipSecondaryLabel: lang === "es" ? "Completadas" : "Completed",
+        primaryValue: convertVal(b.totalGrossCRC),
+        secondaryValue: convertVal(b.totalProfitCRC),
+        tooltipPrimaryLabel: primaryLegend,
+        tooltipSecondaryLabel: secondaryLegend,
       };
     });
 
-    const legends: Record<StatChartOption, { title: string; primary: string; secondary?: string; isCount?: boolean }> = {
-      profit_vs_gross: {
-        title: lang === "es" ? "Ganancia vs Costo" : "Profit and Cost",
-        primary: lang === "es" ? "Ganancia" : "Profit",
-        secondary: lang === "es" ? "Costo" : "Cost",
-      },
-      parts_vs_profit: {
-        title: lang === "es" ? "Costo Piezas vs Ganancia" : "Cost vs Profit",
-        primary: lang === "es" ? "Ganancia Órdenes" : "Orders Profit",
-        secondary: lang === "es" ? "Costo Piezas" : "Parts Cost",
-      },
-      gross_orders: {
-        title: lang === "es" ? "Órdenes: Bruto vs Ganancia" : "Orders: Gross vs Profit",
-        primary: lang === "es" ? "Bruto" : "Gross",
-        secondary: lang === "es" ? "Ganancia" : "Profit",
-      },
-      orders_profit: {
-        title: lang === "es" ? "Ganancia de Órdenes" : "Orders Profit",
-        primary: lang === "es" ? "Ganancia" : "Profit",
-        secondary: lang === "es" ? "Costo" : "Cost",
-      },
-      gross_service: {
-        title: lang === "es" ? "Servicios vs Instalación" : "Service vs Install",
-        primary: lang === "es" ? "Servicios" : "Service",
-        secondary: lang === "es" ? "Instalación" : "Install",
-      },
-      gross_installation: {
-        title: lang === "es" ? "Ingreso Instalación" : "Installation Income",
-        primary: lang === "es" ? "Instalación" : "Install",
-        secondary: lang === "es" ? "Servicios" : "Service",
-      },
-      orders_in_progress: {
-        title: lang === "es" ? "Órdenes en Progreso" : "Orders in Progress",
-        primary: lang === "es" ? "En Progreso" : "Active",
-        secondary: lang === "es" ? "Completadas" : "Done",
-        isCount: true,
-      },
-    };
+    return { data, primaryLegend, secondaryLegend, headlineCRC };
+  }, [analytics?.series, timeframe, chartMetric, isEs, kpis, currency, rate]);
 
-    return {
-      data,
-      meta: legends[chartMetric],
-    };
-  }, [analytics, timeframe, chartMetric, lang, isUSD, rate]);
-
-  // Filter Recent Activities (Orders)
-  const filteredActivities = useMemo(() => {
+  const filteredRecentOrders = useMemo(() => {
     const list = analytics?.recentOrders || [];
+    const q = activitySearch.trim().toLowerCase();
     return list.filter((ord) => {
-      if (activityStatusFilter !== "ALL") {
-        if (activityStatusFilter === "IN_PROGRESS") {
-          const s = ord.status.toUpperCase();
-          if (s === "COMPLETED" || s === "DELIVERED" || s === "CANCELLED" || s === "REJECTED") {
-            return false;
-          }
-        } else if (ord.status.toUpperCase() !== activityStatusFilter) {
-          return false;
-        }
+      const s = String(ord.status || "").toUpperCase();
+      if (activityStatusFilter === "COMPLETED" && s !== "COMPLETED" && s !== "DELIVERED") {
+        return false;
       }
-      if (activitySearch.trim()) {
-        const q = activitySearch.toLowerCase();
-        return (
-          ord.orderNumber.toLowerCase().includes(q) ||
-          ord.customerName.toLowerCase().includes(q) ||
-          ord.firstItemTitle.toLowerCase().includes(q) ||
-          ord.status.toLowerCase().includes(q)
-        );
+      if (
+        activityStatusFilter === "ACTIVE" &&
+        (s === "COMPLETED" || s === "DELIVERED" || s === "COTIZACION" || s === "CANCELLED")
+      ) {
+        return false;
       }
-      return true;
+      if (activityStatusFilter === "COTIZACION" && s !== "COTIZACION") {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        ord.orderNumber.toLowerCase().includes(q) ||
+        ord.customerName.toLowerCase().includes(q) ||
+        ord.customerEmail.toLowerCase().includes(q) ||
+        ord.firstItemTitle.toLowerCase().includes(q)
+      );
     });
   }, [analytics?.recentOrders, activitySearch, activityStatusFilter]);
 
   if (loading && !analytics) {
-    return (
-      <div className="space-y-5 animate-pulse">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-4 h-[360px] bg-white rounded-[28px] p-6" />
-          <div className="lg:col-span-4 h-[360px] bg-white rounded-[28px] p-6" />
-          <div className="lg:col-span-4 h-[360px] bg-white rounded-[28px] p-6" />
-        </div>
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-4 h-56 bg-white rounded-[28px] p-6" />
-          <div className="lg:col-span-8 h-56 bg-white rounded-[28px] p-6" />
-        </div>
-      </div>
-    );
+    return <OverviewSkeleton />;
   }
 
+  const profitAlertsCount = analytics?.profitAlertProducts?.length || 0;
+
   return (
-    <div className="space-y-5">
-      {/* 15% Profit Loss Precaution Alert Banner */}
-      {analytics?.profitAlertProducts && analytics.profitAlertProducts.length > 0 && (
-        <div className="bg-rose-50/90 border-2 border-rose-300 rounded-[24px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center shrink-0">
-              <AlertCircle className="w-5 h-5" />
-            </div>
-            <div>
-              <span className="text-xs font-extrabold uppercase tracking-wider text-rose-950 block">
-                {lang === "es"
-                  ? `⚠️ Sistema de Precaución: ${analytics.profitAlertProducts.length} ${analytics.profitAlertProducts.length === 1 ? "producto perdió" : "productos perdieron"} ≥ 15% de ganancia por el dólar`
-                  : `⚠️ Precaution System: ${analytics.profitAlertProducts.length} ${analytics.profitAlertProducts.length === 1 ? "product lost" : "products lost"} ≥ 15% profit due to USD fluctuation`}
-              </span>
-              <span className="text-[11px] text-rose-800 block mt-0.5">
-                {lang === "es"
-                  ? `Las estadísticas ya proyectan la ganancia real ajustada al dólar (₡${rate.toFixed(2)}). Revisa el catálogo para actualizar el T_price bloqueado.`
-                  : `Stats project the live dollar-adjusted profit (₡${rate.toFixed(2)}). Open the catalog to adjust locked T_price values.`}
-              </span>
-            </div>
+    <div className="space-y-5 zxz-stage-enter">
+      {/* Page Title & Quick Toolbar (Matches Metalic Dashboard Header) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg sm:text-xl font-bold text-[#0F172A]">
+            {isEs ? "Resumen Ejecutivo" : "Executive Dashboard"}
+          </h1>
+          <p className="text-xs text-[#64748B] mt-0.5">
+            {isEs
+              ? `Tipo de cambio BCCR activo: ₡${rate} • ${
+                  kpis?.activeProductsCount || 0
+                } productos y ${kpis?.activeCombosCount || 0} combos en catálogo`
+              : `Active BCCR rate: ₡${rate} • ${kpis?.activeProductsCount || 0} products & ${
+                  kpis?.activeCombosCount || 0
+                } combos`}
+          </p>
+        </div>
+
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <BackdoorSelect
+            value={timeframe}
+            onChange={(v) => setTimeframe(v as TimeframeOption)}
+            className="w-full sm:w-40"
+            options={[
+              { value: "months", label: isEs ? "Vista Mensual" : "Monthly View" },
+              { value: "days", label: isEs ? "Últimos 14 Días" : "Last 14 Days" },
+              { value: "hours", label: isEs ? "Por Horas Hoy" : "Hourly View" },
+            ]}
+          />
+
+          <button
+            type="button"
+            onClick={() => onNavigateTab("create_order")}
+            className="zxz-btn-primary w-full sm:w-auto"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{isEs ? "Nueva Cotización" : "New Quotation"}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Profit Drop Alert Strip (Only if real DB products lost >= 15% margin due to USD rate) */}
+      {profitAlertsCount > 0 && (
+        <div className="p-3.5 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+          <div className="flex items-center gap-2.5 text-[#92400E]">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>
+              <strong>
+                {profitAlertsCount}{" "}
+                {isEs ? "productos con alerta de margen" : "products with margin alert"}:
+              </strong>{" "}
+              {isEs
+                ? "la variación del dólar redujo su ganancia inicial en ≥ 15%."
+                : "exchange rate movement reduced initial profit by ≥ 15%."}
+            </span>
           </div>
           <button
             type="button"
             onClick={() => onNavigateTab("catalog")}
-            className="px-4 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition shrink-0 cursor-pointer shadow-xs"
+            className="inline-flex items-center gap-1 font-bold text-[#92400E] hover:underline shrink-0 cursor-pointer"
           >
-            {lang === "es" ? "Ajustar Precios en Catálogo →" : "Adjust Prices in Catalog →"}
+            <span>{isEs ? "Revisar en Catálogo" : "Review in Catalog"}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {/* ===================================================================== */}
-      {/* TOP BENTO ROW (3 Main Cards matching Vertix Screenshot)              */}
-      {/* ===================================================================== */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* 1. LEFT BENTO CARD: Total Consolidated Revenue + 3 Stream Wallets */}
-        <div className="lg:col-span-4 bg-white rounded-[28px] p-6 shadow-[0_2px_20px_rgba(0,0,0,0.03)] flex flex-col justify-between">
-          <div>
-            {/* Card Header with Currency Selector Pill */}
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-xs font-semibold text-neutral-600 block">
-                  {lang === "es" ? "Facturación Bruta Total" : "Total Gross Balance"}
-                </span>
-                <span className="text-[10px] text-neutral-400 font-normal">
-                  {lang === "es" ? "Total cobrado en comprobantes (con 13% IVA)" : "Total collected on receipts (incl. 13% VAT)"}
-                </span>
-              </div>
+      {/* TOP 4 METALIC KPI CARDS */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
+        <MetalicKpiCard
+          icon={ShoppingBag}
+          label={isEs ? "Ingresos Confirmados" : "Confirmed Revenue"}
+          value={convertVal(kpis?.totalConsolidatedGrossCRC || 0)}
+          prefix={prefix}
+          decimals={decimals}
+          badgeText={`${(kpis?.monthGrowthPercent || 0) >= 0 ? "+" : ""}${
+            kpis?.monthGrowthPercent || 0
+          }%`}
+          badgeTone={(kpis?.monthGrowthPercent || 0) >= 0 ? "positive" : "negative"}
+          actionLabel={isEs ? "Ver Estadísticas" : "See Details"}
+          onAction={() => onNavigateTab("analytics")}
+        />
 
-              <button
-                type="button"
-                onClick={onToggleCurrency}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F5F5F7] hover:bg-neutral-200/80 text-xs font-bold text-[#141414] transition cursor-pointer"
-                title={lang === "es" ? "Cambiar moneda (CRC / USD)" : "Switch currency (CRC / USD)"}
-              >
-                <span className="text-sm leading-none">{isUSD ? "🇺🇸" : "🇨🇷"}</span>
-                <span>{currency}</span>
-                <span className="text-[10px] text-neutral-400">▾</span>
-              </button>
-            </div>
+        <MetalicKpiCard
+          icon={Wallet}
+          label={isEs ? "Ganancia Neta Real" : "Real Net Profit"}
+          value={convertVal(kpis?.totalProfitCRC || 0)}
+          prefix={prefix}
+          decimals={decimals}
+          badgeText={`${kpis?.profitMarginPercent || 0}%`}
+          badgeTone="positive"
+          actionLabel={isEs ? "Cierre Financiero" : "Financial Closure"}
+          onAction={() => onNavigateTab("financial_dashboard")}
+          accentLeft
+        />
 
-            {/* Huge Rising Headline Number */}
-            <div className="mt-2">
-              <AnimatedStatNumber
-                value={convertVal(kpis.totalConsolidatedGrossCRC)}
-                prefix={currencyPrefix}
-                decimals={decimals}
-                className="text-3xl sm:text-[34px] font-extrabold tracking-tight text-[#141414] block leading-tight"
-              />
-              <div className="flex items-center gap-2 mt-2">
-                <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 text-[11px] font-bold">
-                  ↑ {Math.max(0, kpis.monthGrowthPercent)}%
-                </span>
-                <span className="text-xs text-neutral-400">
-                  {lang === "es" ? "vs mes anterior" : "than last month"}
-                </span>
-              </div>
-              <div className="mt-1.5 text-[11px] text-neutral-500 font-medium">
-                {lang === "es"
-                  ? `Subtotal sin IVA: ${currencyPrefix}${Math.round(convertVal(kpis.totalConsolidatedGrossCRC / 1.13)).toLocaleString()} (Base Cierre)`
-                  : `Net of VAT: ${currencyPrefix}${Math.round(convertVal(kpis.totalConsolidatedGrossCRC / 1.13)).toLocaleString()} (Net Base)`}
-              </div>
-            </div>
+        <MetalicKpiCard
+          icon={Layers}
+          label={isEs ? "Órdenes Activas" : "Active Orders"}
+          value={kpis?.ordersInProgressCount || 0}
+          badgeText={`${kpis?.ordersCompletedCount || 0} ${
+            isEs ? "completadas" : "done"
+          }`}
+          badgeTone="info"
+          actionLabel={isEs ? "Gestionar Pedidos" : "Manage Orders"}
+          onAction={() => onNavigateTab("orders")}
+        />
 
-            {/* Dual Action Pills (Transfer / Request style from screenshot) */}
-            <div className="grid grid-cols-2 gap-3 my-5">
-              <button
-                type="button"
-                onClick={() => onNavigateTab("create_order")}
-                className="py-2.5 px-4 rounded-full bg-[#141414] hover:bg-neutral-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition shadow-xs cursor-pointer"
-              >
-                <ArrowUpRight className="w-3.5 h-3.5" />
-                <span>{lang === "es" ? "Crear Orden" : "New Order"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateTab("analytics")}
-                className="py-2.5 px-4 rounded-full bg-[#F5F5F7] hover:bg-neutral-200/80 text-[#141414] text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
-              >
-                <ArrowDownLeft className="w-3.5 h-3.5" />
-                <span>{lang === "es" ? "Ver Gráficas" : "Full Graphs"}</span>
-              </button>
-            </div>
-          </div>
+        <MetalicKpiCard
+          icon={Truck}
+          label={isEs ? "IVA a Favor por Envíos" : "Shipping VAT in Favor"}
+          value={convertVal(kpis?.totalShippingTaxInFavorCRC || 0)}
+          prefix={prefix}
+          decimals={decimals}
+          badgeText={
+            (kpis?.totalRealShippingCostCRC || 0) > 0
+              ? `${isEs ? "Env:" : "Ship:"} ${fmtMoney(kpis?.totalRealShippingCostCRC || 0)}`
+              : "13% IVA"
+          }
+          badgeTone="positive"
+          actionLabel={isEs ? "Costo Real Órdenes" : "Orders Real Cost"}
+          onAction={() => onNavigateTab("orders_real_cost")}
+        />
+      </div>
 
-          {/* Wallets / Revenue Streams Box (3 vertical sub-cards inside gray container) */}
-          <div className="bg-[#F6F6F8] rounded-[22px] p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between px-1">
-              <div className="flex items-center gap-2 text-xs">
-                <span className="font-bold text-[#141414]">
-                  {lang === "es" ? "Flujos" : "Streams"}
-                </span>
-                <span className="text-neutral-300">|</span>
-                <span className="text-neutral-500 text-[11px]">
-                  {lang === "es" ? "3 divisiones de ingreso" : "Total 3 income streams"}
-                </span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {/* Stream 1: Gross Orders Income */}
-              <button
-                type="button"
-                onClick={() => setChartMetric("gross_orders")}
-                className={`bg-white rounded-2xl p-2.5 text-left transition border cursor-pointer ${
-                  chartMetric === "gross_orders"
-                    ? "border-[#F05526] shadow-xs"
-                    : "border-transparent hover:border-neutral-200"
-                }`}
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-1">
-                    <span className="w-4 h-4 rounded-full bg-orange-100 text-[#F05526] flex items-center justify-center text-[9px] font-black">
-                      O
-                    </span>
-                    <span className="text-[10px] font-bold text-neutral-600">ORD</span>
-                  </div>
-                  <MoreHorizontal className="w-3 h-3 text-neutral-300" />
-                </div>
-                <AnimatedStatNumber
-                  value={convertVal(kpis.grossOrdersIncomeCRC)}
-                  prefix={currencyPrefix}
-                  decimals={decimals}
-                  className="text-xs font-extrabold text-[#141414] block truncate"
-                />
-                <span className="text-[9px] text-neutral-400 block truncate mt-0.5">
-                  {lang === "es" ? "Bruto Órdenes" : "Gross Orders"}
-                </span>
-                <span className="text-[9.5px] font-bold text-emerald-600 block mt-1">
-                  {lang === "es" ? "Activo" : "Active"}
-                </span>
-              </button>
-
-              {/* Stream 2: Gross Service Income */}
-              <button
-                type="button"
-                onClick={() => setChartMetric("gross_service")}
-                className={`bg-white rounded-2xl p-2.5 text-left transition border cursor-pointer ${
-                  chartMetric === "gross_service"
-                    ? "border-[#F05526] shadow-xs"
-                    : "border-transparent hover:border-neutral-200"
-                }`}
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-1">
-                    <span className="w-4 h-4 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-[9px] font-black">
-                      S
-                    </span>
-                    <span className="text-[10px] font-bold text-neutral-600">SRV</span>
-                  </div>
-                  <MoreHorizontal className="w-3 h-3 text-neutral-300" />
-                </div>
-                <AnimatedStatNumber
-                  value={convertVal(kpis.grossServiceIncomeCRC)}
-                  prefix={currencyPrefix}
-                  decimals={decimals}
-                  className="text-xs font-extrabold text-[#141414] block truncate"
-                />
-                <span className="text-[9px] text-neutral-400 block truncate mt-0.5">
-                  {lang === "es" ? "Bruto Servicios" : "Gross Service"}
-                </span>
-                <span className="text-[9.5px] font-bold text-emerald-600 block mt-1">
-                  {lang === "es" ? "Activo" : "Active"}
-                </span>
-              </button>
-
-              {/* Stream 3: Gross Installation Income */}
-              <button
-                type="button"
-                onClick={() => setChartMetric("gross_installation")}
-                className={`bg-white rounded-2xl p-2.5 text-left transition border cursor-pointer ${
-                  chartMetric === "gross_installation"
-                    ? "border-[#F05526] shadow-xs"
-                    : "border-transparent hover:border-neutral-200"
-                }`}
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-1">
-                    <span className="w-4 h-4 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center text-[9px] font-black">
-                      I
-                    </span>
-                    <span className="text-[10px] font-bold text-neutral-600">INS</span>
-                  </div>
-                  <MoreHorizontal className="w-3 h-3 text-neutral-300" />
-                </div>
-                <AnimatedStatNumber
-                  value={convertVal(kpis.grossInstallationIncomeCRC)}
-                  prefix={currencyPrefix}
-                  decimals={decimals}
-                  className="text-xs font-extrabold text-[#141414] block truncate"
-                />
-                <span className="text-[9px] text-neutral-400 block truncate mt-0.5">
-                  {lang === "es" ? "Bruto Instalación" : "Gross Install"}
-                </span>
-                <span className="text-[9.5px] font-bold text-emerald-600 block mt-1">
-                  {lang === "es" ? "Activo" : "Active"}
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* 2. CENTER BENTO CARD: 2x2 Grid of 4 Stat Cards (Orange Hero Card + 3 Gray Cards) */}
-        <div className="lg:col-span-4 bg-white rounded-[28px] p-4 sm:p-5 shadow-[0_2px_20px_rgba(0,0,0,0.03)] grid grid-cols-2 gap-3.5">
-          {/* Top-Left: TOTAL PROFIT (Vibrant Orange-Red Gradient Card) */}
-          <div
-            onClick={() => setChartMetric("profit_vs_gross")}
-            className="rounded-[22px] p-4 flex flex-col justify-between min-h-[164px] text-white cursor-pointer transition-transform hover:scale-[1.01] shadow-md shadow-[#F05526]/20"
-            style={{
-              background: "linear-gradient(145deg, #FF7340 0%, #EE4D20 55%, #D93412 100%)",
-            }}
-          >
-            <div className="flex items-start justify-between gap-2">
-              <span className="text-xs font-medium text-white/90 leading-snug">
-                {lang === "es" ? "Ganancia Total" : "Total Profit"}
-              </span>
-              <div className="w-8 h-8 rounded-full bg-white/15 flex items-center justify-center shrink-0">
-                <TrendingUp className="w-4 h-4 text-white" />
-              </div>
-            </div>
-
-            <div className="my-2">
-              <AnimatedStatNumber
-                value={convertVal(kpis.totalProfitCRC)}
-                prefix={currencyPrefix}
-                decimals={decimals}
-                className="text-xl sm:text-2xl font-extrabold tracking-tight text-white block truncate"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <span className="px-2 py-0.5 rounded-full bg-white/20 text-white text-[10px] font-bold">
-                ↑ {kpis.profitMarginPercent}%
-              </span>
-              <span className="text-[10.5px] text-white/85 truncate">
-                {lang === "es" ? "Margen neto" : "Net margin"}
-              </span>
-            </div>
-          </div>
-
-          {/* Top-Right: ORDERS PROFIT */}
-          <div
-            onClick={() => setChartMetric("orders_profit")}
-            className="bg-[#F6F6F8] hover:bg-[#EFEFF3] rounded-[22px] p-4 flex flex-col justify-between min-h-[164px] cursor-pointer transition"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <span className="text-xs font-medium text-neutral-600 leading-snug">
-                {lang === "es" ? "Ganancia Órdenes" : "Orders Profit"}
-              </span>
-              <div className="w-8 h-8 rounded-full bg-white text-neutral-700 flex items-center justify-center shadow-2xs shrink-0">
-                <DollarSign className="w-4 h-4" />
-              </div>
-            </div>
-
-            <div className="my-2">
-              <AnimatedStatNumber
-                value={convertVal(kpis.ordersProfitCRC)}
-                prefix={currencyPrefix}
-                decimals={decimals}
-                className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#141414] block truncate"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <span className="px-2 py-0.5 rounded-full bg-orange-100 text-[#E04819] text-[10px] font-bold">
-                {kpis.totalOrdersCount} {lang === "es" ? "órd." : "ord."}
-              </span>
-              <span className="text-[10.5px] text-neutral-400 truncate">
-                {lang === "es" ? "Neto piezas" : "Parts profit"}
-              </span>
-            </div>
-          </div>
-
-          {/* Bottom-Left: GROSS ORDERS INCOME */}
-          <div
-            onClick={() => setChartMetric("gross_orders")}
-            className="bg-[#F6F6F8] hover:bg-[#EFEFF3] rounded-[22px] p-4 flex flex-col justify-between min-h-[164px] cursor-pointer transition"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <span className="text-xs font-medium text-neutral-600 leading-snug">
-                {lang === "es" ? "Bruto Órdenes" : "Gross Orders"}
-              </span>
-              <div className="w-8 h-8 rounded-full bg-white text-neutral-700 flex items-center justify-center shadow-2xs shrink-0">
-                <ShoppingBag className="w-4 h-4" />
-              </div>
-            </div>
-
-            <div className="my-2">
-              <AnimatedStatNumber
-                value={convertVal(kpis.grossOrdersIncomeCRC)}
-                prefix={currencyPrefix}
-                decimals={decimals}
-                className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#141414] block truncate"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <span className="px-2 py-0.5 rounded-full bg-emerald-100/80 text-emerald-700 text-[10px] font-bold">
-                ↑ {kpis.totalUnitsSold} u.
-              </span>
-              <span className="text-[10.5px] text-neutral-400 truncate">
-                {lang === "es" ? "Este período" : "This period"}
-              </span>
-            </div>
-          </div>
-
-          {/* Bottom-Right: GROSS INSTALLATION + SERVICE INCOME */}
-          <div
-            onClick={() => setChartMetric("gross_installation")}
-            className="bg-[#F6F6F8] hover:bg-[#EFEFF3] rounded-[22px] p-4 flex flex-col justify-between min-h-[164px] cursor-pointer transition"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <span className="text-xs font-medium text-neutral-600 leading-snug">
-                {lang === "es" ? "Bruto Instalación" : "Gross Install"}
-              </span>
-              <div className="w-8 h-8 rounded-full bg-white text-neutral-700 flex items-center justify-center shadow-2xs shrink-0">
-                <Wrench className="w-4 h-4" />
-              </div>
-            </div>
-
-            <div className="my-2">
-              <AnimatedStatNumber
-                value={convertVal(kpis.grossInstallationIncomeCRC)}
-                prefix={currencyPrefix}
-                decimals={decimals}
-                className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#141414] block truncate"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <span className="px-2 py-0.5 rounded-full bg-emerald-100/80 text-emerald-700 text-[10px] font-bold">
-                + {currencyPrefix}
-                {convertVal(kpis.grossServiceIncomeCRC).toLocaleString("es-CR")}
-              </span>
-              <span className="text-[10.5px] text-neutral-400 truncate">
-                {lang === "es" ? "en servicios" : "in services"}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* 3. RIGHT BENTO CARD: Total Income / Profit & Loss Stacked Capsule Bar Chart */}
-        <div className="lg:col-span-4 bg-white rounded-[28px] p-5 sm:p-6 shadow-[0_2px_20px_rgba(0,0,0,0.03)] flex flex-col justify-between">
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 mb-3">
+      {/* 8 / 4 ANALYTICS SPLIT: REVENUE REPORT LINE CHART + REVENUE BY SOURCE SEMI-DONUT */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        <div className="lg:col-span-8 zxz-card p-4 sm:p-5 flex flex-col justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-3">
             <div>
-              <h3 className="text-base font-extrabold text-[#141414] tracking-tight">
-                {lang === "es" ? "Ingresos y Comparativa" : "Total Income"}
-              </h3>
-              <p className="text-[11px] text-neutral-400">
-                {lang === "es"
-                  ? "Compara meses, días y horas en cada métrica"
-                  : "Compare months, days & hours across every stat"}
-              </p>
+              <h2 className="text-sm font-bold text-[#0F172A]">
+                {isEs ? "Reporte de Ingresos y Rendimiento" : "Revenue & Performance Report"}
+              </h2>
+              <div className="flex items-baseline gap-2 mt-1">
+                <AnimatedStatNumber
+                  value={convertVal(chartConfig.headlineCRC)}
+                  prefix={prefix}
+                  decimals={decimals}
+                  className="text-xl sm:text-2xl font-bold text-[#0F172A]"
+                />
+                <span className="text-xs font-medium text-[#065F46]">
+                  {(kpis?.monthGrowthPercent || 0) >= 0 ? "+" : ""}
+                  {kpis?.monthGrowthPercent || 0}%{" "}
+                  <span className="text-[#64748B]">
+                    {isEs ? "vs mes anterior" : "vs last month"}
+                  </span>
+                </span>
+              </div>
             </div>
 
-            {/* Granularity Pills: Months / Days / Hours */}
-            <div className="inline-flex items-center bg-[#F5F5F7] rounded-full p-1 self-start">
-              {(["months", "days", "hours"] as TimeframeOption[]).map((tf) => {
-                const active = timeframe === tf;
-                const label =
-                  tf === "months"
-                    ? lang === "es"
-                      ? "Meses"
-                      : "Months"
-                    : tf === "days"
-                    ? lang === "es"
-                      ? "Días"
-                      : "Days"
-                    : lang === "es"
-                    ? "Horas"
-                    : "Hours";
-                return (
-                  <button
-                    key={tf}
-                    type="button"
-                    onClick={() => setTimeframe(tf)}
-                    className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition cursor-pointer ${
-                      active
-                        ? "bg-[#141414] text-white shadow-2xs"
-                        : "text-neutral-500 hover:text-[#141414]"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Metric Quick-Selector Chips */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-2 mb-1 no-scrollbar">
-            {[
-              { id: "profit_vs_gross", es: "Ganancia Total", en: "Total Profit" },
-              { id: "parts_vs_profit", es: "Costo vs Ganancia", en: "Cost vs Profit" },
-              { id: "gross_orders", es: "Bruto Órdenes", en: "Orders Gross" },
-              { id: "orders_profit", es: "Ganancia Órdenes", en: "Orders Profit" },
-              { id: "gross_service", es: "Bruto Servicios", en: "Service Gross" },
-              { id: "gross_installation", es: "Bruto Instalación", en: "Install Gross" },
-              { id: "orders_in_progress", es: "En Progreso", en: "In Progress" },
-            ].map((chip) => (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={() => setChartMetric(chip.id as StatChartOption)}
-                className={`px-2.5 py-1 rounded-full text-[10px] font-semibold whitespace-nowrap transition cursor-pointer ${
-                  chartMetric === chip.id
-                    ? "bg-[#F05526]/10 text-[#F05526] border border-[#F05526]/30"
-                    : "bg-[#F6F6F8] text-neutral-500 hover:text-neutral-900"
-                }`}
-              >
-                {lang === "es" ? chip.es : chip.en}
-              </button>
-            ))}
-          </div>
-
-          {/* Vertix Line Graph with Smooth Curves & Rising Entrance Animation */}
-          <div className="flex-1">
-            <VertixLineChart
-              data={chartConfig.data}
-              title={chartConfig.meta.title}
-              primaryLegendLabel={chartConfig.meta.primary}
-              secondaryLegendLabel={chartConfig.meta.secondary}
-              currencyPrefix={currencyPrefix}
-              isCountMetric={chartConfig.meta.isCount}
-              animTriggerKey={`${timeframe}-${chartMetric}-${currency}`}
-              heightClass="h-48"
+            <BackdoorSelect
+              size="sm"
+              value={chartMetric}
+              onChange={(v) => setChartMetric(v as StatChartOption)}
+              className="w-full sm:w-52"
+              options={[
+                {
+                  value: "profit_vs_gross",
+                  label: isEs ? "Ingresos vs. Ganancia" : "Revenue vs. Profit",
+                },
+                {
+                  value: "parts_vs_profit",
+                  label: isEs ? "Ganancia vs. Costo Piezas" : "Profit vs. Parts Cost",
+                },
+                {
+                  value: "gross_orders",
+                  label: isEs ? "Repuestos vs. Taller" : "Parts vs. Workshop",
+                },
+                {
+                  value: "shipping_vs_tax",
+                  label: isEs ? "Envíos Reales vs. IVA (+)" : "Real Shipping vs. VAT",
+                },
+              ]}
             />
           </div>
+
+          <VertixLineChart
+            data={chartConfig.data}
+            primaryLegendLabel={chartConfig.primaryLegend}
+            secondaryLegendLabel={chartConfig.secondaryLegend}
+            currencyPrefix={prefix}
+            animTriggerKey={`${timeframe}-${chartMetric}-${currency}`}
+            heightClass="h-52"
+          />
+        </div>
+
+        <div className="lg:col-span-4 zxz-card p-4 sm:p-5 flex flex-col justify-between">
+          <div className="flex items-center justify-between mb-1">
+            <div>
+              <h2 className="text-sm font-bold text-[#0F172A]">
+                {isEs ? "Ingresos por Fuente" : "Revenue by Source"}
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                {isEs ? "Participación confirmada" : "Confirmed revenue share"}
+              </p>
+            </div>
+          </div>
+
+          <MetalicSemiDonutGauge
+            centerLabel={isEs ? "Total Confirmado" : "Total Confirmed"}
+            centerValue={convertVal(kpis?.totalConsolidatedGrossCRC || 0)}
+            currencyPrefix={prefix}
+            decimals={decimals}
+            segments={[
+              {
+                key: "parts",
+                label: isEs ? "Repuestos y Combos" : "Parts & Combos",
+                value: convertVal(kpis?.grossOrdersIncomeCRC || 0),
+                color: "#C02030",
+              },
+              {
+                key: "install",
+                label: isEs ? "Instalación Taller" : "Workshop Install",
+                value: convertVal(kpis?.grossInstallationIncomeCRC || 0),
+                color: "#0284C7",
+              },
+              {
+                key: "service",
+                label: isEs ? "Transporte y Pick-Up" : "Transport & Pick-Up",
+                value: convertVal(kpis?.grossServiceIncomeCRC || 0),
+                color: "#059669",
+              },
+            ]}
+          />
         </div>
       </div>
 
-      {/* ===================================================================== */}
-      {/* BOTTOM BENTO ROW: Pipeline Capacity Bar (Left) + Recent Activities   */}
-      {/* ===================================================================== */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Bottom-Left: Orders in Progress & Workshop Pipeline Capacity (matches "Monthly Spending Limit" card) */}
-        <div className="lg:col-span-4 space-y-5">
-          <div className="bg-white rounded-[28px] p-6 shadow-[0_2px_20px_rgba(0,0,0,0.03)] space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-extrabold text-[#141414]">
-                  {lang === "es" ? "Órdenes en Progreso" : "Orders in Progress"}
-                </h3>
-                <p className="text-[11px] text-neutral-400">
-                  {lang === "es"
-                    ? "Capacidad operativa activa del taller"
-                    : "Active workshop operational load"}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigateTab("orders")}
-                className="px-3 py-1 rounded-full bg-[#F5F5F7] hover:bg-neutral-200 text-[11px] font-bold text-[#141414] transition cursor-pointer"
-              >
-                {lang === "es" ? "Gestionar" : "Manage"} →
-              </button>
-            </div>
+      {/* QUICK ACCESS SECONDARY STATS STRIP */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => onNavigateTab("services_agenda")}
+          className="zxz-card p-3.5 text-left hover:border-[#94A3B8] transition flex items-center justify-between cursor-pointer"
+        >
+          <div>
+            <span className="text-[11px] text-[#64748B] block">
+              {isEs ? "Citas Programadas" : "Scheduled Services"}
+            </span>
+            <span className="text-base font-mono font-bold text-[#0F172A]">
+              {kpis?.scheduledServicesCount || 0}
+            </span>
+          </div>
+          <Calendar className="w-4 h-4 text-[#64748B]" />
+        </button>
 
-            {/* Exact Hatched Orange Progress Bar from Screenshot */}
-            <VertixHatchedProgressBar
-              current={kpis.ordersInProgressCount}
-              max={Math.max(10, kpis.totalOrdersCount)}
-              animKey={`progress-${kpis.ordersInProgressCount}-${currency}`}
-            />
+        <button
+          type="button"
+          onClick={() => onNavigateTab("vehicles")}
+          className="zxz-card p-3.5 text-left hover:border-[#94A3B8] transition flex items-center justify-between cursor-pointer"
+        >
+          <div>
+            <span className="text-[11px] text-[#64748B] block">
+              {isEs ? "Vehículos en Garaje" : "Garage Vehicles"}
+            </span>
+            <span className="text-base font-mono font-bold text-[#0F172A]">
+              {kpis?.vehiclesCount || 0}
+            </span>
+          </div>
+          <Car className="w-4 h-4 text-[#64748B]" />
+        </button>
 
-            <div className="flex items-center justify-between text-xs pt-0.5">
-              <div>
-                <AnimatedStatNumber
-                  value={kpis.ordersInProgressCount}
-                  className="font-extrabold text-[#141414]"
-                />{" "}
-                <span className="text-neutral-400">
-                  {lang === "es" ? "órdenes en progreso" : "orders in progress"}
-                </span>
-              </div>
-              <span className="font-extrabold text-[#141414]">
-                {kpis.totalOrdersCount} {lang === "es" ? "totales" : "total"}
-              </span>
-            </div>
+        <button
+          type="button"
+          onClick={() => onNavigateTab("products_analysis")}
+          className="zxz-card p-3.5 text-left hover:border-[#94A3B8] transition flex items-center justify-between cursor-pointer"
+        >
+          <div>
+            <span className="text-[11px] text-[#64748B] block">
+              {isEs ? "Unidades Vendidas" : "Units Sold"}
+            </span>
+            <span className="text-base font-mono font-bold text-[#0F172A]">
+              {kpis?.totalUnitsSold || 0}
+            </span>
+          </div>
+          <TrendingUp className="w-4 h-4 text-[#64748B]" />
+        </button>
 
-            {/* Extra Mini Stat Pills */}
-            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-neutral-100">
-              <div className="bg-[#F6F6F8] rounded-2xl p-2.5 text-center">
-                <AnimatedStatNumber
-                  value={kpis.ordersPendingPaymentCount}
-                  className="text-base font-extrabold text-[#F05526] block"
-                />
-                <span className="text-[10px] font-medium text-neutral-500">
-                  {lang === "es" ? "Por Confirmar" : "Pending Pay"}
-                </span>
-              </div>
-              <div className="bg-[#F6F6F8] rounded-2xl p-2.5 text-center">
-                <AnimatedStatNumber
-                  value={kpis.scheduledServicesCount}
-                  className="text-base font-extrabold text-[#141414] block"
-                />
-                <span className="text-[10px] font-medium text-neutral-500">
-                  {lang === "es" ? "En Agenda" : "Scheduled"}
-                </span>
-              </div>
-              <div className="bg-[#F6F6F8] rounded-2xl p-2.5 text-center">
-                <AnimatedStatNumber
-                  value={kpis.ordersCompletedCount}
-                  className="text-base font-extrabold text-emerald-600 block"
-                />
-                <span className="text-[10px] font-medium text-neutral-500">
-                  {lang === "es" ? "Completadas" : "Completed"}
-                </span>
-              </div>
-            </div>
+        <button
+          type="button"
+          onClick={() => onNavigateTab("user_bans")}
+          className="zxz-card p-3.5 text-left hover:border-[#94A3B8] transition flex items-center justify-between cursor-pointer"
+        >
+          <div>
+            <span className="text-[11px] text-[#64748B] block">
+              {isEs ? "Clientes Registrados" : "Registered Clients"}
+            </span>
+            <span className="text-base font-mono font-bold text-[#0F172A]">
+              {kpis?.usersCount || 0}
+            </span>
+          </div>
+          <Users className="w-4 h-4 text-[#64748B]" />
+        </button>
+      </div>
+
+      {/* RECENT ORDERS TABLE (METALIC LIST STYLE + MOBILE CARDS) */}
+      <div className="zxz-card overflow-hidden">
+        <div className="p-4 sm:p-5 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-[#0F172A]">
+              {isEs ? "Actividad Reciente de Órdenes" : "Recent Orders Activity"}
+            </h2>
+            <p className="text-xs text-[#64748B]">
+              {isEs
+                ? "Últimos pedidos y cotizaciones registrados en plataforma"
+                : "Latest orders and quotations registered on the platform"}
+            </p>
           </div>
 
-          {/* Secondary Summary Card: Gross Services + Average Ticket */}
-          <div className="bg-white rounded-[28px] p-6 shadow-[0_2px_20px_rgba(0,0,0,0.03)] space-y-3">
-            <span className="text-xs font-bold text-neutral-500 uppercase tracking-wider block">
-              {lang === "es" ? "Desglose Operativo Adicional" : "Additional Operational Stats"}
-            </span>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="bg-[#F6F6F8] rounded-2xl p-3.5">
-                <span className="text-[10.5px] font-medium text-neutral-500 block">
-                  {lang === "es" ? "Ingreso Bruto Servicios" : "Gross Service Income"}
-                </span>
-                <AnimatedStatNumber
-                  value={convertVal(kpis.grossServiceIncomeCRC)}
-                  prefix={currencyPrefix}
-                  decimals={decimals}
-                  className="text-base font-extrabold text-[#141414] mt-1 block"
-                />
-              </div>
-              <div className="bg-[#F6F6F8] rounded-2xl p-3.5">
-                <span className="text-[10.5px] font-medium text-neutral-500 block">
-                  {lang === "es" ? "Ticket Promedio" : "Avg. Order Ticket"}
-                </span>
-                <AnimatedStatNumber
-                  value={convertVal(kpis.averageOrderValueCRC)}
-                  prefix={currencyPrefix}
-                  decimals={decimals}
-                  className="text-base font-extrabold text-[#141414] mt-1 block"
-                />
-              </div>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <div className="relative sm:w-60">
+              <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={activitySearch}
+                onChange={(e) => setActivitySearch(e.target.value)}
+                placeholder={isEs ? "Buscar orden o cliente..." : "Search order or client..."}
+                className="zxz-input !pl-9 !h-9 !text-xs"
+              />
             </div>
+
+            <BackdoorSelect
+              size="sm"
+              value={activityStatusFilter}
+              onChange={setActivityStatusFilter}
+              className="w-full sm:w-40"
+              options={[
+                { value: "ALL", label: isEs ? "Todos" : "All" },
+                { value: "ACTIVE", label: isEs ? "En Proceso" : "In Progress" },
+                { value: "COMPLETED", label: isEs ? "Completados" : "Completed" },
+                { value: "COTIZACION", label: isEs ? "Cotizaciones" : "Quotations" },
+              ]}
+            />
           </div>
         </div>
 
-        {/* Bottom-Right: Recent Activities Table (matches screenshot's Recent Activities) */}
-        <div className="lg:col-span-8 bg-white rounded-[28px] p-6 shadow-[0_2px_20px_rgba(0,0,0,0.03)]">
-          {/* Header with Search & Filter */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
-            <h3 className="text-base font-extrabold text-[#141414] tracking-tight">
-              {lang === "es" ? "Actividad Reciente y Órdenes" : "Recent Activities"}
-            </h3>
-
-            <div className="flex items-center gap-2.5">
-              {/* Search Pill */}
-              <div className="relative flex-1 sm:w-56">
-                <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={activitySearch}
-                  onChange={(e) => setActivitySearch(e.target.value)}
-                  placeholder={lang === "es" ? "Buscar orden o cliente..." : "Search"}
-                  className="w-full pl-9 pr-4 py-2 rounded-full bg-[#F6F6F8] text-xs font-medium text-[#141414] placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#141414]/10"
-                />
-              </div>
-
-              {/* Filter Select Pill */}
-              <div className="relative">
-                <select
-                  value={activityStatusFilter}
-                  onChange={(e) => setActivityStatusFilter(e.target.value)}
-                  className="appearance-none bg-[#F6F6F8] hover:bg-neutral-200/70 rounded-full pl-3.5 pr-8 py-2 text-xs font-semibold text-[#141414] focus:outline-none cursor-pointer"
-                >
-                  <option value="ALL">{lang === "es" ? "Filtro: Todas" : "Filter: All"}</option>
-                  <option value="IN_PROGRESS">
-                    {lang === "es" ? "En Progreso" : "In Progress"}
-                  </option>
-                  <option value="PROGRAM_SERVICE">
-                    {lang === "es" ? "Programar Servicio" : "Program Service"}
-                  </option>
-                  <option value="INSTALLING">
-                    {lang === "es" ? "Instalando Piezas" : "Installing"}
-                  </option>
-                  <option value="COMPLETED">
-                    {lang === "es" ? "Completadas" : "Completed"}
-                  </option>
-                </select>
-                <SlidersHorizontal className="w-3 h-3 text-neutral-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
-            </div>
+        {filteredRecentOrders.length === 0 ? (
+          <div className="p-8 text-center text-xs text-[#64748B]">
+            {isEs ? "Sin órdenes para mostrar." : "No orders to display."}
           </div>
+        ) : (
+          <>
+            {/* Phone View (< 640px) */}
+            <div className="sm:hidden divide-y divide-[#E2E8F0]">
+              {filteredRecentOrders.slice(0, 12).map((ord) => {
+                const badge = getOrderStatusMeta(ord.status, isEs);
+                return (
+                  <div
+                    key={ord.id}
+                    onClick={() => onNavigateTab("orders")}
+                    className="p-4 space-y-2 active:bg-[#F8FAFC]"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="font-mono font-bold text-xs text-[#0F172A]">
+                          #{ord.orderNumber}
+                        </span>
+                        <span className="block text-xs font-semibold text-[#0F172A]">
+                          {ord.customerName}
+                        </span>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badge.cls}`}
+                      >
+                        {badge.label}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[#64748B] truncate max-w-[190px]">
+                        {ord.firstItemTitle}
+                      </span>
+                      <span className="font-mono font-bold text-[#0F172A]">
+                        {fmtMoney(ord.totalGrossCRC)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
 
-          {/* Table */}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-[#F6F6F8] text-[11px] font-semibold text-neutral-500">
-                  <th className="py-3 pl-4 pr-2 rounded-l-2xl w-8">
-                    <span className="w-3.5 h-3.5 rounded border border-neutral-300 inline-block bg-white" />
-                  </th>
-                  <th className="py-3 px-3">{lang === "es" ? "Orden ID" : "Order ID"}</th>
-                  <th className="py-3 px-3">{lang === "es" ? "Actividad / Producto" : "Activity"}</th>
-                  <th className="py-3 px-3">{lang === "es" ? "Bruto / Ganancia" : "Price / Profit"}</th>
-                  <th className="py-3 px-3">{lang === "es" ? "Estado" : "Status"}</th>
-                  <th className="py-3 px-3">{lang === "es" ? "Fecha" : "Date"}</th>
-                  <th className="py-3 pl-2 pr-4 rounded-r-2xl text-right" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-100 text-xs">
-                {filteredActivities.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-10 text-center text-neutral-400">
-                      {lang === "es"
-                        ? "No se encontraron órdenes con este filtro."
-                        : "No activities match the current filter."}
-                    </td>
+            {/* Tablet & Desktop Table (>= 640px) */}
+            <div className="hidden sm:block overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase text-[#64748B]">
+                    <th className="py-3 px-4">#</th>
+                    <th className="py-3 px-4">{isEs ? "Cliente" : "Customer"}</th>
+                    <th className="py-3 px-4">{isEs ? "Artículo Principal" : "Primary Item"}</th>
+                    <th className="py-3 px-4">{isEs ? "Contacto" : "Contact"}</th>
+                    <th className="py-3 px-4 text-right">{isEs ? "Confirmado" : "Confirmed"}</th>
+                    <th className="py-3 px-4 text-right">{isEs ? "Ganancia" : "Profit"}</th>
+                    <th className="py-3 px-4">{isEs ? "Estado" : "Status"}</th>
+                    <th className="py-3 px-4 text-right">{isEs ? "Fecha" : "Date"}</th>
                   </tr>
-                ) : (
-                  filteredActivities.slice(0, 8).map((ord) => {
-                    const isCompleted =
-                      ord.status === "COMPLETED" || ord.status === "DELIVERED";
-                    const isCancelled =
-                      ord.status === "CANCELLED" || ord.status === "REJECTED";
-                    const dateFormatted = new Date(ord.createdAt).toLocaleString(
-                      lang === "es" ? "es-CR" : "en-US",
-                      {
-                        day: "2-digit",
-                        month: "short",
-                        year: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      }
-                    );
-
+                </thead>
+                <tbody className="divide-y divide-[#E2E8F0]">
+                  {filteredRecentOrders.slice(0, 14).map((ord) => {
+                    const badge = getOrderStatusMeta(ord.status, isEs);
+                    const initials = ord.customerName.slice(0, 2).toUpperCase();
                     return (
                       <tr
                         key={ord.id}
                         onClick={() => onNavigateTab("orders")}
-                        className="hover:bg-[#F9F9FB] transition cursor-pointer group"
+                        className="hover:bg-[#F8FAFC] transition cursor-pointer"
                       >
-                        <td className="py-3.5 pl-4 pr-2">
-                          <span className="w-3.5 h-3.5 rounded border border-neutral-300 inline-block bg-white group-hover:border-[#141414]" />
-                        </td>
-                        <td className="py-3.5 px-3 font-mono font-bold text-[#141414] whitespace-nowrap">
+                        <td className="py-3 px-4 font-mono font-bold text-[#0F172A] whitespace-nowrap">
                           #{ord.orderNumber}
                         </td>
-                        <td className="py-3.5 px-3">
+                        <td className="py-3 px-4">
                           <div className="flex items-center gap-2.5">
-                            <div
-                              className={`w-7 h-7 rounded-xl flex items-center justify-center text-white shrink-0 ${
-                                ord.serviceType?.includes("PICKUP")
-                                  ? "bg-[#F05526]"
-                                  : ord.serviceType?.includes("HOME")
-                                  ? "bg-amber-500"
-                                  : "bg-blue-600"
-                              }`}
-                            >
-                              {ord.serviceType?.includes("PICKUP") ? (
-                                <Truck className="w-3.5 h-3.5" />
-                              ) : (
-                                <Wrench className="w-3.5 h-3.5" />
-                              )}
+                            <div className="w-7 h-7 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] text-[#0F172A] font-bold text-[10px] flex items-center justify-center shrink-0">
+                              {initials}
                             </div>
-                            <div className="min-w-0">
-                              <p className="font-bold text-[#141414] truncate max-w-[210px]">
-                                {ord.firstItemTitle}
-                              </p>
-                              <p className="text-[10.5px] text-neutral-400 truncate">
-                                {ord.customerName} • {ord.itemsCount} u.
-                              </p>
-                            </div>
+                            <span className="font-semibold text-[#0F172A] truncate max-w-[160px]">
+                              {ord.customerName}
+                            </span>
                           </div>
                         </td>
-                        <td className="py-3.5 px-3 whitespace-nowrap">
-                          <p className="font-extrabold text-[#141414]">
-                            {currencyPrefix}
-                            {convertVal(ord.totalGrossCRC).toLocaleString("es-CR", {
-                              minimumFractionDigits: decimals,
-                              maximumFractionDigits: decimals,
-                            })}
-                          </p>
-                          <p className="text-[10px] font-bold text-emerald-600">
-                            +{currencyPrefix}
-                            {convertVal(ord.totalProfitCRC).toLocaleString("es-CR", {
-                              minimumFractionDigits: decimals,
-                              maximumFractionDigits: decimals,
-                            })}{" "}
-                            {lang === "es" ? "ganancia" : "profit"}
-                          </p>
+                        <td className="py-3 px-4 text-[#334155] max-w-[210px] truncate">
+                          {ord.firstItemTitle}
                         </td>
-                        <td className="py-3.5 px-3 whitespace-nowrap">
+                        <td className="py-3 px-4 text-[#64748B] font-mono text-[11px] max-w-[170px] truncate">
+                          {ord.customerPhone || ord.customerEmail || "—"}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-[#0F172A]">
+                          {fmtMoney(ord.totalGrossCRC)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-[#065F46]">
+                          {fmtMoney(ord.totalProfitCRC)}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
                           <span
-                            className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${
-                              isCompleted
-                                ? "text-emerald-600"
-                                : isCancelled
-                                ? "text-red-500"
-                                : "text-[#F05526]"
-                            }`}
+                            className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badge.cls}`}
                           >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full ${
-                                isCompleted
-                                  ? "bg-emerald-500"
-                                  : isCancelled
-                                  ? "bg-red-500"
-                                  : "bg-[#F05526]"
-                              }`}
-                            />
-                            <span>{ord.status.replace(/_/g, " ")}</span>
+                            {badge.label}
                           </span>
                         </td>
-                        <td className="py-3.5 px-3 text-[11px] text-neutral-500 whitespace-nowrap">
-                          {dateFormatted}
-                        </td>
-                        <td className="py-3.5 pl-2 pr-4 text-right">
-                          <MoreHorizontal className="w-4 h-4 text-neutral-400 inline-block group-hover:text-[#141414]" />
+                        <td className="py-3 px-4 text-right font-mono text-[11px] text-[#64748B] whitespace-nowrap">
+                          {new Date(ord.createdAt).toLocaleDateString(
+                            isEs ? "es-CR" : "en-US"
+                          )}
                         </td>
                       </tr>
                     );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

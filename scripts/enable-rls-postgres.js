@@ -17,28 +17,31 @@ async function main() {
   }
 
   const prisma = new PrismaClient();
+  const protectedTables = ["SupplierPriceDecrease", "OrderRealCostEntry"];
   try {
-    await prisma.$executeRawUnsafe(`
-      DO $$
-      BEGIN
-        IF EXISTS (
-          SELECT 1
-          FROM information_schema.tables
-          WHERE table_schema = 'public'
-            AND table_name = 'SupplierPriceDecrease'
-        ) THEN
-          EXECUTE 'ALTER TABLE "public"."SupplierPriceDecrease" ENABLE ROW LEVEL SECURITY';
-          IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-            EXECUTE 'REVOKE ALL ON TABLE "public"."SupplierPriceDecrease" FROM anon';
+    for (const tbl of protectedTables) {
+      await prisma.$executeRawUnsafe(`
+        DO $$
+        BEGIN
+          IF EXISTS (
+            SELECT 1
+            FROM information_schema.tables
+            WHERE table_schema = 'public'
+              AND table_name = '${tbl}'
+          ) THEN
+            EXECUTE 'ALTER TABLE "public"."${tbl}" ENABLE ROW LEVEL SECURITY';
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+              EXECUTE 'REVOKE ALL ON TABLE "public"."${tbl}" FROM anon';
+            END IF;
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+              EXECUTE 'REVOKE ALL ON TABLE "public"."${tbl}" FROM authenticated';
+            END IF;
           END IF;
-          IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-            EXECUTE 'REVOKE ALL ON TABLE "public"."SupplierPriceDecrease" FROM authenticated';
-          END IF;
-        END IF;
-      END
-      $$;
-    `);
-    console.log('[RLS] Verified RLS enabled on public."SupplierPriceDecrease".');
+        END
+        $$;
+      `);
+      console.log(`[RLS] Verified RLS enabled on public."${tbl}".`);
+    }
   } catch (err) {
     console.warn("[RLS] Warning while enforcing RLS:", err?.message || err);
   } finally {

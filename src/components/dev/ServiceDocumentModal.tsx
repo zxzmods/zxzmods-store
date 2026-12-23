@@ -119,6 +119,7 @@ export function ServiceDocumentModal({
   const [showEditDrawer, setShowEditDrawer] = useState<boolean>(false);
   const [savingDocData, setSavingDocData] = useState<boolean>(false);
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Synchronize category to the exact selected service document
   useEffect(() => {
@@ -330,6 +331,7 @@ export function ServiceDocumentModal({
     }
     setSavingDocData(true);
     setSaveSuccess(false);
+    setSaveError(null);
     try {
       const res = await fetch(`/api/sys/orders/${order.id}`, {
         method: "PATCH",
@@ -346,11 +348,11 @@ export function ServiceDocumentModal({
         }
         setTimeout(() => setSaveSuccess(false), 3500);
       } else {
-        alert(data.error || "Error al guardar información del documento");
+        setSaveError(data.error || "Error al guardar información del documento");
       }
     } catch (err: any) {
       console.error("Error saving service doc data:", err);
-      alert("Error de conexión al guardar");
+      setSaveError("Error de conexión al guardar");
     } finally {
       setSavingDocData(false);
     }
@@ -726,6 +728,11 @@ export function ServiceDocumentModal({
                 </p>
               </div>
               <div className="flex items-center gap-2">
+                {saveError && (
+                  <span className="text-xs font-bold text-[#991B1B] bg-[#FEF2F2] px-2 py-0.5 rounded-md border border-[#FECACA]">
+                    {saveError}
+                  </span>
+                )}
                 {saveSuccess && (
                   <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 flex items-center gap-1">
                     <Check className="w-3 h-3" />

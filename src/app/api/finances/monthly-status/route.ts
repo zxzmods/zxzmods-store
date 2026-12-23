@@ -4,7 +4,7 @@ import { requireStealthSession } from "@/lib/stealthAuth";
 import {
   calculateReverseVat,
   syncMonthlyClosure,
-  getDistributableCashHistory,
+  computeMultiMonthFinancialReport,
 } from "@/lib/monthlyFinance";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +12,8 @@ export const dynamic = "force-dynamic";
 type ExpenseType = "EXPENSE_LOGISTICS" | "EXPENSE_OPERATIONAL";
 
 /**
- * GET /api/finances/monthly-status?month=MM&year=YYYY
+ * GET /api/finances/monthly-status?months=2026-10,2026-11,2026-12
+ * (or legacy ?month=MM&year=YYYY)
  */
 export async function GET(request: Request) {
   const auth = await requireStealthSession("MASTER");
@@ -21,21 +22,41 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const now = new Date();
-    const month = parseInt(searchParams.get("month") || String(now.getMonth() + 1), 10);
-    const year = parseInt(searchParams.get("year") || String(now.getFullYear()), 10);
+    const monthsParam = searchParams.get("months");
 
-    if (isNaN(month) || month < 1 || month > 12 || isNaN(year) || year < 2020 || year > 2100) {
-      return NextResponse.json(
-        { error: "Invalid month or year query parameters" },
-        { status: 400 }
-      );
+    let requestedPairs: Array<{ month: number; year: number }> = [];
+    if (monthsParam && monthsParam.trim()) {
+      for (const token of monthsParam.split(",")) {
+        const [yStr, mStr] = token.trim().split("-");
+        const y = parseInt(yStr, 10);
+        const m = parseInt(mStr, 10);
+        if (!isNaN(y) && !isNaN(m) && m >= 1 && m <= 12 && y >= 2020 && y <= 2100) {
+          requestedPairs.push({ month: m, year: y });
+        }
+      }
     }
 
-    // Compute closure and full metrics for selected month without database write lock
-    const result = await syncMonthlyClosure(month, year, false);
+    if (requestedPairs.length === 0) {
+      const month = parseInt(searchParams.get("month") || String(now.getMonth() + 1), 10);
+      const year = parseInt(searchParams.get("year") || String(now.getFullYear()), 10);
+      if (isNaN(month) || month < 1 || month > 12 || isNaN(year) || year < 2020 || year > 2100) {
+        return NextResponse.json(
+          { error: "Invalid month or year query parameters" },
+          { status: 400 }
+        );
+      }
+      requestedPairs = [{ month, year }];
+    }
 
-    // Compute full 12-month distributable cash history for the line graph
-    const distributableCashHistory = await getDistributableCashHistory(year);
+    const historyYearParam = parseInt(
+      searchParams.get("year") || String(requestedPairs[requestedPairs.length - 1].year),
+      10
+    );
+
+    const result = await computeMultiMonthFinancialReport(requestedPairs, {
+      persistClosures: requestedPairs.length === 1,
+      historyYear: isNaN(historyYearParam) ? now.getFullYear() : historyYearParam,
+    });
 
     const currentDay = now.getDate();
     const isCloseTo15th = currentDay >= 10 && currentDay <= 17;
@@ -43,7 +64,11 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       success: true,
+      exchangeRate: result.exchangeRate,
       closure: result.closure,
+      taxComparator: result.taxComparator,
+      selectedMonthsBreakdown: result.selectedMonthsBreakdown,
+      shippingEntries: result.shippingEntries,
       metrics: {
         ...result.metrics,
         isCloseTo15th,
@@ -51,12 +76,15 @@ export async function GET(request: Request) {
       },
       transactions: result.expenseTransactions,
       ordersPartsBreakdown: result.ordersPartsBreakdown || [],
-      distributableCashHistory,
+      distributableCashHistory: result.distributableCashHistory,
       flowBreakdown: {
         totalIncomeSubtotal: result.metrics.totalSalesSubtotal,
         grossIncomeWithVat: result.metrics.grossIncomeWithVat,
         grossProfit: result.metrics.grossProfit,
         partsCostSubtotal: result.metrics.partsCostSubtotal,
+        realShippingGrossCRC: result.metrics.realShippingGrossCRC,
+        realShippingNetCRC: result.metrics.realShippingNetCRC,
+        shippingTaxInFavorCRC: result.metrics.shippingTaxInFavorCRC,
         manualExpensesSubtotal: result.metrics.manualExpensesSubtotal,
         cogsSubtotal: result.metrics.totalCogsSubtotal,
         netVatPayable: result.metrics.netIvaPayable,
@@ -136,7 +164,6 @@ export async function POST(request: Request) {
     const month = txDate.getUTCMonth() + 1;
     const year = txDate.getUTCFullYear();
     const syncResult = await syncMonthlyClosure(month, year);
-    const distributableCashHistory = await getDistributableCashHistory(year);
 
     return NextResponse.json({
       success: true,
@@ -144,7 +171,7 @@ export async function POST(request: Request) {
       closure: syncResult.closure,
       metrics: syncResult.metrics,
       transactions: syncResult.expenseTransactions,
-      distributableCashHistory,
+      distributableCashHistory: syncResult.distributableCashHistory,
     });
   } catch (err: unknown) {
     console.error("Error creating expense transaction:", err);
@@ -189,7 +216,6 @@ export async function DELETE(request: Request) {
     const month = existing.date.getUTCMonth() + 1;
     const year = existing.date.getUTCFullYear();
     const syncResult = await syncMonthlyClosure(month, year);
-    const distributableCashHistory = await getDistributableCashHistory(year);
 
     return NextResponse.json({
       success: true,
@@ -197,7 +223,7 @@ export async function DELETE(request: Request) {
       closure: syncResult.closure,
       metrics: syncResult.metrics,
       transactions: syncResult.expenseTransactions,
-      distributableCashHistory,
+      distributableCashHistory: syncResult.distributableCashHistory,
     });
   } catch (err: unknown) {
     console.error("Error deleting transaction:", err);

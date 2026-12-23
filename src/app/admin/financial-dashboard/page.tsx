@@ -3,11 +3,26 @@
 import React, { useState, useEffect, useCallback } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowLeft, Globe, DollarSign } from "lucide-react";
+import { IBM_Plex_Sans, IBM_Plex_Mono } from "next/font/google";
+import { ArrowLeft, Globe } from "lucide-react";
 import { useLanguage } from "@/context/LanguageContext";
 import { DevConsoleSkeleton } from "@/components/dev/DevConsoleSkeleton";
 import { DevConsoleLogin } from "@/components/dev/DevConsoleLogin";
 import { FinancialDashboardTab } from "@/components/dev/FinancialDashboardTab";
+
+const ibmSans = IBM_Plex_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-zxz-sans",
+  display: "swap",
+});
+
+const ibmMono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-zxz-mono",
+  display: "swap",
+});
 
 export default function AdminFinancialDashboardPage() {
   const { lang, setLang } = useLanguage();
@@ -24,8 +39,7 @@ export default function AdminFinancialDashboardPage() {
       } else {
         setUser(null);
       }
-    } catch (err) {
-      console.error("Failed to verify session:", err);
+    } catch {
       setUser(null);
     } finally {
       setLoading(false);
@@ -45,44 +59,37 @@ export default function AdminFinancialDashboardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F2F2F4] text-[#141414] p-4 sm:p-6 lg:p-8 flex flex-col gap-6 selection:bg-[#F05526] selection:text-white">
-      {/* Top Header */}
-      <header className="flex flex-wrap items-center justify-between gap-4">
+    <div
+      className={`${ibmSans.variable} ${ibmMono.variable} zxz-backdoor-root min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col`}
+    >
+      <header className="sticky top-0 z-30 h-14 px-4 sm:px-6 lg:px-8 bg-white border-b border-[#E2E8F0] flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <Link
-            href="/sys-control"
-            className="w-10 h-10 rounded-full bg-white shadow-xs border border-black/[0.04] flex items-center justify-center text-[#141414] hover:bg-[#141414] hover:text-white transition cursor-pointer"
-            title={lang === "es" ? "Volver a Control General" : "Back to Control Center"}
-          >
-            <ArrowLeft className="w-4 h-4" />
+          <Link href="/sys-control" className="zxz-btn-secondary !min-h-9 !px-3 !text-xs">
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{lang === "es" ? "Backdoor" : "Backdoor"}</span>
           </Link>
-
-          <Link href="/sys-control" className="flex items-center">
-            <Image
-              src="/images/logo.png"
-              alt="ZxZ Mods"
-              width={100}
-              height={26}
-              className="h-7 w-auto object-contain"
-              priority
-            />
-          </Link>
+          <Image
+            src="/images/logo.png"
+            alt="ZxZ Mods"
+            width={92}
+            height={26}
+            className="h-6 w-auto object-contain"
+            priority
+          />
         </div>
 
-        {/* Currency & Language Controls */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setCurrency((c) => (c === "CRC" ? "USD" : "CRC"))}
-            className="w-10 h-10 rounded-full bg-white shadow-xs border border-black/[0.04] flex items-center justify-center text-xs font-bold text-[#141414] hover:bg-[#141414] hover:text-white transition cursor-pointer"
+            className="zxz-btn-secondary !min-h-9 !px-3 !text-xs font-mono"
           >
-            {currency === "CRC" ? "₡" : "$"}
+            {currency === "CRC" ? "₡ CRC" : "$ USD"}
           </button>
-
           <button
             type="button"
             onClick={() => setLang(lang === "es" ? "en" : "es")}
-            className="w-10 h-10 rounded-full bg-white shadow-xs border border-black/[0.04] flex items-center justify-center gap-0.5 text-[11px] font-bold uppercase text-[#141414] hover:bg-[#141414] hover:text-white transition cursor-pointer"
+            className="zxz-btn-secondary !min-h-9 !px-3 !text-xs uppercase"
           >
             <Globe className="w-3.5 h-3.5" />
             <span>{lang}</span>
@@ -90,11 +97,11 @@ export default function AdminFinancialDashboardPage() {
         </div>
       </header>
 
-      {/* Main Dashboard */}
-      <main className="max-w-7xl mx-auto w-full">
+      <main className="p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
         <FinancialDashboardTab
           currency={currency}
           onToggleCurrency={() => setCurrency((c) => (c === "CRC" ? "USD" : "CRC"))}
+          currentUser={user}
         />
       </main>
     </div>

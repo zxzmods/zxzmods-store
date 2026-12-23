@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useLanguage } from "@/context/LanguageContext";
 import { formatCRC } from "@/lib/i18n";
+import { BackdoorConfirmDialog } from "./BackdoorDesignPrimitives";
 import {
   evaluateProductSearch,
   evaluateComboSearch,
@@ -6478,13 +6479,22 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
     }
   };
 
-  const handleToggleArchiveProduct = async (prod: Product) => {
+  const [pendingArchiveTarget, setPendingArchiveTarget] = useState<
+    { kind: "product"; item: Product } | { kind: "combo"; item: Combo } | null
+  >(null);
+  const [archivingConfirm, setArchivingConfirm] = useState(false);
+
+  const handleToggleArchiveProduct = async (prod: Product, skipConfirm = false) => {
+    if (!skipConfirm) {
+      setPendingArchiveTarget({ kind: "product", item: prod });
+      return;
+    }
     const isCurrentlyArchived = Boolean(prod.isArchived);
     const confirmPrompt = isCurrentlyArchived
       ? t.productUnarchiveConfirmPrompt
       : t.productArchiveConfirmPrompt;
 
-    if (!confirm(confirmPrompt)) return;
+    void confirmPrompt;
 
     try {
       const res = await fetch(`/api/sys/products/${prod.id}`, {
@@ -7158,13 +7168,17 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
     }
   };
 
-  const handleToggleArchiveCombo = async (combo: Combo) => {
+  const handleToggleArchiveCombo = async (combo: Combo, skipConfirm = false) => {
+    if (!skipConfirm) {
+      setPendingArchiveTarget({ kind: "combo", item: combo });
+      return;
+    }
     const isCurrentlyArchived = Boolean(combo.isArchived);
     const confirmPrompt = isCurrentlyArchived
       ? t.comboUnarchiveConfirmPrompt
       : t.comboArchiveConfirmPrompt;
 
-    if (!confirm(confirmPrompt)) return;
+    void confirmPrompt;
 
     try {
       const res = await fetch(`/api/sys/combos/${combo.id}`, {
@@ -7274,7 +7288,7 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
         });
 
         if (!result.success || !result.url) {
-          alert(result.error || (lang === "es" ? "Error al subir archivo" : "Upload failed"));
+          setFeedback({ type: "error", msg: result.error || (lang === "es" ? "Error al subir archivo" : "Upload failed") });
           return;
         }
 
@@ -7380,7 +7394,7 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
       const failedCount = results.filter((r) => !r.success || !r.url).length;
 
       if (successfulUrls.length === 0) {
-        alert(results[0]?.error || (lang === "es" ? "Error al subir archivo(s)" : "Upload failed"));
+        setFeedback({ type: "error", msg: results[0]?.error || (lang === "es" ? "Error al subir archivo(s)" : "Upload failed") });
         return;
       }
 
@@ -8156,6 +8170,54 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
   // -------------------------------------------------------------
   const renderGlobalModals = () => (
     <>
+      <BackdoorConfirmDialog
+        isOpen={Boolean(pendingArchiveTarget)}
+        onClose={() => setPendingArchiveTarget(null)}
+        onConfirm={async () => {
+          if (!pendingArchiveTarget) return;
+          setArchivingConfirm(true);
+          try {
+            if (pendingArchiveTarget.kind === "product") {
+              await handleToggleArchiveProduct(pendingArchiveTarget.item, true);
+            } else {
+              await handleToggleArchiveCombo(pendingArchiveTarget.item, true);
+            }
+          } finally {
+            setArchivingConfirm(false);
+            setPendingArchiveTarget(null);
+          }
+        }}
+        loading={archivingConfirm}
+        variant="primary"
+        title={
+          pendingArchiveTarget?.kind === "product"
+            ? pendingArchiveTarget.item.isArchived
+              ? lang === "es"
+                ? "Reactivar Producto"
+                : "Reactivate Product"
+              : lang === "es"
+              ? "Archivar Producto"
+              : "Archive Product"
+            : pendingArchiveTarget?.item.isArchived
+            ? lang === "es"
+              ? "Reactivar Combo"
+              : "Reactivate Combo"
+            : lang === "es"
+            ? "Archivar Combo"
+            : "Archive Combo"
+        }
+        description={
+          pendingArchiveTarget?.kind === "product"
+            ? pendingArchiveTarget.item.isArchived
+              ? t.productUnarchiveConfirmPrompt
+              : t.productArchiveConfirmPrompt
+            : pendingArchiveTarget?.item.isArchived
+            ? t.comboUnarchiveConfirmPrompt
+            : t.comboArchiveConfirmPrompt
+        }
+        confirmLabel={lang === "es" ? "Confirmar" : "Confirm"}
+        cancelLabel={lang === "es" ? "Cancelar" : "Cancel"}
+      />
       {/* ELIMINATE PRODUCT MODAL (STRICT MASTER PASSWORD CONFIRMATION) */}
       {eliminateModalProduct && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-150">

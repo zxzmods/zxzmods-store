@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { useLanguage } from "@/context/LanguageContext";
 import { formatCRC } from "@/lib/i18n";
+import { BackdoorConfirmDialog } from "./BackdoorDesignPrimitives";
 import {
   Calendar as CalendarIcon,
   Clock,
@@ -734,18 +735,23 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
   // -------------------------------------------------------------
   // ELIMINATE / DELETE APPOINTMENT ACTION
   // -------------------------------------------------------------
-  const handleDeleteAppointment = async (schedule: ServiceItem) => {
+  const [pendingDeleteSchedule, setPendingDeleteSchedule] = useState<ServiceItem | null>(null);
+  const [deletingSchedule, setDeletingSchedule] = useState(false);
+
+  const handleDeleteAppointment = (schedule: ServiceItem) => {
+    setPendingDeleteSchedule(schedule);
+  };
+
+  const handleConfirmDeleteAppointment = async () => {
+    if (!pendingDeleteSchedule) return;
+    const schedule = pendingDeleteSchedule;
     const isBlock =
       schedule.status === "BLOCKED" ||
       schedule.serviceType === "ruta_barrial" ||
       schedule.serviceType === "blocked_day" ||
       schedule.serviceType === "blocked_hours";
-    const promptMsg = isBlock
-      ? "¿Deseas desbloquear y eliminar este bloqueo de fecha?"
-      : t.backdoorEliminateAppointmentConfirm;
 
-    if (!window.confirm(promptMsg)) return;
-
+    setDeletingSchedule(true);
     setFeedback(null);
     try {
       const res = await fetch(`/api/sys/services?id=${schedule.id}`, {
@@ -768,6 +774,9 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
       }
     } catch {
       setFeedback({ type: "error", msg: "Error de red al eliminar la cita" });
+    } finally {
+      setDeletingSchedule(false);
+      setPendingDeleteSchedule(null);
     }
   };
 
@@ -3510,14 +3519,14 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
                 {/* Pickup Gasoline Cost Details */}
                 {(selectedSchedule.serviceType === "pickup" || (selectedSchedule.distanceKm || 0) > 0) && (
                   <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-1.5 text-amber-800 font-semibold text-[11px]">
-                      <Fuel className="w-3.5 h-3.5 text-[#F05526]" />
+                    <div className="flex items-center gap-1.5 text-[#92400E] font-semibold text-[11px]">
+                      <Fuel className="w-3.5 h-3.5 text-[#92400E]" />
                       <span>Costo de Gasolina Retiro (₡500/km):</span>
                       <span className="font-mono text-slate-500">
                         ({selectedSchedule.distanceKm || 0} km)
                       </span>
                     </div>
-                    <span className="font-mono font-bold text-[#D93412] bg-amber-50 px-2.5 py-0.5 rounded-lg border border-amber-200 text-xs shadow-2xs">
+                    <span className="font-mono tabular-nums font-bold text-[#92400E] bg-[#FFFBEB] px-2.5 py-0.5 rounded-lg border border-[#FDE68A] text-xs">
                       ₡{Math.round((selectedSchedule.distanceKm || 0) * 500).toLocaleString()}
                     </span>
                   </div>
@@ -4273,6 +4282,39 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
           </div>
         </div>
       )}
+
+      <BackdoorConfirmDialog
+        isOpen={Boolean(pendingDeleteSchedule)}
+        onClose={() => setPendingDeleteSchedule(null)}
+        onConfirm={handleConfirmDeleteAppointment}
+        loading={deletingSchedule}
+        title={
+          pendingDeleteSchedule &&
+          (pendingDeleteSchedule.status === "BLOCKED" ||
+            pendingDeleteSchedule.serviceType === "ruta_barrial" ||
+            pendingDeleteSchedule.serviceType === "blocked_day" ||
+            pendingDeleteSchedule.serviceType === "blocked_hours")
+            ? lang === "es"
+              ? "Eliminar Bloqueo de Fecha"
+              : "Remove Date Block"
+            : lang === "es"
+            ? "Eliminar Cita de Agenda"
+            : "Delete Service Appointment"
+        }
+        description={
+          pendingDeleteSchedule &&
+          (pendingDeleteSchedule.status === "BLOCKED" ||
+            pendingDeleteSchedule.serviceType === "ruta_barrial" ||
+            pendingDeleteSchedule.serviceType === "blocked_day" ||
+            pendingDeleteSchedule.serviceType === "blocked_hours")
+            ? lang === "es"
+              ? "¿Deseas desbloquear y eliminar este bloqueo de fecha del calendario?"
+              : "Do you want to unblock and remove this date block from the calendar?"
+            : t.backdoorEliminateAppointmentConfirm
+        }
+        confirmLabel={lang === "es" ? "Sí, Eliminar" : "Yes, Delete"}
+        cancelLabel={lang === "es" ? "Cancelar" : "Cancel"}
+      />
     </div>
   );
 }

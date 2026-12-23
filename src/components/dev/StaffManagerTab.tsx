@@ -12,6 +12,10 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
+import {
+  BackdoorModal,
+  BackdoorConfirmDialog,
+} from "./BackdoorDesignPrimitives";
 
 interface StaffProfile {
   id: string;
@@ -27,6 +31,8 @@ interface StaffProfile {
 
 export function StaffManagerTab() {
   const { lang } = useLanguage();
+  const isEs = lang === "es";
+
   const [staffList, setStaffList] = useState<StaffProfile[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -41,7 +47,17 @@ export function StaffManagerTab() {
   const [resetPasswordVal, setResetPasswordVal] = useState("");
   const [resetting, setResetting] = useState(false);
 
-  const [feedback, setFeedback] = useState<{ type: "success" | "error"; msg: string } | null>(null);
+  // Custom Confirm Dialog State (Zero window.confirm)
+  const [confirmAction, setConfirmAction] = useState<{
+    type: "TOGGLE_ACTIVE" | "TOGGLE_MASTER";
+    staff: StaffProfile;
+    nextValue: boolean;
+  } | null>(null);
+  const [confirmLoading, setConfirmLoading] = useState(false);
+
+  const [feedback, setFeedback] = useState<{ type: "success" | "error"; msg: string } | null>(
+    null
+  );
 
   const fetchStaff = useCallback(async () => {
     setLoading(true);
@@ -76,7 +92,7 @@ export function StaffManagerTab() {
         body: JSON.stringify({
           email: newEmail,
           password: newPassword,
-          displayName: newDisplayName || "Personal Técnico",
+          displayName: newDisplayName || (isEs ? "Personal Técnico" : "Technical Staff"),
           role: "STAFF",
           hasMasterPermissions: newHasMasterPerms,
         }),
@@ -92,89 +108,118 @@ export function StaffManagerTab() {
         fetchStaff();
         setFeedback({
           type: "success",
-          msg: `Perfil para ${data.staff.email} creado correctamente con ${
-            newHasMasterPerms ? "PERMISOS DE MASTER" : "permisos estándar"
-          }.`,
+          msg: isEs
+            ? `Perfil para ${data.staff.email} creado correctamente con ${
+                newHasMasterPerms ? "PERMISOS DE MASTER" : "permisos estándar"
+              }.`
+            : `Profile for ${data.staff.email} created with ${
+                newHasMasterPerms ? "MASTER PERMISSIONS" : "standard permissions"
+              }.`,
         });
       } else {
-        setFeedback({ type: "error", msg: data.message || data.error || "Error al crear staff." });
+        setFeedback({
+          type: "error",
+          msg:
+            data.message ||
+            data.error ||
+            (isEs ? "Error al crear cuenta de personal." : "Failed to create staff profile."),
+        });
       }
     } catch (err) {
       console.error("Create staff error:", err);
-      setFeedback({ type: "error", msg: "Error al crear staff." });
+      setFeedback({
+        type: "error",
+        msg: isEs ? "Error de red al crear staff." : "Network error while creating staff.",
+      });
     } finally {
       setCreating(false);
     }
   };
 
-  const handleToggleActive = async (staff: StaffProfile) => {
-    const newStatus = !staff.isActive;
-    const confirmMsg = newStatus
-      ? `¿Reactivar acceso para ${staff.email}?`
-      : `¿Suspender acceso para ${staff.email}?`;
-
-    if (!confirm(confirmMsg)) return;
+  const handleExecuteConfirmAction = async () => {
+    if (!confirmAction) return;
+    setConfirmLoading(true);
+    setFeedback(null);
 
     try {
-      const res = await fetch(`/api/sys/staff/${staff.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isActive: newStatus }),
-      });
-
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setStaffList((prev) =>
-          prev.map((s) => (s.id === staff.id ? { ...s, isActive: newStatus } : s))
-        );
-        setFeedback({
-          type: "success",
-          msg: `Acceso para ${staff.email} ${newStatus ? "ACTIVADO" : "SUSPENDIDO"}.`,
+      if (confirmAction.type === "TOGGLE_ACTIVE") {
+        const res = await fetch(`/api/sys/staff/${confirmAction.staff.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ isActive: confirmAction.nextValue }),
         });
-      }
-    } catch (err) {
-      console.error("Toggle error:", err);
-    }
-  };
-
-  const handleToggleMasterPerms = async (staff: StaffProfile) => {
-    let perms: any = {};
-    try {
-      if (staff.permissionsJson) perms = JSON.parse(staff.permissionsJson);
-    } catch {}
-    const currentlyHasMaster = Boolean(perms.hasMasterPermissions || perms.isMaster);
-    const nextVal = !currentlyHasMaster;
-
-    const confirmMsg = nextVal
-      ? `¿Otorgar permisos de Master a ${staff.email}?\n(Tendrá acceso completo al backdoor excepto a la gestión de personal).`
-      : `¿Revocar permisos de Master a ${staff.email}? Volverá a iniciar en el pipeline de pedidos.`;
-
-    if (!confirm(confirmMsg)) return;
-
-    try {
-      const res = await fetch(`/api/sys/staff/${staff.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ hasMasterPermissions: nextVal }),
-      });
-
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setStaffList((prev) =>
-          prev.map((s) =>
-            s.id === staff.id ? { ...s, permissionsJson: data.staff.permissionsJson } : s
-          )
-        );
-        setFeedback({
-          type: "success",
-          msg: `Permisos de Master ${nextVal ? "OTORGADOS" : "REVOCADOS"} para ${staff.email}.`,
-        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          setStaffList((prev) =>
+            prev.map((s) =>
+              s.id === confirmAction.staff.id
+                ? { ...s, isActive: confirmAction.nextValue }
+                : s
+            )
+          );
+          setFeedback({
+            type: "success",
+            msg: isEs
+              ? `Acceso para ${confirmAction.staff.email} ${
+                  confirmAction.nextValue ? "ACTIVADO" : "SUSPENDIDO"
+                }.`
+              : `Access for ${confirmAction.staff.email} ${
+                  confirmAction.nextValue ? "ACTIVATED" : "SUSPENDED"
+                }.`,
+          });
+        } else {
+          setFeedback({
+            type: "error",
+            msg:
+              data.error ||
+              (isEs ? "Error al cambiar estado de acceso." : "Failed to update status."),
+          });
+        }
       } else {
-        alert(data.error || "Error al actualizar permisos");
+        const res = await fetch(`/api/sys/staff/${confirmAction.staff.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ hasMasterPermissions: confirmAction.nextValue }),
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          setStaffList((prev) =>
+            prev.map((s) =>
+              s.id === confirmAction.staff.id
+                ? { ...s, permissionsJson: data.staff.permissionsJson }
+                : s
+            )
+          );
+          setFeedback({
+            type: "success",
+            msg: isEs
+              ? `Permisos de Master ${
+                  confirmAction.nextValue ? "OTORGADOS" : "REVOCADOS"
+                } para ${confirmAction.staff.email}.`
+              : `Master permissions ${
+                  confirmAction.nextValue ? "GRANTED" : "REVOKED"
+                } for ${confirmAction.staff.email}.`,
+          });
+        } else {
+          setFeedback({
+            type: "error",
+            msg:
+              data.error ||
+              (isEs ? "Error al actualizar permisos." : "Failed to update permissions."),
+          });
+        }
       }
     } catch (err) {
-      console.error("Toggle master perms error:", err);
-      alert("Error de red al actualizar permisos");
+      console.error("Staff action error:", err);
+      setFeedback({
+        type: "error",
+        msg: isEs
+          ? "Error de conexión al actualizar perfil."
+          : "Network error while updating profile.",
+      });
+    } finally {
+      setConfirmLoading(false);
+      setConfirmAction(null);
     }
   };
 
@@ -194,332 +239,575 @@ export function StaffManagerTab() {
 
       const data = await res.json();
       if (res.ok && data.success) {
+        const targetEmail = resetStaff.email;
         setResetStaff(null);
         setResetPasswordVal("");
         setFeedback({
           type: "success",
-          msg: `Contraseña actualizada para ${resetStaff.email}.`,
+          msg: isEs
+            ? `Contraseña actualizada para ${targetEmail}.`
+            : `Password updated for ${targetEmail}.`,
+        });
+      } else {
+        setFeedback({
+          type: "error",
+          msg:
+            data.error ||
+            (isEs ? "Error al actualizar contraseña." : "Failed to update password."),
         });
       }
     } catch (err) {
       console.error("Reset error:", err);
+      setFeedback({
+        type: "error",
+        msg: isEs ? "Error de red al cambiar contraseña." : "Network error resetting password.",
+      });
     } finally {
       setResetting(false);
     }
   };
 
+  if (loading) {
+    return (
+      <div className="space-y-4">
+        <div className="zxz-card p-5 flex items-center justify-between gap-4">
+          <div className="space-y-2">
+            <div className="zxz-skeleton h-5 w-64" />
+            <div className="zxz-skeleton h-3.5 w-80 max-w-full" />
+          </div>
+          <div className="zxz-skeleton h-10 w-40 rounded-xl" />
+        </div>
+        <div className="zxz-card p-5 space-y-3">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="zxz-skeleton h-14 w-full rounded-xl" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {feedback && (
         <div
-          className={`p-3 rounded-lg text-xs flex items-center gap-2 ${
+          className={`p-3.5 rounded-xl text-xs flex items-center gap-2.5 border ${
             feedback.type === "success"
-              ? "bg-emerald-50 border border-emerald-200 text-emerald-800"
-              : "bg-red-50 border border-red-200 text-red-800"
+              ? "bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]"
+              : "bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]"
           }`}
         >
           {feedback.type === "success" ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
           ) : (
-            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+            <AlertCircle className="w-4 h-4 shrink-0" />
           )}
-          <span>{feedback.msg}</span>
+          <span className="font-medium">{feedback.msg}</span>
         </div>
       )}
 
-      {/* Top Banner */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="space-y-0.5">
-          <span className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
-            <Users className="w-4 h-4 text-slate-700" />
-            Cuentas de Personal y Permisos de Master
-          </span>
-          <p className="text-xs text-slate-500">
-            Administra credenciales y otorga permisos de Master a otros perfiles (acceso total excepto esta sección de Personal).
+      {/* Header Card */}
+      <div className="zxz-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="text-lg sm:text-xl font-bold text-[#0F172A] flex items-center gap-2">
+            <Users className="w-5 h-5 text-[#C02030]" />
+            <span>
+              {isEs
+                ? "Personal y Permisos Corporativos"
+                : "Staff & Corporate Permissions"}
+            </span>
+          </h1>
+          <p className="text-xs text-[#64748B]">
+            {isEs
+              ? "Administra credenciales de acceso y delega permisos de Master (acceso completo salvo gestión de personal)."
+              : "Manage staff credentials and delegate Master permissions (full access except staff management)."}
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => setIsModalOpen(true)}
-          className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold py-2 px-3.5 rounded-lg flex items-center gap-1.5 transition shadow-sm cursor-pointer"
+          className="zxz-btn-primary w-full sm:w-auto shrink-0"
         >
-          <UserPlus className="w-3.5 h-3.5" />
-          <span>Nuevo Usuario Staff</span>
+          <UserPlus className="w-4 h-4" />
+          <span>{isEs ? "Nuevo Usuario Staff" : "New Staff User"}</span>
         </button>
       </div>
 
-      {/* Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
-            <tr>
-              <th className="p-3">Usuario / Nombre</th>
-              <th className="p-3">Rol Base</th>
-              <th className="p-3">Nivel de Acceso Master</th>
-              <th className="p-3">Estado</th>
-              <th className="p-3">Último Acceso</th>
-              <th className="p-3 text-right">Acciones</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {staffList.map((member) => {
-              const isRootMaster = member.role === "MASTER";
-              let perms: any = {};
-              try {
-                if (member.permissionsJson) perms = JSON.parse(member.permissionsJson);
-              } catch {}
-              const hasMasterPerms = isRootMaster || Boolean(perms.hasMasterPermissions || perms.isMaster);
+      {/* Desktop Table */}
+      <div className="hidden md:block zxz-card overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#64748B] uppercase text-[11px] font-semibold">
+              <tr>
+                <th className="px-4 py-3.5">{isEs ? "Usuario / Nombre" : "User / Name"}</th>
+                <th className="px-4 py-3.5">{isEs ? "Rol Base" : "Base Role"}</th>
+                <th className="px-4 py-3.5">{isEs ? "Nivel de Acceso" : "Access Level"}</th>
+                <th className="px-4 py-3.5">{isEs ? "Estado" : "Status"}</th>
+                <th className="px-4 py-3.5">{isEs ? "Último Acceso" : "Last Login"}</th>
+                <th className="px-4 py-3.5 text-right">{isEs ? "Acciones" : "Actions"}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E2E8F0]">
+              {staffList.map((member) => {
+                const isRootMaster = member.role === "MASTER";
+                let perms: Record<string, boolean> = {};
+                try {
+                  if (member.permissionsJson) perms = JSON.parse(member.permissionsJson);
+                } catch {}
+                const hasMasterPerms =
+                  isRootMaster || Boolean(perms.hasMasterPermissions || perms.isMaster);
 
-              return (
-                <tr key={member.id} className="hover:bg-slate-50/60 transition">
-                  <td className="p-3">
-                    <span className="font-bold text-slate-900 block">{member.email}</span>
-                    <span className="text-slate-500 text-[11px]">{member.displayName || "Personal"}</span>
-                  </td>
-
-                  <td className="p-3">
-                    <span
-                      className={`text-[10px] font-semibold px-2 py-0.5 rounded border ${
-                        isRootMaster
-                          ? "bg-red-50 text-red-700 border-red-200"
-                          : "bg-blue-50 text-blue-700 border-blue-200"
-                      }`}
-                    >
-                      {member.role}
-                    </span>
-                  </td>
-
-                  {/* Master Permissions Column */}
-                  <td className="p-3">
-                    {isRootMaster ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full bg-red-100 text-red-800 border border-red-200">
-                        <ShieldAlert className="w-3 h-3 text-red-600" />
-                        <span>Root Master (Total)</span>
+                return (
+                  <tr key={member.id} className="hover:bg-[#F8FAFC] transition">
+                    <td className="px-4 py-3.5">
+                      <span className="font-bold text-[#0F172A] block">{member.email}</span>
+                      <span className="text-[#64748B] text-[11px]">
+                        {member.displayName || (isEs ? "Personal" : "Staff")}
                       </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleToggleMasterPerms(member)}
-                        className={`inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-full border transition cursor-pointer ${
-                          hasMasterPerms
-                            ? "bg-[#FFF0EB] text-[#F05526] border-[#F05526]/30 hover:bg-[#FFE2D6]"
-                            : "bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200"
-                        }`}
-                        title={
-                          hasMasterPerms
-                            ? "Click para revocar permisos Master"
-                            : "Click para otorgar permisos Master a este perfil"
-                        }
-                      >
-                        {hasMasterPerms ? (
-                          <>
-                            <ShieldCheck className="w-3 h-3 text-[#F05526]" />
-                            <span>✓ Permisos Master</span>
-                          </>
-                        ) : (
-                          <>
-                            <span className="text-slate-400">+</span>
-                            <span>Estándar (Asignar Master)</span>
-                          </>
-                        )}
-                      </button>
-                    )}
-                  </td>
+                    </td>
 
-                  <td className="p-3">
-                    <span
-                      className={`text-[10px] font-semibold flex items-center gap-1 ${
-                        member.isActive ? "text-emerald-700" : "text-red-600"
-                      }`}
-                    >
+                    <td className="px-4 py-3.5">
                       <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          member.isActive ? "bg-emerald-500" : "bg-red-500"
+                        className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-md border ${
+                          isRootMaster
+                            ? "bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]"
+                            : "bg-[#EFF6FF] text-[#1E40AF] border-[#BFDBFE]"
                         }`}
-                      />
-                      {member.isActive ? "Activo" : "Suspendido"}
-                    </span>
-                  </td>
-
-                  <td className="p-3 text-slate-500 text-[11px]">
-                    {member.lastLoginAt ? new Date(member.lastLoginAt).toLocaleString() : "Sin inicios de sesión"}
-                  </td>
-
-                  <td className="p-3 text-right">
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setResetStaff(member)}
-                        className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
-                        title="Cambiar contraseña"
                       >
-                        <KeyRound className="w-3.5 h-3.5" />
-                      </button>
+                        {member.role}
+                      </span>
+                    </td>
 
-                      {!isRootMaster && (
+                    <td className="px-4 py-3.5">
+                      {isRootMaster ? (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA]">
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          <span>Root Master</span>
+                        </span>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => handleToggleActive(member)}
-                          className={`p-1.5 rounded transition cursor-pointer ${
-                            member.isActive
-                              ? "text-red-600 hover:bg-red-50"
-                              : "text-emerald-600 hover:bg-emerald-50"
+                          onClick={() =>
+                            setConfirmAction({
+                              type: "TOGGLE_MASTER",
+                              staff: member,
+                              nextValue: !hasMasterPerms,
+                            })
+                          }
+                          className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+                            hasMasterPerms
+                              ? "bg-[#0F172A] text-white border-[#0F172A] hover:bg-[#1E293B]"
+                              : "bg-[#F8FAFC] text-[#334155] border-[#CBD5E1] hover:bg-[#F1F5F9]"
                           }`}
-                          title={member.isActive ? "Suspender acceso" : "Activar acceso"}
                         >
-                          <Power className="w-3.5 h-3.5" />
+                          {hasMasterPerms ? (
+                            <>
+                              <ShieldCheck className="w-3.5 h-3.5 text-[#38BDF8]" />
+                              <span>{isEs ? "Permisos Master" : "Master Access"}</span>
+                            </>
+                          ) : (
+                            <span>
+                              {isEs ? "+ Asignar Master" : "+ Grant Master"}
+                            </span>
+                          )}
                         </button>
                       )}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                    </td>
+
+                    <td className="px-4 py-3.5">
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                          member.isActive
+                            ? "bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]"
+                            : "bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]"
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            member.isActive ? "bg-[#059669]" : "bg-[#991B1B]"
+                          }`}
+                        />
+                        {member.isActive
+                          ? isEs
+                            ? "Activo"
+                            : "Active"
+                          : isEs
+                          ? "Suspendido"
+                          : "Suspended"}
+                      </span>
+                    </td>
+
+                    <td className="px-4 py-3.5 text-[#64748B] font-mono tabular-nums text-[11px]">
+                      {member.lastLoginAt
+                        ? new Date(member.lastLoginAt).toLocaleString()
+                        : isEs
+                        ? "Sin registros"
+                        : "Never"}
+                    </td>
+
+                    <td className="px-4 py-3.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setResetStaff(member)}
+                          className="w-8 h-8 rounded-lg border border-[#E2E8F0] hover:bg-[#F1F5F9] text-[#334155] flex items-center justify-center transition cursor-pointer"
+                          title={isEs ? "Cambiar contraseña" : "Reset password"}
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                        </button>
+
+                        {!isRootMaster && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmAction({
+                                type: "TOGGLE_ACTIVE",
+                                staff: member,
+                                nextValue: !member.isActive,
+                              })
+                            }
+                            className={`w-8 h-8 rounded-lg border flex items-center justify-center transition cursor-pointer ${
+                              member.isActive
+                                ? "border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-red-100"
+                                : "border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46] hover:bg-emerald-100"
+                            }`}
+                            title={
+                              member.isActive
+                                ? isEs
+                                  ? "Suspender acceso"
+                                  : "Suspend access"
+                                : isEs
+                                ? "Activar acceso"
+                                : "Activate access"
+                            }
+                          >
+                            <Power className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
 
-      {/* Modal: New Staff */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-              <span className="text-sm font-bold text-slate-900">Crear Usuario Staff</span>
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(false)}
-                className="text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                ✕
-              </button>
+      {/* Mobile Cards (< 768px) */}
+      <div className="md:hidden space-y-3">
+        {staffList.map((member) => {
+          const isRootMaster = member.role === "MASTER";
+          let perms: Record<string, boolean> = {};
+          try {
+            if (member.permissionsJson) perms = JSON.parse(member.permissionsJson);
+          } catch {}
+          const hasMasterPerms =
+            isRootMaster || Boolean(perms.hasMasterPermissions || perms.isMaster);
+
+          return (
+            <div key={member.id} className="zxz-card p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="font-bold text-sm text-[#0F172A] block truncate">
+                    {member.email}
+                  </span>
+                  <span className="text-xs text-[#64748B] block truncate">
+                    {member.displayName || (isEs ? "Personal" : "Staff")}
+                  </span>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
+                    member.isActive
+                      ? "bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]"
+                      : "bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]"
+                  }`}
+                >
+                  {member.isActive
+                    ? isEs
+                      ? "Activo"
+                      : "Active"
+                    : isEs
+                    ? "Suspendido"
+                    : "Suspended"}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E2E8F0]">
+                {isRootMaster ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA]">
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span>Root Master</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmAction({
+                        type: "TOGGLE_MASTER",
+                        staff: member,
+                        nextValue: !hasMasterPerms,
+                      })
+                    }
+                    className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border transition cursor-pointer ${
+                      hasMasterPerms
+                        ? "bg-[#0F172A] text-white border-[#0F172A]"
+                        : "bg-[#F8FAFC] text-[#334155] border-[#CBD5E1]"
+                    }`}
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>
+                      {hasMasterPerms
+                        ? isEs
+                          ? "Permisos Master"
+                          : "Master Access"
+                        : isEs
+                        ? "+ Asignar Master"
+                        : "+ Grant Master"}
+                    </span>
+                  </button>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setResetStaff(member)}
+                    className="zxz-btn-secondary !min-h-[36px] !px-3 !py-1.5 !text-xs"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>{isEs ? "Clave" : "Key"}</span>
+                  </button>
+
+                  {!isRootMaster && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmAction({
+                          type: "TOGGLE_ACTIVE",
+                          staff: member,
+                          nextValue: !member.isActive,
+                        })
+                      }
+                      className={`min-h-[36px] px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                        member.isActive
+                          ? "border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]"
+                          : "border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]"
+                      }`}
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
+          );
+        })}
+      </div>
 
-            <form onSubmit={handleCreateStaff} className="space-y-3 text-xs">
-              <div>
-                <label className="text-[11px] text-slate-600 block mb-1">Correo de acceso:</label>
-                <input
-                  type="email"
-                  required
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  placeholder="tecnico@zxzmods.com"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-slate-900 focus:outline-none focus:border-slate-900 focus:bg-white"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11px] text-slate-600 block mb-1">Nombre completo:</label>
-                <input
-                  type="text"
-                  value={newDisplayName}
-                  onChange={(e) => setNewDisplayName(e.target.value)}
-                  placeholder="Nombre del técnico"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-slate-900 focus:outline-none focus:border-slate-900 focus:bg-white"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11px] text-slate-600 block mb-1">Contraseña (Mín. 8 caracteres):</label>
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="••••••••••••"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-slate-900 focus:outline-none focus:border-slate-900 focus:bg-white"
-                />
-              </div>
-
-              {/* Master Permissions Checkbox */}
-              <div className="p-3 rounded-xl bg-orange-50/70 border border-orange-200/80 space-y-1">
-                <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-900 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={newHasMasterPerms}
-                    onChange={(e) => setNewHasMasterPerms(e.target.checked)}
-                    className="w-4 h-4 text-[#F05526] rounded border-slate-300 focus:ring-[#F05526]"
-                  />
-                  <span>Otorgar Permisos de Master</span>
-                </label>
-                <p className="text-[10px] text-slate-600 pl-6 leading-relaxed">
-                  Tendrá acceso a los paneles avanzados (finanzas, gráficas, catálogo, portadas) excepto la administración de personal.
-                </p>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-3.5 py-2 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={creating}
-                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg shadow-sm disabled:opacity-50 cursor-pointer"
-                >
-                  {creating ? "Creando..." : "Crear Staff"}
-                </button>
-              </div>
-            </form>
+      {/* Modal: Create New Staff */}
+      <BackdoorModal
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        title={isEs ? "Crear Usuario Staff" : "Create Staff User"}
+        subtitle={
+          isEs
+            ? "Registra un nuevo perfil técnico o administrativo para el Backdoor."
+            : "Register a new technical or administrative profile for the Backdoor."
+        }
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(false)}
+              className="zxz-btn-secondary w-full sm:w-auto"
+            >
+              {isEs ? "Cancelar" : "Cancel"}
+            </button>
+            <button
+              type="submit"
+              form="zxz-create-staff-form"
+              disabled={creating}
+              className="zxz-btn-primary w-full sm:w-auto"
+            >
+              {creating
+                ? isEs
+                  ? "Creando..."
+                  : "Creating..."
+                : isEs
+                ? "Crear Usuario"
+                : "Create User"}
+            </button>
+          </>
+        }
+      >
+        <form id="zxz-create-staff-form" onSubmit={handleCreateStaff} className="space-y-4">
+          <div>
+            <label className="zxz-label">
+              {isEs ? "Correo electrónico de acceso" : "Login Email"}
+            </label>
+            <input
+              type="email"
+              required
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+              placeholder="tecnico@zxzmods.com"
+              className="zxz-input"
+            />
           </div>
-        </div>
-      )}
+
+          <div>
+            <label className="zxz-label">
+              {isEs ? "Nombre completo" : "Full Name"}
+            </label>
+            <input
+              type="text"
+              value={newDisplayName}
+              onChange={(e) => setNewDisplayName(e.target.value)}
+              placeholder={isEs ? "Nombre del integrante" : "Team member name"}
+              className="zxz-input"
+            />
+          </div>
+
+          <div>
+            <label className="zxz-label">
+              {isEs
+                ? "Contraseña temporal (Mín. 8 caracteres)"
+                : "Temporary Password (Min. 8 chars)"}
+            </label>
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="••••••••••••"
+              className="zxz-input"
+            />
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-1">
+            <label className="flex items-center gap-2.5 cursor-pointer font-semibold text-[#0F172A] text-xs">
+              <input
+                type="checkbox"
+                checked={newHasMasterPerms}
+                onChange={(e) => setNewHasMasterPerms(e.target.checked)}
+                className="w-4 h-4 accent-[#C02030] rounded border-[#CBD5E1]"
+              />
+              <span>
+                {isEs ? "Otorgar Permisos de Master" : "Grant Master Permissions"}
+              </span>
+            </label>
+            <p className="text-[11px] text-[#64748B] pl-6 leading-relaxed">
+              {isEs
+                ? "Tendrá acceso a finanzas, gráficas, catálogo y configuración general (excepto administración de personal)."
+                : "Grants access to finances, graphs, catalog, and system settings (except staff management)."}
+            </p>
+          </div>
+        </form>
+      </BackdoorModal>
 
       {/* Modal: Reset Password */}
-      {resetStaff && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-              <span className="text-sm font-bold text-slate-900">
-                Cambiar Contraseña: {resetStaff.email}
-              </span>
-              <button
-                type="button"
-                onClick={() => setResetStaff(null)}
-                className="text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleResetPassword} className="space-y-3 text-xs">
-              <div>
-                <label className="text-[11px] text-slate-600 block mb-1">Nueva Contraseña (Mín. 8 caracteres):</label>
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={resetPasswordVal}
-                  onChange={(e) => setResetPasswordVal(e.target.value)}
-                  placeholder="••••••••••••"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-slate-900 focus:outline-none focus:border-slate-900 focus:bg-white"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setResetStaff(null)}
-                  className="px-3.5 py-2 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={resetting}
-                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg shadow-sm disabled:opacity-50 cursor-pointer"
-                >
-                  {resetting ? "Actualizando..." : "Actualizar"}
-                </button>
-              </div>
-            </form>
+      <BackdoorModal
+        isOpen={Boolean(resetStaff)}
+        onClose={() => setResetStaff(null)}
+        title={isEs ? "Actualizar Contraseña" : "Update Password"}
+        subtitle={resetStaff?.email}
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setResetStaff(null)}
+              className="zxz-btn-secondary w-full sm:w-auto"
+            >
+              {isEs ? "Cancelar" : "Cancel"}
+            </button>
+            <button
+              type="submit"
+              form="zxz-reset-staff-pwd-form"
+              disabled={resetting}
+              className="zxz-btn-primary w-full sm:w-auto"
+            >
+              {resetting
+                ? isEs
+                  ? "Actualizando..."
+                  : "Updating..."
+                : isEs
+                ? "Guardar Contraseña"
+                : "Save Password"}
+            </button>
+          </>
+        }
+      >
+        <form id="zxz-reset-staff-pwd-form" onSubmit={handleResetPassword} className="space-y-4">
+          <div>
+            <label className="zxz-label">
+              {isEs
+                ? "Nueva Contraseña (Mín. 8 caracteres)"
+                : "New Password (Min. 8 chars)"}
+            </label>
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={resetPasswordVal}
+              onChange={(e) => setResetPasswordVal(e.target.value)}
+              placeholder="••••••••••••"
+              className="zxz-input"
+            />
           </div>
-        </div>
-      )}
+        </form>
+      </BackdoorModal>
+
+      {/* Custom Confirm Dialog for Toggle Active / Master Perms */}
+      <BackdoorConfirmDialog
+        isOpen={Boolean(confirmAction)}
+        onClose={() => setConfirmAction(null)}
+        onConfirm={handleExecuteConfirmAction}
+        loading={confirmLoading}
+        variant={
+          confirmAction?.type === "TOGGLE_ACTIVE" && !confirmAction.nextValue
+            ? "danger"
+            : "primary"
+        }
+        title={
+          confirmAction?.type === "TOGGLE_ACTIVE"
+            ? confirmAction.nextValue
+              ? isEs
+                ? "Reactivar Cuenta Staff"
+                : "Reactivate Staff Account"
+              : isEs
+              ? "Suspender Cuenta Staff"
+              : "Suspend Staff Account"
+            : confirmAction?.nextValue
+            ? isEs
+              ? "Otorgar Permisos Master"
+              : "Grant Master Permissions"
+            : isEs
+            ? "Revocar Permisos Master"
+            : "Revoke Master Permissions"
+        }
+        description={
+          confirmAction?.type === "TOGGLE_ACTIVE"
+            ? isEs
+              ? `¿Confirmas ${
+                  confirmAction.nextValue ? "reactivar" : "suspender"
+                } el acceso al Backdoor para ${confirmAction.staff.email}?`
+              : `Confirm ${
+                  confirmAction.nextValue ? "reactivating" : "suspending"
+                } Backdoor access for ${confirmAction?.staff.email}?`
+            : confirmAction?.nextValue
+            ? isEs
+              ? `¿Otorgar permisos de Master a ${confirmAction?.staff.email}? Tendrá acceso completo al Backdoor excepto a la sección de Personal.`
+              : `Grant Master permissions to ${confirmAction?.staff.email}? They will have full Backdoor access except Staff Management.`
+            : isEs
+            ? `¿Revocar permisos de Master a ${confirmAction?.staff.email}? Su perfil volverá a permisos estándar de operaciones.`
+            : `Revoke Master permissions from ${confirmAction?.staff.email}? Their profile will return to standard operations access.`
+        }
+        confirmLabel={isEs ? "Confirmar" : "Confirm"}
+        cancelLabel={isEs ? "Cancelar" : "Cancel"}
+      />
     </div>
   );
 }
