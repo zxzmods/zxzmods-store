@@ -84,6 +84,7 @@ import {
   CreditCard,
   Share2,
   Link2,
+  MoreHorizontal,
 } from "lucide-react";
 
 import { 
@@ -328,6 +329,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [filtersDrawerOpen, setFiltersDrawerOpen] = useState(false);
+  const [actionDrawerOrderId, setActionDrawerOrderId] = useState<string | null>(null);
 
   // Confirmation Modal state
   const [confirmModal, setConfirmModal] = useState<{
@@ -7186,247 +7188,75 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                     </span>
                   </div>
 
-                  {/* Conditional Action Buttons */}
-                  <div className="flex items-center gap-2">
-                    {/* COTIZACION: Attach payment proof to advance directly to PAYMENT_CONFIRMATION */}
-                    {isCotizacion && (
-                      <label
-                        className="cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition shadow-xs"
-                        title={lang === "es" ? "Adjuntar comprobante recibido por WhatsApp y avanzar a Confirmación de Pago" : "Attach payment receipt received via WhatsApp and advance to Payment Confirmation"}
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>{uploadingProof ? (lang === "es" ? "Subiendo..." : "Uploading...") : t.orderAttachProofStaffBtn}</span>
-                        <input
-                          type="file"
-                          accept="image/*,application/pdf"
-                          disabled={uploadingProof}
-                          className="hidden"
-                          onChange={(e) => handleStaffUploadProof(e, order, "paymentProofUrl")}
-                        />
-                      </label>
-                    )}
-
-                    {/* PAYMENT_CONFIRMATION: Inspect proof, attach/replace if needed, and approve payment */}
-                    {order.status === "PAYMENT_CONFIRMATION" && (
-                      <div className="flex items-center gap-2">
-                        {order.paymentProofUrl ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => setPreviewPaymentProofOrder(order)}
-                              className="bg-slate-900 hover:bg-black text-white text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition shadow-xs"
-                              title={t.orderPaymentProofOpenFull}
-                            >
-                              <Eye className="w-3.5 h-3.5 text-blue-400" />
-                              <span>{lang === "es" ? "Ver Comprobante" : "View Proof"}</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={updating}
-                              onClick={() => handleOpenConfirm(order, "NEED_TO_GET_ORDER")}
-                              className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition shadow-xs"
-                              title={lang === "es" ? "Aprobar pago verificado y avanzar orden a Repuestos Requeridos" : "Approve verified payment and advance order"}
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>{t.orderApprovePaymentStaffBtn}</span>
-                            </button>
-                          </>
-                        ) : (
-                          <label
-                            className="cursor-pointer bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition shadow-xs"
-                            title={lang === "es" ? "Adjuntar comprobante de pago recibido para esta orden" : "Attach payment proof"}
-                          >
-                            <Upload className="w-3.5 h-3.5" />
-                            <span>{uploadingProof ? (lang === "es" ? "Subiendo..." : "Uploading...") : t.orderAttachProofStaffBtn}</span>
-                            <input
-                              type="file"
-                              accept="image/*,application/pdf"
-                              disabled={uploadingProof}
-                              className="hidden"
-                              onChange={(e) => handleStaffUploadProof(e, order, "paymentProofUrl")}
-                            />
-                          </label>
-                        )}
-                      </div>
-                    )}
-
-                    {/* BACKDOOR-ONLY QUICK HACIENDA TOGGLE */}
-                    {String(order.status || "").toUpperCase() !== "CANCELLED" && (() => {
-                      const isHac = isOrderRegisteredWithHacienda(order);
-                      return (
-                        <button
-                          type="button"
-                          onClick={async (e) => {
-                            e.stopPropagation();
-                            try {
-                              const res = await fetch(`/api/sys/orders/${order.id}`, {
-                                method: "PATCH",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({ haciendaRegistered: !isHac }),
-                              });
-                              const d = await res.json();
-                              if (res.ok && d?.success && d.order) {
-                                setOrders((prev) =>
-                                  prev.map((o) => (o.id === order.id ? { ...o, ...d.order } : o))
-                                );
-                              }
-                            } catch {}
-                          }}
-                          className={`text-[11px] font-bold px-2.5 py-2 rounded-xl border flex items-center gap-1 transition shadow-2xs cursor-pointer ${
-                            isHac
-                              ? "bg-blue-50 hover:bg-blue-100 text-[#1E3A8A] border-blue-200"
-                              : "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200"
-                          }`}
-                          title={
-                            isHac
-                              ? lang === "es"
-                                ? "Declarada en Hacienda (clic para excluir)"
-                                : "Registered with Hacienda (click to exclude)"
-                              : lang === "es"
-                              ? "Sin Hacienda — IVA a ganancia, ₡0 Renta (clic para registrar)"
-                              : "Excluded from Hacienda — VAT to profit, ₡0 Renta (click to register)"
-                          }
-                        >
-                          <span>{isHac ? "Hacienda: Sí" : "Hacienda: No"}</span>
-                        </button>
-                      );
-                    })()}
-
-                    {/* PRE-PURCHASE / PROFORMA RECEIPT QUICK BUTTON (COTIZACION and all active states) */}
-                    {String(order.status || "").toUpperCase() !== "CANCELLED" && (
-                      <a
-                        href={`/pedidos/${order.id}/comprobante?type=PROFORMA&lang=${lang}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="bg-white hover:bg-blue-50 text-[#1E3A8A] border border-blue-200 text-xs font-bold px-2.5 py-2 rounded-xl flex items-center gap-1 transition shadow-2xs"
-                        title={t.orderProformaReceipt}
-                      >
-                        <FileText className="w-3.5 h-3.5 text-[#1E3A8A]" />
-                        <span className="hidden sm:inline">{lang === "es" ? "Proforma" : "Proforma"}</span>
-                      </a>
-                    )}
-
-                    {/* EDIT BUTTON: If COTIZACION -> Edit Quote; Else -> Manage Order */}
+                  {/* Streamlined Card Actions: ONLY Edit/Overview, Advance State & Options Drawer */}
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+                    {/* 1. Edit / Overview */}
                     {isCotizacion ? (
                       <button
                         type="button"
                         onClick={() => handleOpenEditQuote(order)}
-                        className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition shadow-xs"
-                        title="Editar cotización completa"
+                        className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition shadow-xs cursor-pointer"
+                        title={lang === "es" ? "Editar cotización completa" : "Edit quotation"}
                       >
-                        <Edit2 className="w-3.5 h-3.5" />
-                        <span>Editar</span>
+                        <Edit2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>{lang === "es" ? "Editar" : "Edit"}</span>
                       </button>
                     ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenManageOrder(order)}
-                          className="bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition shadow-xs"
-                          title="Gestionar pedido, transporte y mensajes"
-                        >
-                          <Sliders className="w-3.5 h-3.5" />
-                          <span>Gestionar</span>
-                        </button>
-                        {isOrderAtOrPastProgramService(order.status) && (
-                          <button
-                            type="button"
-                            onClick={() => setServiceDocsModalOrder(order)}
-                            className="bg-amber-400 hover:bg-amber-300 text-amber-950 border border-amber-500/40 text-xs font-bold px-2.5 py-2 rounded-xl flex items-center gap-1 transition shadow-xs"
-                            title={order.serviceDocumentsJson && order.serviceDocumentsJson !== "{}" ? "Ver / Editar documentos de servicio" : "Crear documentos de servicio"}
-                          >
-                            <FileText className="w-3.5 h-3.5 text-amber-950" />
-                            <span className="hidden sm:inline">Docs</span>
-                          </button>
-                        )}
-                      </>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenManageOrder(order)}
+                        className="bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition shadow-xs cursor-pointer"
+                        title={lang === "es" ? "Gestionar pedido, transporte y mensajes" : "Manage order overview"}
+                      >
+                        <Sliders className="w-3.5 h-3.5 shrink-0" />
+                        <span>{lang === "es" ? "Gestionar" : "Overview"}</span>
+                      </button>
                     )}
 
-                    {/* Next Stage Button / Confirm Service Button */}
+                    {/* 2. Advance State */}
                     {order.status === "CONFIRM_SERVICE_PAYMENT" ? (
                       <button
                         type="button"
                         disabled={confirmingServicePayment}
                         onClick={() => handleConfirmServicePayment(order)}
-                        className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition shadow-xs animate-pulse disabled:opacity-50"
+                        className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition shadow-xs disabled:opacity-50 cursor-pointer"
                         title={lang === "es" ? "Confirmar Pago de Servicio y Avanzar" : "Confirm Service Payment & Advance"}
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                         <span>{lang === "es" ? "Confirmar Servicio" : "Confirm Service"}</span>
+                      </button>
+                    ) : order.status === "PAYMENT_CONFIRMATION" && order.paymentProofUrl ? (
+                      <button
+                        type="button"
+                        disabled={updating}
+                        onClick={() => handleOpenConfirm(order, "NEED_TO_GET_ORDER")}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition shadow-xs cursor-pointer"
+                        title={lang === "es" ? "Aprobar pago verificado y avanzar orden" : "Approve verified payment & advance"}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t.orderApprovePaymentStaffBtn}</span>
                       </button>
                     ) : nextStageId ? (
                       <button
                         type="button"
                         onClick={() => handleOpenConfirm(order, nextStageId)}
-                        className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition shadow-xs"
-                        title={`Avanzar a ${getStageLabel(nextStageId)}`}
+                        className="zxz-btn-primary !min-h-[34px] !px-3 !py-1.5 !text-xs"
+                        title={`${lang === "es" ? "Avanzar a" : "Advance to"} ${getStageLabel(nextStageId)}`}
                       >
-                        <span>Avanzar</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
+                        <span>{lang === "es" ? "Avanzar" : "Advance"}</span>
+                        <ChevronRight className="w-3.5 h-3.5 shrink-0" />
                       </button>
                     ) : null}
 
-                    {/* Quick Return Delivery 50% for READY_FOR_PICKUP */}
-                    {order.status === "READY_FOR_PICKUP" && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReturnDeliveryOrder(order);
-                          setReturnAddress(order.shippingAddress || "");
-                          setReturnCostCRC("5000");
-                          setReturnNotes("");
-                        }}
-                        className="bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition"
-                        title={t.orderConfigureReturnDelivery}
-                      >
-                        <Truck className="w-3.5 h-3.5 text-purple-600" />
-                        <span>Retorno 50%</span>
-                      </button>
-                    )}
-
-                    {/* Quick Payment Rejection for PAYMENT_CONFIRMATION */}
-                    {order.status === "PAYMENT_CONFIRMATION" && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRejectPaymentType("ORDER");
-                          setRejectModalOrder(order);
-                          setRejectionReason("");
-                          setRejectError(null);
-                        }}
-                        className="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold px-2.5 py-2 rounded-xl flex items-center gap-1 transition"
-                        title={t.orderRejectPaymentBtn}
-                      >
-                        <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                        <span>Rechazar</span>
-                      </button>
-                    )}
-
-                    {/* Stage Selector Dropdown (Predetermined Stages only) */}
-                    <select
-                      value={order.status}
-                      onChange={(e) => {
-                        if (e.target.value !== order.status) {
-                          handleOpenConfirm(order, e.target.value);
-                        }
-                      }}
-                      className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-slate-900"
-                    >
-                      {getPredeterminedStagesForOrder(order).map((st) => (
-                        <option key={st.id} value={st.id}>
-                          {lang === "es" ? st.labelEs : st.labelEn}
-                        </option>
-                      ))}
-                    </select>
-
-                    {/* DELETE ORDER BUTTON (User Requirement) */}
+                    {/* 3. All Other Options Drawer Trigger */}
                     <button
                       type="button"
-                      onClick={() => handleOpenDeleteModal(order)}
-                      className="p-2 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 transition"
-                      title={t.orderDeleteBtn}
+                      onClick={() => setActionDrawerOrderId(order.id)}
+                      className="zxz-btn-secondary !min-h-[34px] !px-3 !py-1.5 !text-xs"
+                      title={lang === "es" ? "Más opciones del pedido" : "More order options"}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <MoreHorizontal className="w-4 h-4 shrink-0" />
+                      <span>{lang === "es" ? "Opciones" : "Options"}</span>
                     </button>
                   </div>
                 </div>
@@ -7435,6 +7265,226 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
           })}
         </div>
       )}
+
+      {/* Order Actions Slide-Over Drawer (All Secondary Actions per Order) */}
+      {(() => {
+        const drawerOrder = actionDrawerOrderId
+          ? orders.find((o) => o.id === actionDrawerOrderId) || null
+          : null;
+        const drawerIsCotizacion = drawerOrder?.status === "COTIZACION";
+        const drawerIsHac = drawerOrder ? isOrderRegisteredWithHacienda(drawerOrder) : false;
+
+        return (
+          <BackdoorDrawer
+            isOpen={Boolean(drawerOrder)}
+            onClose={() => setActionDrawerOrderId(null)}
+            side="right"
+            widthClass="w-full max-w-md"
+            eyebrow={lang === "es" ? "Acciones del Pedido" : "Order Actions"}
+            title={drawerOrder ? `#${drawerOrder.orderNumber}` : ""}
+            subtitle={
+              drawerOrder
+                ? `${drawerOrder.customerName || drawerOrder.user?.displayName || (lang === "es" ? "Cliente" : "Customer")} • ${formatCRC(drawerOrder.totalCRC)}`
+                : undefined
+            }
+          >
+            {drawerOrder && (
+              <div className="p-5 space-y-5">
+                {/* Payment & Proof Actions */}
+                {(drawerIsCotizacion || drawerOrder.status === "PAYMENT_CONFIRMATION" || drawerOrder.paymentProofUrl) && (
+                  <div className="space-y-2.5">
+                    <label className="zxz-label">
+                      {lang === "es" ? "Comprobantes y Pagos" : "Payment & Receipts"}
+                    </label>
+
+                    {(drawerIsCotizacion || (drawerOrder.status === "PAYMENT_CONFIRMATION" && !drawerOrder.paymentProofUrl)) && (
+                      <label className="cursor-pointer w-full min-h-[42px] bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl flex items-center justify-center gap-2 transition shadow-xs">
+                        <Upload className="w-4 h-4 shrink-0" />
+                        <span>
+                          {uploadingProof
+                            ? lang === "es"
+                              ? "Subiendo..."
+                              : "Uploading..."
+                            : t.orderAttachProofStaffBtn}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*,application/pdf"
+                          disabled={uploadingProof}
+                          className="hidden"
+                          onChange={(e) => handleStaffUploadProof(e, drawerOrder, "paymentProofUrl")}
+                        />
+                      </label>
+                    )}
+
+                    {drawerOrder.paymentProofUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionDrawerOrderId(null);
+                          setPreviewPaymentProofOrder(drawerOrder);
+                        }}
+                        className="zxz-btn-obsidian w-full"
+                      >
+                        <Eye className="w-4 h-4 text-sky-400 shrink-0" />
+                        <span>{lang === "es" ? "Ver Comprobante Adjunto" : "View Attached Proof"}</span>
+                      </button>
+                    )}
+
+                    {drawerOrder.status === "PAYMENT_CONFIRMATION" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionDrawerOrderId(null);
+                          setRejectPaymentType("ORDER");
+                          setRejectModalOrder(drawerOrder);
+                          setRejectionReason("");
+                          setRejectError(null);
+                        }}
+                        className="w-full min-h-[40px] bg-[#FEF2F2] hover:bg-red-100 text-[#991B1B] border border-[#FECACA] text-xs font-bold px-4 py-2 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer"
+                      >
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        <span>{t.orderRejectPaymentBtn || (lang === "es" ? "Rechazar Pago" : "Reject Payment")}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Fiscal & Documents */}
+                {String(drawerOrder.status || "").toUpperCase() !== "CANCELLED" && (
+                  <div className="space-y-2.5 pt-4 border-t border-[#E2E8F0]">
+                    <label className="zxz-label">
+                      {lang === "es" ? "Hacienda y Documentos" : "Tax & Documents"}
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const res = await fetch(`/api/sys/orders/${drawerOrder.id}`, {
+                            method: "PATCH",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ haciendaRegistered: !drawerIsHac }),
+                          });
+                          const d = await res.json();
+                          if (res.ok && d?.success && d.order) {
+                            setOrders((prev) =>
+                              prev.map((o) => (o.id === drawerOrder.id ? { ...o, ...d.order } : o))
+                            );
+                          }
+                        } catch {}
+                      }}
+                      className={`w-full min-h-[42px] text-xs font-bold px-4 py-2.5 rounded-xl border flex items-center justify-between gap-2 transition cursor-pointer ${
+                        drawerIsHac
+                          ? "bg-[#EFF6FF] hover:bg-blue-100 text-[#1E40AF] border-[#BFDBFE]"
+                          : "bg-[#ECFDF5] hover:bg-emerald-100 text-[#065F46] border-[#A7F3D0]"
+                      }`}
+                    >
+                      <span>{lang === "es" ? "Registro en Hacienda" : "Hacienda Registration"}</span>
+                      <span className="font-mono font-bold">
+                        {drawerIsHac
+                          ? lang === "es"
+                            ? "Hacienda: Sí"
+                            : "Hacienda: Yes"
+                          : "Hacienda: No"}
+                      </span>
+                    </button>
+
+                    <a
+                      href={`/pedidos/${drawerOrder.id}/comprobante?type=PROFORMA&lang=${lang}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="zxz-btn-secondary w-full"
+                    >
+                      <FileText className="w-4 h-4 text-[#1E40AF] shrink-0" />
+                      <span>{t.orderProformaReceipt || (lang === "es" ? "Ver / Descargar Proforma" : "View / Download Proforma")}</span>
+                      <ExternalLink className="w-3.5 h-3.5 ml-auto text-[#94A3B8]" />
+                    </a>
+
+                    {!drawerIsCotizacion && isOrderAtOrPastProgramService(drawerOrder.status) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionDrawerOrderId(null);
+                          setServiceDocsModalOrder(drawerOrder);
+                        }}
+                        className="w-full min-h-[40px] bg-[#FFFBEB] hover:bg-amber-100 text-[#92400E] border border-[#FDE68A] text-xs font-bold px-4 py-2 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer"
+                      >
+                        <FileText className="w-4 h-4 shrink-0" />
+                        <span>
+                          {drawerOrder.serviceDocumentsJson && drawerOrder.serviceDocumentsJson !== "{}"
+                            ? lang === "es"
+                              ? "Ver / Editar Documentos de Servicio"
+                              : "View / Edit Service Documents"
+                            : lang === "es"
+                            ? "Crear Documentos de Servicio"
+                            : "Create Service Documents"}
+                        </span>
+                      </button>
+                    )}
+
+                    {drawerOrder.status === "READY_FOR_PICKUP" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionDrawerOrderId(null);
+                          setReturnDeliveryOrder(drawerOrder);
+                          setReturnAddress(drawerOrder.shippingAddress || "");
+                          setReturnCostCRC("5000");
+                          setReturnNotes("");
+                        }}
+                        className="w-full min-h-[40px] bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 text-xs font-bold px-4 py-2 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer"
+                      >
+                        <Truck className="w-4 h-4 shrink-0" />
+                        <span>{lang === "es" ? "Configurar Retorno 50%" : "Configure 50% Return Delivery"}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Manual Stage Jump */}
+                <div className="space-y-2 pt-4 border-t border-[#E2E8F0]">
+                  <label className="zxz-label">
+                    {lang === "es" ? "Cambiar Etapa Manualmente" : "Change Stage Manually"}
+                  </label>
+                  <select
+                    value={drawerOrder.status}
+                    onChange={(e) => {
+                      if (e.target.value !== drawerOrder.status) {
+                        const target = e.target.value;
+                        setActionDrawerOrderId(null);
+                        handleOpenConfirm(drawerOrder, target);
+                      }
+                    }}
+                    className="zxz-input !text-xs font-semibold"
+                  >
+                    {getPredeterminedStagesForOrder(drawerOrder).map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {lang === "es" ? st.labelEs : st.labelEn}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Danger Zone */}
+                <div className="pt-4 border-t border-[#E2E8F0]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionDrawerOrderId(null);
+                      handleOpenDeleteModal(drawerOrder);
+                    }}
+                    className="w-full min-h-[40px] bg-[#FEF2F2] hover:bg-red-100 text-[#991B1B] border border-[#FECACA] text-xs font-bold px-4 py-2 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4 shrink-0" />
+                    <span>{t.orderDeleteBtn || (lang === "es" ? "Eliminar Orden" : "Delete Order")}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </BackdoorDrawer>
+        );
+      })()}
 
       {/* Mandatory Status Confirmation Modal */}
       {confirmModal && (
