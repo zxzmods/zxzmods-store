@@ -40,10 +40,33 @@ export interface ResolvedLastPaymentSummary {
   finalBalanceCRC: number;
 }
 
+export interface OrderDisassemblyItemLine {
+  sku: string;
+  nameEs: string;
+  nameEn: string;
+  quantity: number;
+  isCombo: boolean;
+  saleTotalCRC: number;
+  piecesCostCRC: number;
+  piecesCostUSD: number;
+  shippingCostCRC: number;
+  shippingCostUSD: number;
+  installValueCRC: number;
+  installLabourCostCRC: number;
+  installExtraPartsCostCRC: number;
+  estimatedProfitCRC: number;
+  marginPercent: number;
+}
+
 export interface OrderFullDisassembly {
   haciendaRegistered: boolean;
   hasExplicitHaciendaFlag: boolean;
+  installationFullProfit: boolean;
+  hasExplicitInstallProfitFlag: boolean;
   grossClientTotalCRC: number;
+  grossClientTotalUSD: number;
+  netRevenueWithoutIvaCRC: number;
+  discountCRC: number;
   piecesCostCRC: number;
   piecesCostUSD: number;
   shippingCostCRC: number;
@@ -52,17 +75,49 @@ export interface OrderFullDisassembly {
   installationPriceCRC: number;
   extraPayableInstallationCRC: number;
   includedInstallationValueCRC: number;
+  installLabourCostTotalCRC: number;
+  installExtraPartsCostTotalCRC: number;
+  effectiveInstallLabourDeductedCRC: number;
+  effectiveInstallExtraPartsCostCRC: number;
   estimatedInstallMinutes: number;
   estimatedInstallHours: number;
   formattedHoursEs: string;
   formattedHoursEn: string;
+  totalDirectCostsCRC: number;
   includedIvaCRC: number;
   ivaPayableCRC: number;
   baseProfitCRC: number;
   effectiveProfitCRC: number;
+  effectiveProfitUSD: number;
   rentaProvisionCRC: number;
   netCashAfterTaxCRC: number;
+  netCashAfterTaxUSD: number;
+  // Profit Origin Breakdown (sums cleanly to effectiveProfitCRC)
+  productProfitContributionCRC: number;
+  installationProfitContributionCRC: number;
+  transportProfitContributionCRC: number;
+  taxSavedProfitCRC: number;
+  profitMarginPercent: number;
+  netMarginPercent: number;
+  installHourlyRateCRC: number;
+  sellRateUsed: number;
   isCustomPartsCost: boolean;
+  itemBreakdown: OrderDisassemblyItemLine[];
+}
+
+/**
+ * Determines whether an order counts installation as 100% owner profit (default: true)
+ * or deducts the registered workshop worker labour cost (`false`).
+ */
+export function isOrderInstallationFullProfit(order: {
+  serviceDocumentsJson?: string | Record<string, any> | null;
+} | null | undefined): boolean {
+  if (!order) return true;
+  const docs = parseOrderDocs(order);
+  if (typeof docs?.installationFullProfit === "boolean") {
+    return docs.installationFullProfit;
+  }
+  return true;
 }
 
 /**
@@ -470,10 +525,24 @@ export function resolveEffectiveLastPaymentAmounts(
   };
 }
 
+function sumInstallExtraPartsCRC(entity: any): number {
+  if (!entity) return 0;
+  let arr: any[] = [];
+  if (Array.isArray(entity.installExtraParts)) {
+    arr = entity.installExtraParts;
+  } else if (typeof entity.installExtraPartsJson === "string" && entity.installExtraPartsJson.trim()) {
+    try {
+      const parsed = JSON.parse(entity.installExtraPartsJson);
+      if (Array.isArray(parsed)) arr = parsed;
+    } catch {}
+  }
+  return arr.reduce((sum, part) => sum + Math.max(0, Number(part?.priceCRC) || 0), 0);
+}
+
 /**
  * Computes the complete internal staff-only price disassembly for an order:
- * Pieces cost (P_price), Shipping cost (S_price), Installation price & hours,
- * Profit, IVA (13%), and Renta (30%) based on Hacienda registration status.
+ * Pieces cost (P_price), Shipping cost (S_price), Installation price, labour & extra parts,
+ * Profit origin breakdown, per-item profit lines, IVA (13%), and Renta (30%).
  */
 export function computeOrderFullDisassembly(
   order: any,
@@ -486,6 +555,7 @@ export function computeOrderFullDisassembly(
     discountCRC?: number;
     customPartsCostCRC?: number | null;
     haciendaRegistered?: boolean;
+    installationFullProfit?: boolean;
   }
 ): OrderFullDisassembly {
   const safeRate = Number.isFinite(sellRate) && sellRate > 300 ? sellRate : 455.21;
@@ -496,6 +566,12 @@ export function computeOrderFullDisassembly(
       ? overrides.haciendaRegistered
       : isOrderRegisteredWithHacienda(order);
 
+  const hasExplicitInstallProfitFlag = typeof docs?.installationFullProfit === "boolean";
+  const installationFullProfit =
+    overrides?.installationFullProfit !== undefined
+      ? overrides.installationFullProfit
+      : isOrderInstallationFullProfit(order);
+
   const prodMap = new Map<string, any>();
   for (const p of catalogProducts || []) {
     const kId = normalizeLookupKey(p?.id);
@@ -504,6 +580,14 @@ export function computeOrderFullDisassembly(
     if (kId) prodMap.set(kId, p);
     if (kSku) prodMap.set(kSku, p);
     if (kSlug) prodMap.set(kSlug, p);
+  }
+
+  const comboMap = new Map<string, any>();
+  for (const c of catalogCombos || []) {
+    const kId = normalizeLookupKey(c?.id);
+    const kSlug = normalizeLookupKey(c?.slug);
+    if (kId) comboMap.set(kId, c);
+    if (kSlug) comboMap.set(kSlug, c);
   }
 
   let itemsList: any[] = [];
@@ -531,46 +615,170 @@ export function computeOrderFullDisassembly(
   let piecesCostUSD = 0;
   let shippingCostCRC = 0;
   let shippingCostUSD = 0;
-  let catalogProfitCRC = 0;
+  let installLabourCostTotalCRC = 0;
+  let installExtraPartsCostTotalCRC = 0;
+  const itemBreakdown: OrderDisassemblyItemLine[] = [];
 
   for (const it of itemsList) {
     const qty = Math.max(1, Number(it?.quantity) || 1);
     const rawId = normalizeLookupKey(String(it?.id || "").split("__")[0]);
-    const matched =
-      (rawId ? prodMap.get(rawId) : undefined) ||
-      (it?.sku ? prodMap.get(normalizeLookupKey(it.sku)) : undefined) ||
-      (it?.slug ? prodMap.get(normalizeLookupKey(it.slug)) : undefined);
-    const unitSaleCRC = Number(it?.priceCRC ?? it?.unitPriceCRC ?? matched?.priceCRC ?? 0);
+    const skuKey = normalizeLookupKey(it?.sku);
+    const slugKey = normalizeLookupKey(it?.slug);
 
-    if (matched) {
-      const live = computeProductLivePricing(matched, safeRate);
-      const pCRC = Math.max(0, Math.round(live.livePPriceCRC));
-      const sCRC = Math.max(0, Math.round(live.liveSPriceCRC));
-      piecesCostCRC += pCRC * qty;
-      piecesCostUSD += live.pPriceUSD * qty;
-      shippingCostCRC += sCRC * qty;
-      shippingCostUSD += live.sPriceUSD * qty;
+    const matchedCombo =
+      (rawId ? comboMap.get(rawId) : undefined) ||
+      (slugKey ? comboMap.get(slugKey) : undefined) ||
+      (skuKey ? comboMap.get(skuKey) : undefined);
 
-      const unitBaseCost = pCRC + sCRC;
-      const netSaleWithoutIva = Math.round(unitSaleCRC / 1.13);
-      const itemInstallIncluded = matched.isInstallationIncluded
-        ? Math.max(0, Number(matched.installationPriceCRC) || 0)
-        : 0;
-      const derivedProfit = Math.max(0, netSaleWithoutIva - unitBaseCost - itemInstallIncluded);
-      catalogProfitCRC +=
-        (matched.profitCRC > 0
-          ? Math.min(derivedProfit || live.effectiveProfitCRC, live.effectiveProfitCRC)
-          : derivedProfit) * qty;
+    const matchedProd = !matchedCombo
+      ? (rawId ? prodMap.get(rawId) : undefined) ||
+        (skuKey ? prodMap.get(skuKey) : undefined) ||
+        (slugKey ? prodMap.get(slugKey) : undefined)
+      : undefined;
+
+    const unitSaleCRC = Number(it?.priceCRC ?? it?.unitPriceCRC ?? matchedProd?.priceCRC ?? matchedCombo?.priceCRC ?? 0);
+    const lineSaleCRC = Math.max(0, Math.round(unitSaleCRC * qty));
+
+    let linePiecesCRC = 0;
+    let linePiecesUSD = 0;
+    let lineShippingCRC = 0;
+    let lineShippingUSD = 0;
+    let lineInstallValueCRC = 0;
+    let lineInstallLabourCRC = 0;
+    let lineInstallExtraCRC = 0;
+
+    if (matchedProd) {
+      const live = computeProductLivePricing(matchedProd, safeRate);
+      linePiecesCRC = Math.max(0, Math.round(live.livePPriceCRC)) * qty;
+      linePiecesUSD = live.pPriceUSD * qty;
+      lineShippingCRC = Math.max(0, Math.round(live.liveSPriceCRC)) * qty;
+      lineShippingUSD = live.sPriceUSD * qty;
+
+      const isDeliveryOnly =
+        it?.installationAvailable === false || matchedProd.installationAvailable === false;
+      if (!isDeliveryOnly) {
+        lineInstallValueCRC = Math.max(0, Math.round(Number(matchedProd.installationPriceCRC) || 0)) * qty;
+        lineInstallLabourCRC = Math.max(0, Math.round(Number(matchedProd.installLabourCostCRC) || 0)) * qty;
+        lineInstallExtraCRC = Math.round(sumInstallExtraPartsCRC(matchedProd)) * qty;
+      }
+    } else if (matchedCombo) {
+      // Sum component P_price & S_price from combo itemsJson when available
+      let compPiecesCRC = 0;
+      let compPiecesUSD = 0;
+      let compShipCRC = 0;
+      let compShipUSD = 0;
+      if (matchedCombo.itemsJson) {
+        try {
+          const compList =
+            typeof matchedCombo.itemsJson === "string"
+              ? JSON.parse(matchedCombo.itemsJson)
+              : matchedCombo.itemsJson;
+          if (Array.isArray(compList)) {
+            for (const comp of compList) {
+              let cp: any = null;
+              if (typeof comp === "object" && comp !== null) {
+                cp =
+                  prodMap.get(normalizeLookupKey(comp.id)) ||
+                  prodMap.get(normalizeLookupKey(comp.sku)) ||
+                  prodMap.get(normalizeLookupKey(comp.slug));
+              } else if (typeof comp === "string") {
+                const bracket = comp.match(/\[([A-Za-z0-9\-_]+)\]/);
+                if (bracket?.[1]) cp = prodMap.get(normalizeLookupKey(bracket[1]));
+              }
+              if (cp) {
+                const cLive = computeProductLivePricing(cp, safeRate);
+                compPiecesCRC += Math.max(0, Math.round(cLive.livePPriceCRC));
+                compPiecesUSD += cLive.pPriceUSD;
+                compShipCRC += Math.max(0, Math.round(cLive.liveSPriceCRC));
+                compShipUSD += cLive.sPriceUSD;
+              }
+            }
+          }
+        } catch {}
+      }
+      if (compPiecesCRC > 0) {
+        linePiecesCRC = compPiecesCRC * qty;
+        linePiecesUSD = compPiecesUSD * qty;
+        lineShippingCRC = compShipCRC * qty;
+        lineShippingUSD = compShipUSD * qty;
+      } else {
+        const estNet = Math.round(unitSaleCRC / 1.13);
+        const estPieces = Math.round(estNet * 0.62);
+        const estShip = Math.round(estNet * 0.1);
+        linePiecesCRC = estPieces * qty;
+        linePiecesUSD = (estPieces / safeRate) * qty;
+        lineShippingCRC = estShip * qty;
+        lineShippingUSD = (estShip / safeRate) * qty;
+      }
+
+      const isDeliveryOnly =
+        it?.installationAvailable === false || matchedCombo.installationAvailable === false;
+      if (!isDeliveryOnly) {
+        lineInstallValueCRC = Math.max(0, Math.round(Number(matchedCombo.installationPriceCRC) || 0)) * qty;
+        lineInstallLabourCRC = Math.max(0, Math.round(Number(matchedCombo.installLabourCostCRC) || 0)) * qty;
+        lineInstallExtraCRC = Math.round(sumInstallExtraPartsCRC(matchedCombo)) * qty;
+      }
     } else {
       const estNet = Math.round(unitSaleCRC / 1.13);
       const estPieces = Math.round(estNet * 0.62);
       const estShip = Math.round(estNet * 0.1);
-      piecesCostCRC += estPieces * qty;
-      piecesCostUSD += (estPieces / safeRate) * qty;
-      shippingCostCRC += estShip * qty;
-      shippingCostUSD += (estShip / safeRate) * qty;
-      catalogProfitCRC += Math.max(0, estNet - estPieces - estShip) * qty;
+      linePiecesCRC = estPieces * qty;
+      linePiecesUSD = (estPieces / safeRate) * qty;
+      lineShippingCRC = estShip * qty;
+      lineShippingUSD = (estShip / safeRate) * qty;
+      lineInstallValueCRC = Math.max(0, Math.round(Number(it?.installationPriceCRC) || 0)) * qty;
     }
+
+    piecesCostCRC += linePiecesCRC;
+    piecesCostUSD += linePiecesUSD;
+    shippingCostCRC += lineShippingCRC;
+    shippingCostUSD += lineShippingUSD;
+    installLabourCostTotalCRC += lineInstallLabourCRC;
+    installExtraPartsCostTotalCRC += lineInstallExtraCRC;
+
+    const lineEffectiveLabour = installationFullProfit ? 0 : lineInstallLabourCRC;
+    const lineDirectCost =
+      linePiecesCRC + lineShippingCRC + lineEffectiveLabour + lineInstallExtraCRC;
+    const lineNetRevenue = haciendaRegistered
+      ? Math.round(lineSaleCRC / 1.13)
+      : lineSaleCRC;
+    const lineEstProfit = Math.max(0, lineNetRevenue - lineDirectCost);
+    const lineMarginPct =
+      lineSaleCRC > 0 ? Math.round((lineEstProfit / lineSaleCRC) * 1000) / 10 : 0;
+
+    itemBreakdown.push({
+      sku: String(it?.sku || matchedProd?.sku || matchedCombo?.slug || "N/A"),
+      nameEs: String(
+        it?.nameEs ||
+          it?.titleEs ||
+          matchedProd?.nameEs ||
+          matchedCombo?.titleEs ||
+          it?.title ||
+          it?.name ||
+          "Artículo"
+      ),
+      nameEn: String(
+        it?.nameEn ||
+          it?.titleEn ||
+          matchedProd?.nameEn ||
+          matchedCombo?.titleEn ||
+          it?.title ||
+          it?.name ||
+          "Item"
+      ),
+      quantity: qty,
+      isCombo: Boolean(matchedCombo) || String(it?.type || "").toUpperCase() === "COMBO",
+      saleTotalCRC: lineSaleCRC,
+      piecesCostCRC: linePiecesCRC,
+      piecesCostUSD: Number(linePiecesUSD.toFixed(2)),
+      shippingCostCRC: lineShippingCRC,
+      shippingCostUSD: Number(lineShippingUSD.toFixed(2)),
+      installValueCRC: lineInstallValueCRC,
+      installLabourCostCRC: lineInstallLabourCRC,
+      installExtraPartsCostCRC: lineInstallExtraCRC,
+      estimatedProfitCRC: lineEstProfit,
+      marginPercent: lineMarginPct,
+    });
   }
 
   const customParts =
@@ -590,6 +798,10 @@ export function computeOrderFullDisassembly(
     0,
     Math.round((Number(order?.shippingCostCRC) || 0) + (Number(order?.pickupCostCRC) || 0))
   );
+  const discountCRC =
+    overrides?.discountCRC !== undefined
+      ? Math.max(0, Math.round(overrides.discountCRC))
+      : resolveOrderDiscountCRC(order);
 
   const resolvedLp = resolveEffectiveLastPaymentAmounts(order, catalogProducts, catalogCombos, {
     items: itemsList,
@@ -604,26 +816,70 @@ export function computeOrderFullDisassembly(
 
   const includedIvaCRC = Math.max(0, Math.round(grossClientTotalCRC - grossClientTotalCRC / 1.13));
   const netRevenueWithoutIvaCRC = Math.max(0, grossClientTotalCRC - includedIvaCRC);
-  const totalDirectCostCRC = piecesCostCRC + shippingCostCRC;
 
-  // Base profit (assuming 13% IVA goes to Hacienda)
-  const baseProfitCRC = Math.max(0, Math.round(netRevenueWithoutIvaCRC - totalDirectCostCRC));
+  // Installation Profit Switch Rule:
+  // - installationFullProfit === true (default): Owner does installation, ₡0 worker labour deducted
+  // - installationFullProfit === false: Registered workshop labour cost is deducted from profit
+  const effectiveInstallLabourDeductedCRC = installationFullProfit ? 0 : installLabourCostTotalCRC;
+  const effectiveInstallExtraPartsCostCRC = installExtraPartsCostTotalCRC;
+
+  const totalDirectCostsCRC =
+    piecesCostCRC +
+    shippingCostCRC +
+    effectiveInstallLabourDeductedCRC +
+    effectiveInstallExtraPartsCostCRC;
+
+  // Base profit (net of 13% IVA and all direct costs)
+  const baseProfitCRC = Math.max(0, Math.round(netRevenueWithoutIvaCRC - totalDirectCostsCRC));
 
   // Hacienda Rule:
   // - Registered with Hacienda: IVA 13% is payable tax, Renta 30% applies to net profit
   // - NOT registered with Hacienda: IVA 13% becomes FULL PROFIT, Renta = ₡0
   const ivaPayableCRC = haciendaRegistered ? includedIvaCRC : 0;
-  const effectiveProfitCRC = haciendaRegistered
-    ? baseProfitCRC
-    : Math.max(0, baseProfitCRC + includedIvaCRC);
+  const taxSavedProfitCRC = haciendaRegistered ? 0 : includedIvaCRC;
+  const effectiveProfitCRC = Math.max(0, baseProfitCRC + taxSavedProfitCRC);
   const rentaProvisionCRC =
     haciendaRegistered && baseProfitCRC > 0 ? Math.round(baseProfitCRC * 0.3) : 0;
   const netCashAfterTaxCRC = Math.max(0, effectiveProfitCRC - rentaProvisionCRC);
 
+  // Profit Origin Breakdown (reconciles cleanly: product + installation + transport + taxSaved === effectiveProfitCRC)
+  const rawInstallProfit = Math.max(
+    0,
+    installSummary.installationPriceCRC -
+      effectiveInstallLabourDeductedCRC -
+      effectiveInstallExtraPartsCostCRC
+  );
+  const installationProfitContributionCRC = Math.min(baseProfitCRC, rawInstallProfit);
+  const remainingAfterInstall = Math.max(0, baseProfitCRC - installationProfitContributionCRC);
+  const rawTransportNet = Math.max(0, Math.round(transportFeeClientCRC / 1.13));
+  const transportProfitContributionCRC = Math.min(remainingAfterInstall, rawTransportNet);
+  const productProfitContributionCRC = Math.max(
+    0,
+    baseProfitCRC - installationProfitContributionCRC - transportProfitContributionCRC
+  );
+
+  const profitMarginPercent =
+    grossClientTotalCRC > 0
+      ? Math.round((effectiveProfitCRC / grossClientTotalCRC) * 1000) / 10
+      : 0;
+  const netMarginPercent =
+    grossClientTotalCRC > 0
+      ? Math.round((netCashAfterTaxCRC / grossClientTotalCRC) * 1000) / 10
+      : 0;
+  const installHourlyRateCRC =
+    installSummary.estimatedHours > 0
+      ? Math.round(installationProfitContributionCRC / installSummary.estimatedHours)
+      : 0;
+
   return {
     haciendaRegistered,
     hasExplicitHaciendaFlag,
+    installationFullProfit,
+    hasExplicitInstallProfitFlag,
     grossClientTotalCRC,
+    grossClientTotalUSD: Number((grossClientTotalCRC / safeRate).toFixed(2)),
+    netRevenueWithoutIvaCRC,
+    discountCRC,
     piecesCostCRC,
     piecesCostUSD: Number(piecesCostUSD.toFixed(2)),
     shippingCostCRC,
@@ -632,16 +888,32 @@ export function computeOrderFullDisassembly(
     installationPriceCRC: installSummary.installationPriceCRC,
     extraPayableInstallationCRC: installSummary.extraPayableInstallationCRC,
     includedInstallationValueCRC: installSummary.includedInstallationValueCRC,
+    installLabourCostTotalCRC,
+    installExtraPartsCostTotalCRC,
+    effectiveInstallLabourDeductedCRC,
+    effectiveInstallExtraPartsCostCRC,
     estimatedInstallMinutes: installSummary.estimatedMinutes,
     estimatedInstallHours: installSummary.estimatedHours,
     formattedHoursEs: installSummary.formattedHoursEs,
     formattedHoursEn: installSummary.formattedHoursEn,
+    totalDirectCostsCRC,
     includedIvaCRC,
     ivaPayableCRC,
     baseProfitCRC,
     effectiveProfitCRC,
+    effectiveProfitUSD: Number((effectiveProfitCRC / safeRate).toFixed(2)),
     rentaProvisionCRC,
     netCashAfterTaxCRC,
+    netCashAfterTaxUSD: Number((netCashAfterTaxCRC / safeRate).toFixed(2)),
+    productProfitContributionCRC,
+    installationProfitContributionCRC,
+    transportProfitContributionCRC,
+    taxSavedProfitCRC,
+    profitMarginPercent,
+    netMarginPercent,
+    installHourlyRateCRC,
+    sellRateUsed: safeRate,
     isCustomPartsCost,
+    itemBreakdown,
   };
 }

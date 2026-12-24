@@ -584,6 +584,19 @@ export async function PATCH(
       updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
     }
 
+    // Backdoor-only Installation 100% Profit toggle (default true: owner does install with ₡0 worker labour deducted)
+    if (body.installationFullProfit !== undefined) {
+      let currentDocs: any = {};
+      try {
+        const baseDoc = updateData.serviceDocumentsJson || existingOrder.serviceDocumentsJson;
+        currentDocs = typeof baseDoc === "string" ? JSON.parse(baseDoc) : (baseDoc || {});
+      } catch {}
+      currentDocs.installationFullProfit = Boolean(body.installationFullProfit);
+      currentDocs.installationFullProfitUpdatedAt = new Date().toISOString();
+      currentDocs.installationFullProfitUpdatedBy = auth.session.email || auth.session.role;
+      updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
+    }
+
     // Last Payment installation cost & hours synchronization (auto-summed from products & combos, with optional manual staff override)
     if (
       body.lastPaymentInstallCostCRC !== undefined ||

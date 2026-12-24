@@ -3,6 +3,7 @@
 import React, { useState, useMemo } from "react";
 import { useLanguage } from "@/context/LanguageContext";
 import { formatCRC, formatUSD } from "@/lib/i18n";
+import { getLocalizedItemName } from "@/lib/itemLocalization";
 import { computeOrderFullDisassembly } from "@/lib/orderFinancials";
 import {
   Calculator,
@@ -14,6 +15,11 @@ import {
   Clock,
   Loader2,
   ShieldCheck,
+  UserCheck,
+  PieChart,
+  ChevronDown,
+  ChevronUp,
+  Tag,
 } from "lucide-react";
 
 interface OrderStaffDisassemblyCardProps {
@@ -29,9 +35,13 @@ interface OrderStaffDisassemblyCardProps {
 
 /**
  * BACKDOOR STAFF-ONLY COMPONENT (NEVER RENDERED TO CLIENTS)
- * Displays complete order price disassembly:
- * Pieces Cost (P_price), Shipping Cost (S_price), Total Installation Price & Estimated Hours,
- * Profit, Taxes (IVA 13% & Renta 30%), and the Hacienda Registration toggle.
+ * Displays complete internal price & profit disassembly:
+ * - Hacienda Registration switch & Installation 100% Profit switch (default ON)
+ * - Proportional revenue distribution bar
+ * - Detailed cost breakdown (Pieces, Shipping, Installation/Labour/Consumables, Discounts, Taxes)
+ * - Exact Profit Origin Breakdown (Products Margin, Installation Profit, Transport, Tax Saved)
+ * - Collapsible Per-Item Profit Breakdown
+ * - Executive Total Profit & Margin Summary
  */
 export function OrderStaffDisassemblyCard({
   order,
@@ -48,6 +58,13 @@ export function OrderStaffDisassemblyCard({
 
   const [savingHacienda, setSavingHacienda] = useState(false);
   const [optimisticHacienda, setOptimisticHacienda] = useState<boolean | undefined>(undefined);
+
+  const [savingInstallMode, setSavingInstallMode] = useState(false);
+  const [optimisticInstallFullProfit, setOptimisticInstallFullProfit] = useState<
+    boolean | undefined
+  >(undefined);
+
+  const [showItemBreakdown, setShowItemBreakdown] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const d = useMemo(
@@ -57,6 +74,7 @@ export function OrderStaffDisassemblyCard({
         totalCRC: liveTotalCRC,
         customPartsCostCRC: liveCustomPartsCostCRC,
         haciendaRegistered: optimisticHacienda,
+        installationFullProfit: optimisticInstallFullProfit,
       }),
     [
       order,
@@ -67,6 +85,7 @@ export function OrderStaffDisassemblyCard({
       liveTotalCRC,
       liveCustomPartsCostCRC,
       optimisticHacienda,
+      optimisticInstallFullProfit,
     ]
   );
 
@@ -106,174 +125,498 @@ export function OrderStaffDisassemblyCard({
     }
   };
 
+  const handleToggleInstallFullProfit = async () => {
+    const nextVal = !d.installationFullProfit;
+    setOptimisticInstallFullProfit(nextVal);
+    setSavingInstallMode(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/sys/orders/${order.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ installationFullProfit: nextVal }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setOptimisticInstallFullProfit(undefined);
+        throw new Error(
+          data?.error ||
+            (isEs
+              ? "Error al actualizar modo de ganancia de instalación"
+              : "Failed to update installation profit mode")
+        );
+      }
+      setOptimisticInstallFullProfit(undefined);
+      if (data.order && onOrderUpdated) {
+        onOrderUpdated(data.order);
+      }
+      setFeedback(
+        nextVal
+          ? isEs
+            ? "Instalación configurada como 100% ganancia (propietario — sin mano de obra descontada)."
+            : "Installation set to 100% owner profit (₡0 workshop labour deducted)."
+          : isEs
+          ? "Instalación configurada descontando la mano de obra registrada de taller."
+          : "Installation set to deduct registered workshop labour cost."
+      );
+    } catch (err: any) {
+      setFeedback(err?.message || "Error");
+    } finally {
+      setSavingInstallMode(false);
+    }
+  };
+
+  const pctOfGross = (amount: number) =>
+    d.grossClientTotalCRC > 0
+      ? Math.round((Math.max(0, amount) / d.grossClientTotalCRC) * 1000) / 10
+      : 0;
+
+  const pctOfProfit = (amount: number) =>
+    d.effectiveProfitCRC > 0
+      ? Math.round((Math.max(0, amount) / d.effectiveProfitCRC) * 1000) / 10
+      : 0;
+
+  const piecesPct = pctOfGross(d.piecesCostCRC);
+  const shippingPct = pctOfGross(d.shippingCostCRC);
+  const labourAndExtrasCRC =
+    d.effectiveInstallLabourDeductedCRC + d.effectiveInstallExtraPartsCostCRC;
+  const labourPct = pctOfGross(labourAndExtrasCRC);
+  const taxesPct = pctOfGross(d.ivaPayableCRC + d.rentaProvisionCRC);
+  const netProfitPct = Math.max(
+    0,
+    Math.round((100 - piecesPct - shippingPct - labourPct - taxesPct) * 10) / 10
+  );
+
+  const profitSources = [
+    {
+      id: "products",
+      label: isEs ? "Margen de Piezas y Catálogo" : "Products & Catalog Markup",
+      sublabel: isEs
+        ? "Diferencia entre precio neto de venta y costo P_price + S_price"
+        : "Net product sale minus P_price + S_price",
+      amountCRC: d.productProfitContributionCRC,
+      dotClass: "bg-[#0F172A]",
+      badgeClass: "bg-[#F1F5F9] text-[#0F172A] border-[#CBD5E1]",
+    },
+    {
+      id: "installation",
+      label: isEs ? "Ganancia por Instalación" : "Installation Profit",
+      sublabel: d.installationFullProfit
+        ? isEs
+          ? `100% Propietario (${d.formattedHoursEs}${
+              d.installHourlyRateCRC > 0 ? ` • ${formatCRC(d.installHourlyRateCRC)}/h` : ""
+            })`
+          : `100% Owner (${d.formattedHoursEn}${
+              d.installHourlyRateCRC > 0 ? ` • ${formatCRC(d.installHourlyRateCRC)}/h` : ""
+            })`
+        : isEs
+        ? `Descontando mano de obra (-${formatCRC(d.effectiveInstallLabourDeductedCRC)})`
+        : `Deducting registered labour (-${formatCRC(d.effectiveInstallLabourDeductedCRC)})`,
+      amountCRC: d.installationProfitContributionCRC,
+      dotClass: "bg-[#0284C7]",
+      badgeClass: "bg-[#EFF6FF] text-[#1E40AF] border-[#BFDBFE]",
+    },
+    ...(d.transportProfitContributionCRC > 0
+      ? [
+          {
+            id: "transport",
+            label: isEs ? "Servicio de Transporte / Pick-Up" : "Client Transport / Pick-Up",
+            sublabel: isEs ? "Tarifa de traslado cobrada al cliente" : "Transport fee billed to client",
+            amountCRC: d.transportProfitContributionCRC,
+            dotClass: "bg-indigo-600",
+            badgeClass: "bg-indigo-50 text-indigo-800 border-indigo-200",
+          },
+        ]
+      : []),
+    ...(!d.haciendaRegistered && d.taxSavedProfitCRC > 0
+      ? [
+          {
+            id: "tax_saved",
+            label: isEs ? "IVA 13% Ahorrado (Sin Hacienda)" : "Saved 13% VAT (Non-Hacienda)",
+            sublabel: isEs
+              ? "Impuesto incluido que pasa directo a ganancia"
+              : "Included VAT retained as direct profit",
+            amountCRC: d.taxSavedProfitCRC,
+            dotClass: "bg-[#059669]",
+            badgeClass: "bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]",
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <div className="p-5 bg-white rounded-3xl border border-slate-200 shadow-xs space-y-4">
+    <div className="zxz-card p-4 sm:p-5 space-y-4 overflow-hidden">
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-        <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-            <Calculator className="w-3.5 h-3.5" />
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-[#0F172A] text-white flex items-center justify-center shrink-0">
+            <Calculator className="w-4 h-4" />
           </div>
-          <div>
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
-              {isEs ? "Desglose Interno de Costos (Solo Staff)" : "Internal Price Disassembly (Staff Only)"}
+          <div className="min-w-0">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A] truncate">
+              {isEs
+                ? "Desglose Interno de Costos y Ganancias (Solo Staff)"
+                : "Internal Price & Profit Disassembly (Staff Only)"}
             </h3>
-            <p className="text-[10px] text-slate-500">
-              {isEs ? "Visible únicamente en Backdoor — oculto para clientes" : "Backdoor staff only — hidden from clients"}
+            <p className="text-[11px] text-[#64748B]">
+              {isEs
+                ? "Visible únicamente en Backdoor — oculto para clientes"
+                : "Backdoor staff only — hidden from clients"}
             </p>
           </div>
         </div>
-        <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-          STAFF
-        </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="text-[10px] font-mono tabular-nums font-bold px-2.5 py-1 rounded-lg bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]">
+            {isEs ? "Margen:" : "Margin:"} {d.profitMarginPercent}%
+          </span>
+          <span className="text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-lg bg-[#F1F5F9] text-[#334155] border border-[#E2E8F0]">
+            STAFF
+          </span>
+        </div>
       </div>
 
-      {/* Hacienda Registration Toggle (Backdoor Only) */}
-      <div
-        className={`p-3 rounded-2xl border transition-all ${
-          d.haciendaRegistered
-            ? "bg-blue-50/70 border-blue-200"
-            : "bg-emerald-50/70 border-emerald-200"
-        }`}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <Landmark
-              className={`w-4 h-4 shrink-0 ${
-                d.haciendaRegistered ? "text-[#1E3A8A]" : "text-emerald-700"
-              }`}
-            />
-            <div className="min-w-0">
-              <span className="text-xs font-extrabold text-slate-900 block">
-                {isEs ? "Registrar en Hacienda" : "Register with Hacienda"}
-              </span>
-              <span className="text-[10px] text-slate-600 block leading-snug">
-                {d.haciendaRegistered
-                  ? isEs
-                    ? "Declarada: aplica IVA 13% y suma a Renta (30%)."
-                    : "Declared: applies 13% VAT and adds to Income Tax (30%)."
-                  : isEs
-                  ? "No declarada: impuestos pasan 100% a ganancia y ₡0 a Renta."
-                  : "Not declared: all taxes become full profit & ₡0 Income Tax."}
-              </span>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={savingHacienda}
-            onClick={handleToggleHacienda}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none disabled:opacity-50 ${
-              d.haciendaRegistered ? "bg-[#1E3A8A]" : "bg-slate-300"
-            }`}
-            title={isEs ? "Alternar registro en Hacienda" : "Toggle Hacienda registration"}
-          >
-            {savingHacienda ? (
-              <Loader2 className="w-3.5 h-3.5 text-white animate-spin mx-auto" />
-            ) : (
-              <span
-                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                  d.haciendaRegistered ? "translate-x-5" : "translate-x-0"
+      {/* Control Switches Grid (Hacienda + Installation 100% Profit) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        {/* Switch 1: Register with Hacienda */}
+        <div
+          className={`p-3 rounded-2xl border transition-all ${
+            d.haciendaRegistered
+              ? "bg-[#EFF6FF]/70 border-[#BFDBFE]"
+              : "bg-[#ECFDF5]/70 border-[#A7F3D0]"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-start gap-2 min-w-0">
+              <Landmark
+                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                  d.haciendaRegistered ? "text-[#1E40AF]" : "text-[#065F46]"
                 }`}
               />
-            )}
-          </button>
+              <div className="min-w-0">
+                <span className="text-xs font-bold text-[#0F172A] block">
+                  {isEs ? "Registrar en Hacienda" : "Register with Hacienda"}
+                </span>
+                <span className="text-[10px] text-[#475569] block leading-snug mt-0.5">
+                  {d.haciendaRegistered
+                    ? isEs
+                      ? "Declarada: aplica IVA 13% y Renta 30%."
+                      : "Declared: applies 13% VAT & 30% Renta."
+                    : isEs
+                    ? "No declarada: IVA pasa 100% a ganancia y ₡0 Renta."
+                    : "Not declared: VAT becomes full profit & ₡0 Renta."}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={savingHacienda}
+              onClick={handleToggleHacienda}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none disabled:opacity-50 ${
+                d.haciendaRegistered ? "bg-[#1E40AF]" : "bg-slate-300"
+              }`}
+              title={isEs ? "Alternar registro en Hacienda" : "Toggle Hacienda registration"}
+            >
+              {savingHacienda ? (
+                <Loader2 className="w-3.5 h-3.5 text-white animate-spin mx-auto" />
+              ) : (
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                    d.haciendaRegistered ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              )}
+            </button>
+          </div>
         </div>
 
-        {feedback && (
-          <div className="mt-2 pt-1.5 border-t border-slate-200/70 text-[10px] font-bold text-slate-700 flex items-center gap-1">
-            <ShieldCheck className="w-3 h-3 text-emerald-600 shrink-0" />
-            <span>{feedback}</span>
+        {/* Switch 2: Installation = 100% Profit (Default ON) */}
+        <div
+          className={`p-3 rounded-2xl border transition-all ${
+            d.installationFullProfit
+              ? "bg-[#ECFDF5]/70 border-[#A7F3D0]"
+              : "bg-[#FFFBEB]/80 border-[#FDE68A]"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-start gap-2 min-w-0">
+              <UserCheck
+                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                  d.installationFullProfit ? "text-[#065F46]" : "text-[#92400E]"
+                }`}
+              />
+              <div className="min-w-0">
+                <span className="text-xs font-bold text-[#0F172A] block">
+                  {isEs ? "Instalación 100% Ganancia" : "Installation 100% Profit"}
+                </span>
+                <span className="text-[10px] text-[#475569] block leading-snug mt-0.5">
+                  {d.installationFullProfit
+                    ? isEs
+                      ? "Propietario instala: ₡0 mano de obra descontada (100% para ti)."
+                      : "Owner installs: ₡0 worker labour deducted (100% yours)."
+                    : isEs
+                    ? `Contando mano de obra registrada: -${formatCRC(d.installLabourCostTotalCRC)}.`
+                    : `Counting registered labour cost: -${formatCRC(d.installLabourCostTotalCRC)}.`}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={savingInstallMode}
+              onClick={handleToggleInstallFullProfit}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none disabled:opacity-50 ${
+                d.installationFullProfit ? "bg-[#059669]" : "bg-[#D97706]"
+              }`}
+              title={
+                isEs
+                  ? "Alternar instalación 100% ganancia vs mano de obra registrada"
+                  : "Toggle 100% installation profit vs registered labour cost"
+              }
+            >
+              {savingInstallMode ? (
+                <Loader2 className="w-3.5 h-3.5 text-white animate-spin mx-auto" />
+              ) : (
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                    d.installationFullProfit ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              )}
+            </button>
           </div>
-        )}
+        </div>
       </div>
 
-      {/* Disassembly Rows */}
+      {feedback && (
+        <div className="px-3 py-2 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-[11px] font-semibold text-[#065F46] flex items-center gap-1.5">
+          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+          <span>{feedback}</span>
+        </div>
+      )}
+
+      {/* Visual Revenue Distribution Bar */}
+      {d.grossClientTotalCRC > 0 && (
+        <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-bold text-[#334155]">
+              {isEs ? "Distribución del Total Cobrado al Cliente" : "Client Revenue Distribution"}
+            </span>
+            <span className="font-mono tabular-nums text-[#64748B]">
+              100% = {formatCRC(d.grossClientTotalCRC)}
+            </span>
+          </div>
+          <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-[#E2E8F0]">
+            {piecesPct > 0 && (
+              <div
+                style={{ width: `${Math.min(100, piecesPct)}%` }}
+                className="bg-[#334155] h-full"
+                title={`${isEs ? "Piezas" : "Pieces"}: ${piecesPct}%`}
+              />
+            )}
+            {shippingPct > 0 && (
+              <div
+                style={{ width: `${Math.min(100, shippingPct)}%` }}
+                className="bg-[#0284C7] h-full"
+                title={`${isEs ? "Envío" : "Shipping"}: ${shippingPct}%`}
+              />
+            )}
+            {labourPct > 0 && (
+              <div
+                style={{ width: `${Math.min(100, labourPct)}%` }}
+                className="bg-[#D97706] h-full"
+                title={`${isEs ? "Mano de Obra / Consumibles" : "Labour / Extras"}: ${labourPct}%`}
+              />
+            )}
+            {taxesPct > 0 && (
+              <div
+                style={{ width: `${Math.min(100, taxesPct)}%` }}
+                className="bg-[#C02030] h-full"
+                title={`${isEs ? "Impuestos Hacienda" : "Hacienda Taxes"}: ${taxesPct}%`}
+              />
+            )}
+            {netProfitPct > 0 && (
+              <div
+                style={{ width: `${Math.min(100, netProfitPct)}%` }}
+                className="bg-[#059669] h-full"
+                title={`${isEs ? "Ganancia Neta" : "Net Profit"}: ${netProfitPct}%`}
+              />
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[#475569] font-medium">
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-[#334155]" />
+              {isEs ? "Piezas" : "Pieces"} ({piecesPct}%)
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-[#0284C7]" />
+              {isEs ? "Envío" : "Shipping"} ({shippingPct}%)
+            </span>
+            {labourPct > 0 && (
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#D97706]" />
+                {isEs ? "M.O. / Extras" : "Labour / Extras"} ({labourPct}%)
+              </span>
+            )}
+            {taxesPct > 0 && (
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#C02030]" />
+                {isEs ? "Impuestos" : "Taxes"} ({taxesPct}%)
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1 font-bold text-[#065F46]">
+              <span className="w-2 h-2 rounded-full bg-[#059669]" />
+              {isEs ? "Ganancia Neta" : "Net Profit"} ({d.netMarginPercent}%)
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Detailed Cost Rows */}
       <div className="space-y-2 text-xs">
         {/* 1. Pieces Cost (P_price) */}
-        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <Package className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-            <div>
-              <span className="font-bold text-slate-800 block">
+        <div className="p-2.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Package className="w-3.5 h-3.5 text-[#475569] shrink-0" />
+            <div className="min-w-0">
+              <span className="font-bold text-[#0F172A] block">
                 {isEs ? "Costo de Piezas (P_price)" : "Pieces Cost (P_price)"}
               </span>
-              <span className="text-[10px] text-slate-500 font-mono">
-                {formatUSD(d.piecesCostUSD)} USD
+              <span className="text-[10px] text-[#64748B] font-mono tabular-nums">
+                {formatUSD(d.piecesCostUSD)} USD • {piecesPct}% {isEs ? "de venta" : "of sale"}
                 {d.isCustomPartsCost ? (isEs ? " • Manual" : " • Manual") : ""}
               </span>
             </div>
           </div>
-          <span className="font-mono font-extrabold text-slate-900">
+          <span className="font-mono tabular-nums font-bold text-[#0F172A] shrink-0">
             {formatCRC(d.piecesCostCRC)}
           </span>
         </div>
 
         {/* 2. Shipping Cost (S_price) */}
-        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <Truck className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-            <div>
-              <span className="font-bold text-slate-800 block">
+        <div className="p-2.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Truck className="w-3.5 h-3.5 text-[#475569] shrink-0" />
+            <div className="min-w-0">
+              <span className="font-bold text-[#0F172A] block">
                 {isEs ? "Costo de Envío / Flete (S_price)" : "Shipping / Freight Cost (S_price)"}
               </span>
-              <span className="text-[10px] text-slate-500 font-mono">
-                {formatUSD(d.shippingCostUSD)} USD
+              <span className="text-[10px] text-[#64748B] font-mono tabular-nums">
+                {formatUSD(d.shippingCostUSD)} USD • {shippingPct}% {isEs ? "de venta" : "of sale"}
                 {d.transportFeeClientCRC > 0
-                  ? ` • ${isEs ? "Transporte cliente:" : "Client transport:"} ${formatCRC(d.transportFeeClientCRC)}`
+                  ? ` • ${isEs ? "Transporte cliente:" : "Client transport:"} ${formatCRC(
+                      d.transportFeeClientCRC
+                    )}`
                   : ""}
               </span>
             </div>
           </div>
-          <span className="font-mono font-extrabold text-slate-900">
+          <span className="font-mono tabular-nums font-bold text-[#0F172A] shrink-0">
             {formatCRC(d.shippingCostCRC)}
           </span>
         </div>
 
-        {/* 3. Total Installation Price & Estimated Hours */}
-        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <Wrench className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-            <div>
-              <span className="font-bold text-slate-800 block">
-                {isEs ? "Instalación Total y Horas" : "Total Installation & Hours"}
-              </span>
-              <span className="text-[10px] text-slate-500 flex items-center gap-1 font-mono">
-                <Clock className="w-3 h-3 text-slate-400" />
-                <span>
-                  {isEs ? d.formattedHoursEs : d.formattedHoursEn}
-                  {d.estimatedInstallMinutes > 0 ? ` (${d.estimatedInstallMinutes} min)` : ""}
+        {/* 3. Total Installation, Hours & Labour Cost Breakdown */}
+        <div className="p-2.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Wrench className="w-3.5 h-3.5 text-[#475569] shrink-0" />
+              <div className="min-w-0">
+                <span className="font-bold text-[#0F172A] block">
+                  {isEs ? "Instalación Total y Horas" : "Total Installation & Hours"}
                 </span>
+                <span className="text-[10px] text-[#64748B] flex flex-wrap items-center gap-1.5 font-mono tabular-nums">
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-[#94A3B8]" />
+                    {isEs ? d.formattedHoursEs : d.formattedHoursEn}
+                    {d.estimatedInstallMinutes > 0 ? ` (${d.estimatedInstallMinutes} min)` : ""}
+                  </span>
+                  {d.installHourlyRateCRC > 0 && (
+                    <span className="text-[#0284C7] font-semibold">
+                      • {formatCRC(d.installHourlyRateCRC)}/{isEs ? "h" : "hr"}
+                    </span>
+                  )}
+                </span>
+              </div>
+            </div>
+            <span className="font-mono tabular-nums font-bold text-[#0F172A] shrink-0">
+              {formatCRC(d.installationPriceCRC)}
+            </span>
+          </div>
+
+          <div className="pl-6 pt-1.5 border-t border-[#E2E8F0]/80 grid grid-cols-1 sm:grid-cols-2 gap-1 text-[10px] text-[#64748B]">
+            {d.includedInstallationValueCRC > 0 && (
+              <span>
+                {isEs ? "Incluido en piezas/combos:" : "Included in items/combos:"}{" "}
+                <strong className="font-mono text-[#334155]">
+                  {formatCRC(d.includedInstallationValueCRC)}
+                </strong>
               </span>
-              {d.includedInstallationValueCRC > 0 && (
-                <span className="text-[9.5px] text-slate-500 block mt-0.5">
-                  {isEs
-                    ? `Incluido en piezas/combos: ${formatCRC(d.includedInstallationValueCRC)} • Adicional: ${formatCRC(d.extraPayableInstallationCRC)}`
-                    : `Included in items/combos: ${formatCRC(d.includedInstallationValueCRC)} • Additional: ${formatCRC(d.extraPayableInstallationCRC)}`}
+            )}
+            {d.extraPayableInstallationCRC > 0 && (
+              <span>
+                {isEs ? "Cobro adicional instalación:" : "Additional install charge:"}{" "}
+                <strong className="font-mono text-[#334155]">
+                  {formatCRC(d.extraPayableInstallationCRC)}
+                </strong>
+              </span>
+            )}
+            <span>
+              {isEs ? "Mano de obra registrada:" : "Registered worker labour:"}{" "}
+              <strong
+                className={`font-mono ${
+                  d.installationFullProfit ? "line-through text-[#94A3B8]" : "text-[#92400E]"
+                }`}
+              >
+                {formatCRC(d.installLabourCostTotalCRC)}
+              </strong>{" "}
+              {d.installationFullProfit && (
+                <span className="text-[#065F46] font-semibold">
+                  ({isEs ? "0% descontado" : "0% deducted"})
                 </span>
               )}
-            </div>
+            </span>
+            {d.installExtraPartsCostTotalCRC > 0 && (
+              <span>
+                {isEs ? "Insumos / repuestos extra:" : "Consumables / extra parts:"}{" "}
+                <strong className="font-mono text-[#92400E]">
+                  -{formatCRC(d.installExtraPartsCostTotalCRC)}
+                </strong>
+              </span>
+            )}
           </div>
-          <span className="font-mono font-extrabold text-slate-900">
-            {formatCRC(d.installationPriceCRC)}
-          </span>
         </div>
+
+        {/* Optional Order Discount Row */}
+        {d.discountCRC > 0 && (
+          <div className="p-2.5 rounded-xl bg-[#FEF2F2]/60 border border-[#FECACA] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[#991B1B]">
+              <Tag className="w-3.5 h-3.5 shrink-0" />
+              <span className="font-bold">
+                {isEs ? "Descuento Aplicado a la Orden" : "Order-Level Discount Applied"}
+              </span>
+            </div>
+            <span className="font-mono tabular-nums font-bold text-[#991B1B]">
+              -{formatCRC(d.discountCRC)}
+            </span>
+          </div>
+        )}
 
         {/* 4. Taxes (IVA 13% & Renta 30%) */}
         <div
           className={`p-2.5 rounded-xl border space-y-1 ${
             d.haciendaRegistered
-              ? "bg-amber-50/70 border-amber-200"
-              : "bg-emerald-50/60 border-emerald-200"
+              ? "bg-[#FFFBEB]/80 border-[#FDE68A]"
+              : "bg-[#ECFDF5]/60 border-[#A7F3D0]"
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="font-bold text-slate-800">
+            <span className="font-bold text-[#0F172A]">
               {isEs ? "Impuesto IVA (13%):" : "VAT Tax (13%):"}
             </span>
             <span
-              className={`font-mono font-extrabold ${
-                d.haciendaRegistered ? "text-amber-900" : "text-emerald-700"
+              className={`font-mono tabular-nums font-bold ${
+                d.haciendaRegistered ? "text-[#92400E]" : "text-[#065F46]"
               }`}
             >
               {d.haciendaRegistered
@@ -282,47 +625,198 @@ export function OrderStaffDisassemblyCard({
             </span>
           </div>
           <div className="flex items-center justify-between text-[11px]">
-            <span className="text-slate-600">
+            <span className="text-[#475569]">
               {isEs ? "Provisión Renta (30%):" : "Income Tax / Renta (30%):"}
             </span>
             <span
-              className={`font-mono font-bold ${
-                d.haciendaRegistered ? "text-amber-900" : "text-emerald-700"
+              className={`font-mono tabular-nums font-bold ${
+                d.haciendaRegistered ? "text-[#92400E]" : "text-[#065F46]"
               }`}
             >
-              {d.haciendaRegistered ? formatCRC(d.rentaProvisionCRC) : "₡0 (No aplica)"}
+              {d.haciendaRegistered
+                ? formatCRC(d.rentaProvisionCRC)
+                : isEs
+                ? "₡0 (No aplica)"
+                : "₡0 (N/A)"}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* NEW: Profit Origin Breakdown ("Where the profit comes from") */}
+      <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-extrabold text-[#0F172A] flex items-center gap-1.5">
+            <PieChart className="w-3.5 h-3.5 text-[#059669]" />
+            <span>
+              {isEs ? "¿De dónde viene tu ganancia?" : "Where Your Profit Comes From"}
+            </span>
+          </span>
+          <span className="text-[10px] font-mono tabular-nums font-semibold text-[#64748B]">
+            100% = {formatCRC(d.effectiveProfitCRC)}
+          </span>
+        </div>
+
+        <div className="space-y-2">
+          {profitSources.map((src) => {
+            const share = pctOfProfit(src.amountCRC);
+            return (
+              <div
+                key={src.id}
+                className="bg-white rounded-xl p-2.5 border border-[#E2E8F0] space-y-1.5"
+              >
+                <div className="flex items-start justify-between gap-2 text-xs">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${src.dotClass}`} />
+                    <div className="min-w-0">
+                      <span className="font-bold text-[#0F172A] block leading-snug">
+                        {src.label}
+                      </span>
+                      <span className="text-[10px] text-[#64748B] block leading-snug">
+                        {src.sublabel}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span className="font-mono tabular-nums font-bold text-[#0F172A] block">
+                      +{formatCRC(src.amountCRC)}
+                    </span>
+                    <span
+                      className={`inline-block text-[9.5px] font-mono tabular-nums font-bold px-1.5 py-0.2 rounded border mt-0.5 ${src.badgeClass}`}
+                    >
+                      {share}%
+                    </span>
+                  </div>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-[#F1F5F9] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${src.dotClass}`}
+                    style={{ width: `${Math.min(100, share)}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* NEW: Collapsible Per-Item Profit Breakdown */}
+      {d.itemBreakdown.length > 0 && (
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowItemBreakdown((v) => !v)}
+            className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-bold text-[#0F172A] hover:bg-[#F8FAFC] transition cursor-pointer"
+          >
+            <span>
+              {isEs
+                ? `Ver desglose por producto / combo (${d.itemBreakdown.length})`
+                : `View per-item profit breakdown (${d.itemBreakdown.length})`}
+            </span>
+            {showItemBreakdown ? (
+              <ChevronUp className="w-4 h-4 text-[#64748B]" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-[#64748B]" />
+            )}
+          </button>
+
+          {showItemBreakdown && (
+            <div className="border-t border-[#E2E8F0] divide-y divide-[#E2E8F0] max-h-72 overflow-y-auto">
+              {d.itemBreakdown.map((line, i) => (
+                <div key={`${line.sku}-${i}`} className="p-3 text-[11px] space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <span className="font-bold text-[#0F172A] block break-words leading-snug">
+                        {line.quantity}× {getLocalizedItemName(line, lang)}
+                      </span>
+                      <span className="text-[10px] font-mono text-[#64748B]">
+                        SKU: {line.sku}
+                      </span>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="font-mono tabular-nums font-bold text-[#065F46] block">
+                        +{formatCRC(line.estimatedProfitCRC)}
+                      </span>
+                      <span className="text-[9.5px] font-mono text-[#64748B]">
+                        {line.marginPercent}% {isEs ? "margen" : "margin"}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] font-mono tabular-nums text-[#64748B]">
+                    <span>
+                      {isEs ? "Venta:" : "Sale:"} {formatCRC(line.saleTotalCRC)}
+                    </span>
+                    <span>P: {formatCRC(line.piecesCostCRC)}</span>
+                    <span>S: {formatCRC(line.shippingCostCRC)}</span>
+                    {line.installValueCRC > 0 && (
+                      <span>
+                        {isEs ? "Inst:" : "Inst:"} {formatCRC(line.installValueCRC)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 5. Executive Total Profit Summary */}
+      <div className="p-4 rounded-2xl bg-[#0F172A] text-white space-y-2">
+        <div className="flex items-center justify-between text-[11px] text-slate-300">
+          <span>{isEs ? "Total Venta Cliente:" : "Client Gross Total:"}</span>
+          <span className="font-mono tabular-nums font-bold text-white">
+            {formatCRC(d.grossClientTotalCRC)}{" "}
+            <span className="text-[10px] text-slate-400 font-normal">
+              ({formatUSD(d.grossClientTotalUSD)})
+            </span>
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between text-[11px] text-slate-300">
+          <span>{isEs ? "Costos Directos Totales:" : "Total Direct Costs:"}</span>
+          <span className="font-mono tabular-nums font-semibold text-slate-200">
+            -{formatCRC(d.totalDirectCostsCRC)}{" "}
+            <span className="text-[10px] text-slate-400 font-normal">
+              ({pctOfGross(d.totalDirectCostsCRC)}%)
+            </span>
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between pt-2 border-t border-slate-700 gap-2">
+          <span className="font-extrabold flex items-center gap-1.5 text-emerald-400 text-xs sm:text-sm">
+            <TrendingUp className="w-4 h-4 shrink-0" />
+            <span>
+              {d.haciendaRegistered
+                ? isEs
+                  ? "Ganancia Bruta (antes Renta):"
+                  : "Gross Profit (pre-Renta):"
+                : isEs
+                ? "Ganancia Total Real (con IVA):"
+                : "Total Real Profit (incl. VAT):"}
+            </span>
+          </span>
+          <div className="text-right shrink-0">
+            <span className="font-mono tabular-nums font-black text-sm sm:text-base text-emerald-400 block">
+              {formatCRC(d.effectiveProfitCRC)}
+            </span>
+            <span className="text-[10px] font-mono tabular-nums text-emerald-300/80 block">
+              {formatUSD(d.effectiveProfitUSD)} USD • {d.profitMarginPercent}%
             </span>
           </div>
         </div>
 
-        {/* 5. Total Profit Highlight */}
-        <div className="p-3 rounded-2xl bg-slate-900 text-white space-y-1">
-          <div className="flex items-center justify-between text-[11px] text-slate-300">
-            <span>{isEs ? "Total Venta Cliente:" : "Client Gross Total:"}</span>
-            <span className="font-mono font-bold">{formatCRC(d.grossClientTotalCRC)}</span>
-          </div>
-          <div className="flex items-center justify-between pt-1.5 border-t border-slate-700">
-            <span className="font-extrabold flex items-center gap-1.5 text-emerald-400">
-              <TrendingUp className="w-4 h-4" />
-              <span>
-                {d.haciendaRegistered
-                  ? isEs ? "Ganancia Bruta (antes Renta):" : "Gross Profit (pre-Renta):"
-                  : isEs ? "Ganancia Total Real (con IVA):" : "Total Real Profit (incl. VAT):"}
+        {d.haciendaRegistered && (
+          <div className="flex items-center justify-between text-xs text-slate-200 pt-1.5 border-t border-slate-800">
+            <span>{isEs ? "Efectivo Neto (después de Renta 30%):" : "Net Cash (after 30% Renta):"}</span>
+            <span className="font-mono tabular-nums font-bold text-white">
+              {formatCRC(d.netCashAfterTaxCRC)}{" "}
+              <span className="text-[10px] text-slate-400 font-normal">
+                ({d.netMarginPercent}%)
               </span>
             </span>
-            <span className="font-mono font-black text-sm text-emerald-400">
-              {formatCRC(d.effectiveProfitCRC)}
-            </span>
           </div>
-          {d.haciendaRegistered && (
-            <div className="flex items-center justify-between text-[11px] text-slate-300 pt-0.5">
-              <span>{isEs ? "Efectivo Neto (después de Renta):" : "Net Cash (after Renta):"}</span>
-              <span className="font-mono font-bold text-white">
-                {formatCRC(d.netCashAfterTaxCRC)}
-              </span>
-            </div>
-          )}
-        </div>
+        )}
       </div>
     </div>
   );
