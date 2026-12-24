@@ -420,19 +420,17 @@ select option:checked {
   animation: zxzSkeletonGlide 1.55s infinite cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-/* Stage Entrance, Aperture Modal & Dropdown Unfold */
+/* Stage Entrance (Opacity-only so position:fixed modals are never trapped by a transform containing block) */
 @keyframes zxzStageEnter {
   from {
     opacity: 0;
-    transform: translateY(6px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 .zxz-stage-enter {
-  animation: zxzStageEnter 280ms var(--ease-executive) both;
+  animation: zxzStageEnter 220ms var(--ease-executive);
 }
 
 @keyframes zxzApertureIn {
