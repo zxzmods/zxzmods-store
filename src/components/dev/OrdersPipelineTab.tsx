@@ -3,6 +3,8 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useLanguage } from "@/context/LanguageContext";
 import { formatCRC, formatUSD } from "@/lib/i18n";
+import { getLocalizedItemName } from "@/lib/itemLocalization";
+import { BackdoorDrawer } from "@/components/dev/BackdoorDesignPrimitives";
 import {
   ConfigurableParameter,
   resolveOptionColorHex,
@@ -325,6 +327,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
   const [dateFilter, setDateFilter] = useState<"ALL" | "TODAY" | "7_DAYS" | "30_DAYS" | "CUSTOM">("ALL");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [filtersDrawerOpen, setFiltersDrawerOpen] = useState(false);
 
   // Confirmation Modal state
   const [confirmModal, setConfirmModal] = useState<{
@@ -2845,8 +2848,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                     >
                       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                         <div className="flex-1 min-w-0">
-                          <span className="font-bold text-slate-900 block truncate">
-                            {item.name || item.title || "Artículo"}
+                          <span className="font-bold text-slate-900 block break-words whitespace-normal leading-snug">
+                            {getLocalizedItemName(item, lang)}
                           </span>
                           {item.sku && <span className="text-[10px] text-slate-400 font-mono">SKU: {item.sku}</span>}
                           {item.parametersSummary && (
@@ -2985,9 +2988,9 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                               >
                                 {item.type}
                               </span>
-                              <div className="truncate">
-                                <span className="font-bold text-xs text-slate-900 block truncate group-hover:text-[#C02030] transition-colors">
-                                  {item.name}
+                              <div className="flex-1 min-w-0">
+                                <span className="font-bold text-xs text-slate-900 block break-words whitespace-normal leading-snug group-hover:text-[#C02030] transition-colors">
+                                  {getLocalizedItemName(item, lang)}
                                 </span>
                                 <span className="text-[10px] text-slate-400 font-mono">{item.sku}</span>
                               </div>
@@ -4220,7 +4223,16 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
         idx,
         item,
         qty,
-        displayName: item.title || item.name || (matchedProduct ? (lang === "es" ? matchedProduct.nameEs : matchedProduct.nameEn) : matchedCombo ? (lang === "es" ? matchedCombo.titleEs : matchedCombo.titleEn) : "Pieza"),
+        displayName:
+          (matchedProduct
+            ? lang === "es"
+              ? matchedProduct.nameEs || matchedProduct.nameEn
+              : matchedProduct.nameEn || matchedProduct.nameEs
+            : matchedCombo
+            ? lang === "es"
+              ? matchedCombo.titleEs || matchedCombo.titleEn
+              : matchedCombo.titleEn || matchedCombo.titleEs
+            : "") || getLocalizedItemName(item, lang, lang === "es" ? "Pieza" : "Part"),
         displaySku: item.sku || matchedProduct?.sku || matchedCombo?.slug || baseId || "N/A",
         displayBrand: item.brand || matchedProduct?.brandName || matchedProduct?.brand?.[0] || (matchedCombo ? "ZxZ Combo" : null),
         displayComp: Array.isArray(item.comp) && item.comp.length > 0 ? item.comp : Array.isArray(matchedProduct?.comp) ? matchedProduct.comp : [],
@@ -6500,135 +6512,274 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
   // =========================================================================
   return (
     <div className="space-y-4">
-      {/* Search and Filters Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por # orden, cliente, email o teléfono..."
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-4 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 focus:bg-white transition"
-            />
-          </div>
+      {/* Compact Search & Filter Drawer Trigger Bar */}
+      {(() => {
+        const activeOrdersFilterCount =
+          (statusFilter !== "ALL" ? 1 : 0) + (dateFilter !== "ALL" ? 1 : 0);
+        const activeStageMeta = WORKFLOW_STAGES.find((st) => st.id === statusFilter);
+        const activeDateLabel =
+          dateFilter === "TODAY"
+            ? lang === "es" ? "Hoy" : "Today"
+            : dateFilter === "7_DAYS"
+            ? lang === "es" ? "Últimos 7 Días" : "Last 7 Days"
+            : dateFilter === "30_DAYS"
+            ? lang === "es" ? "Últimos 30 Días" : "Last 30 Days"
+            : dateFilter === "CUSTOM"
+            ? `${fromDate || "..."} → ${toDate || "..."}`
+            : "";
+        const correctedRejectedCount = Math.max(
+          serverCorrectedRejectedCount,
+          orders.filter((o) => isRejectedPaymentCorrected(o)).length
+        );
 
-          <button
-            type="button"
-            onClick={() => fetchOrders(false)}
-            className="p-2 border border-slate-200 hover:bg-slate-50 rounded-xl text-slate-600 self-end sm:self-auto transition"
-            title="Actualizar lista"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
-          </button>
-        </div>
+        return (
+          <div className="zxz-card p-3.5 sm:p-4 space-y-2.5">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+              <div className="relative flex-1 min-w-0 sm:max-w-md">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8]" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder={
+                    lang === "es"
+                      ? "Buscar por # orden, cliente, email o teléfono..."
+                      : "Search by order #, customer, email or phone..."
+                  }
+                  className="zxz-input !pl-9 !pr-4 !min-h-[38px] !text-xs"
+                />
+              </div>
 
-        {/* Status Filter Tabs (Stage 0: COTIZACION) */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-1">
-          <span className="text-[11px] font-bold text-slate-500 mr-1 flex items-center gap-1">
-            <Filter className="w-3 h-3 text-slate-400" />
-            {lang === "es" ? "Estado:" : "Status:"}
-          </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setFiltersDrawerOpen(true)}
+                  className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-2 transition cursor-pointer ${
+                    activeOrdersFilterCount > 0
+                      ? "bg-[#0F172A] text-white border-[#0F172A]"
+                      : "bg-white text-[#334155] border-[#CBD5E1] hover:bg-[#F8FAFC]"
+                  }`}
+                >
+                  <Filter className="w-3.5 h-3.5 shrink-0" />
+                  <span>{lang === "es" ? "Filtros" : "Filters"}</span>
+                  {activeOrdersFilterCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-white/20 text-white font-mono text-[10px] font-bold">
+                      {activeOrdersFilterCount}
+                    </span>
+                  )}
+                  {correctedRejectedCount > 0 && statusFilter !== "PAYMENT_REJECTED" && (
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                  )}
+                </button>
 
-          <button
-            type="button"
-            onClick={() => setStatusFilter("ALL")}
-            className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
-              statusFilter === "ALL"
-                ? "bg-slate-900 text-white"
-                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-            }`}
-          >
-            {lang === "es" ? "Todos los Estados" : "All Stages"}
-          </button>
+                <button
+                  type="button"
+                  onClick={() => fetchOrders(false)}
+                  className="zxz-btn-secondary !min-h-[38px] !px-2.5 !py-2 shrink-0"
+                  title={lang === "es" ? "Actualizar lista" : "Refresh list"}
+                >
+                  <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+                </button>
+              </div>
+            </div>
 
-          {WORKFLOW_STAGES.map((st) => {
-            const isRejectedStage = st.id === "PAYMENT_REJECTED";
-            const correctedCount = isRejectedStage
-              ? Math.max(
-                  serverCorrectedRejectedCount,
-                  orders.filter((o) => isRejectedPaymentCorrected(o)).length
-                )
-              : 0;
-
-            return (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => setStatusFilter(st.id)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition inline-flex items-center gap-1.5 ${
-                  statusFilter === st.id
-                    ? "bg-slate-900 text-white border-slate-900 shadow-xs"
-                    : `${st.color} hover:opacity-85`
-                }`}
-              >
-                <span>{lang === "es" ? st.labelEs : st.labelEn}</span>
-                {isRejectedStage && correctedCount > 0 && (
-                  <span
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-500 text-white shadow-xs"
-                    title={`${correctedCount} ${
-                      lang === "es"
-                        ? "pedido(s) con pago corregido pendiente de revisión"
-                        : "order(s) with corrected payment pending review"
-                    }`}
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
-                    <span>● {correctedCount}</span>
+            {activeOrdersFilterCount > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs">
+                {statusFilter !== "ALL" && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0F172A] text-white text-[11px] font-semibold">
+                    <span>
+                      {lang === "es" ? "Estado:" : "Status:"}{" "}
+                      {activeStageMeta
+                        ? lang === "es"
+                          ? activeStageMeta.labelEs
+                          : activeStageMeta.labelEn
+                        : statusFilter}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setStatusFilter("ALL")}
+                      className="hover:text-red-300 cursor-pointer"
+                    >
+                      ✕
+                    </button>
                   </span>
                 )}
-              </button>
-            );
-          })}
-        </div>
+                {dateFilter !== "ALL" && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F1F5F9] text-[#0F172A] border border-[#CBD5E1] text-[11px] font-semibold">
+                    <span>
+                      {lang === "es" ? "Fecha:" : "Date:"} {activeDateLabel}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDateFilter("ALL");
+                        setFromDate("");
+                        setToDate("");
+                      }}
+                      className="hover:text-[#991B1B] cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter("ALL");
+                    setDateFilter("ALL");
+                    setFromDate("");
+                    setToDate("");
+                  }}
+                  className="text-[11px] font-semibold text-[#991B1B] hover:underline px-1.5 py-1 cursor-pointer"
+                >
+                  {lang === "es" ? "Limpiar filtros" : "Clear filters"}
+                </button>
+              </div>
+            )}
 
-        {/* Date Filter Bar */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
-          <span className="text-[11px] font-bold text-slate-500 mr-1 flex items-center gap-1">
-            <Calendar className="w-3 h-3 text-slate-400" />
-            {lang === "es" ? "Fecha:" : "Date:"}
-          </span>
-
-          {[
-            { id: "ALL", labelEs: "Cualquier Fecha", labelEn: "All Dates" },
-            { id: "TODAY", labelEs: "Hoy", labelEn: "Today" },
-            { id: "7_DAYS", labelEs: "Últimos 7 Días", labelEn: "Last 7 Days" },
-            { id: "30_DAYS", labelEs: "Últimos 30 Días", labelEn: "Last 30 Days" },
-            { id: "CUSTOM", labelEs: "Personalizado", labelEn: "Custom Range" },
-          ].map((d) => (
-            <button
-              key={d.id}
-              type="button"
-              onClick={() => setDateFilter(d.id as any)}
-              className={`px-2.5 py-0.5 rounded-lg text-[11px] font-medium transition ${
-                dateFilter === d.id
-                  ? "bg-slate-800 text-white font-bold"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-              }`}
+            <BackdoorDrawer
+              isOpen={filtersDrawerOpen}
+              onClose={() => setFiltersDrawerOpen(false)}
+              side="right"
+              widthClass="w-full max-w-md"
+              eyebrow={lang === "es" ? "Pedidos y Órdenes" : "Orders Pipeline"}
+              title={lang === "es" ? "Filtros de Pedidos" : "Order Filters"}
+              subtitle={
+                lang === "es"
+                  ? "Filtra por etapa del flujo o rango de fechas."
+                  : "Filter orders by workflow stage or date range."
+              }
+              footer={
+                <div className="flex flex-col-reverse sm:flex-row sm:justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter("ALL");
+                      setDateFilter("ALL");
+                      setFromDate("");
+                      setToDate("");
+                    }}
+                    className="zxz-btn-secondary w-full sm:w-auto"
+                  >
+                    {lang === "es" ? "Limpiar todo" : "Clear all"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFiltersDrawerOpen(false)}
+                    className="zxz-btn-primary w-full sm:w-auto"
+                  >
+                    {lang === "es" ? "Aplicar Filtros" : "Apply Filters"}
+                  </button>
+                </div>
+              }
             >
-              {lang === "es" ? d.labelEs : d.labelEn}
-            </button>
-          ))}
+              <div className="p-5 space-y-6">
+                {/* Status Filter Section */}
+                <div className="space-y-2.5">
+                  <label className="zxz-label flex items-center gap-1.5">
+                    <Filter className="w-3.5 h-3.5 text-[#64748B]" />
+                    <span>{lang === "es" ? "Estado del Pedido" : "Order Stage"}</span>
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setStatusFilter("ALL")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                        statusFilter === "ALL"
+                          ? "bg-[#0F172A] text-white"
+                          : "bg-[#F1F5F9] text-[#334155] hover:bg-[#E2E8F0]"
+                      }`}
+                    >
+                      {lang === "es" ? "Todos los Estados" : "All Stages"}
+                    </button>
 
-          {dateFilter === "CUSTOM" && (
-            <div className="flex items-center gap-1.5 ml-2">
-              <input
-                type="date"
-                value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
-                className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-0.5 text-xs text-slate-800"
-              />
-              <span className="text-slate-400 text-xs">-</span>
-              <input
-                type="date"
-                value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
-                className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-0.5 text-xs text-slate-800"
-              />
-            </div>
-          )}
-        </div>
-      </div>
+                    {WORKFLOW_STAGES.map((st) => {
+                      const isRejectedStage = st.id === "PAYMENT_REJECTED";
+                      const correctedCount = isRejectedStage ? correctedRejectedCount : 0;
+                      return (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => setStatusFilter(st.id)}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition inline-flex items-center gap-1.5 cursor-pointer ${
+                            statusFilter === st.id
+                              ? "bg-[#0F172A] text-white border-[#0F172A] shadow-xs"
+                              : `${st.color} hover:opacity-85`
+                          }`}
+                        >
+                          <span>{lang === "es" ? st.labelEs : st.labelEn}</span>
+                          {isRejectedStage && correctedCount > 0 && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-500 text-white">
+                              <span>● {correctedCount}</span>
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Date Filter Section */}
+                <div className="space-y-2.5 pt-4 border-t border-[#E2E8F0]">
+                  <label className="zxz-label flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-[#64748B]" />
+                    <span>{lang === "es" ? "Rango de Fecha" : "Date Range"}</span>
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      { id: "ALL", labelEs: "Cualquier Fecha", labelEn: "All Dates" },
+                      { id: "TODAY", labelEs: "Hoy", labelEn: "Today" },
+                      { id: "7_DAYS", labelEs: "Últimos 7 Días", labelEn: "Last 7 Days" },
+                      { id: "30_DAYS", labelEs: "Últimos 30 Días", labelEn: "Last 30 Days" },
+                      { id: "CUSTOM", labelEs: "Personalizado", labelEn: "Custom Range" },
+                    ].map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => setDateFilter(d.id as any)}
+                        className={`px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                          dateFilter === d.id
+                            ? "bg-[#0F172A] text-white border-[#0F172A]"
+                            : "bg-white text-[#334155] border-[#CBD5E1] hover:bg-[#F8FAFC]"
+                        }`}
+                      >
+                        {lang === "es" ? d.labelEs : d.labelEn}
+                      </button>
+                    ))}
+                  </div>
+
+                  {dateFilter === "CUSTOM" && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
+                      <div>
+                        <span className="text-[11px] font-semibold text-[#64748B] block mb-1">
+                          {lang === "es" ? "Desde" : "From"}
+                        </span>
+                        <input
+                          type="date"
+                          value={fromDate}
+                          onChange={(e) => setFromDate(e.target.value)}
+                          className="zxz-input !min-h-[38px] !text-xs"
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[11px] font-semibold text-[#64748B] block mb-1">
+                          {lang === "es" ? "Hasta" : "To"}
+                        </span>
+                        <input
+                          type="date"
+                          value={toDate}
+                          onChange={(e) => setToDate(e.target.value)}
+                          className="zxz-input !min-h-[38px] !text-xs"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </BackdoorDrawer>
+          </div>
+        );
+      })()}
 
       {/* Global Feedback Alert */}
       {feedback && (
@@ -7006,8 +7157,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                   </div>
 
                   {/* Items summary */}
-                  <p className="text-xs text-slate-500 truncate pt-0.5">
-                    Piezas:{" "}
+                  <p className="text-xs text-slate-500 break-words whitespace-normal line-clamp-2 pt-0.5">
+                    {lang === "es" ? "Piezas:" : "Parts:"}{" "}
                     {items.length > 0
                       ? items
                           .map((it) => {
@@ -7016,10 +7167,12 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                               : it.parametersSummary
                               ? ` [${it.parametersSummary}]`
                               : "";
-                            return `${it.name || it.title || "Pieza"}${paramSummary} (x${it.quantity || 1})`;
+                            return `${getLocalizedItemName(it, lang, lang === "es" ? "Pieza" : "Part")}${paramSummary} (x${it.quantity || 1})`;
                           })
                           .join(", ")
-                      : "Sin ítems"}
+                      : lang === "es"
+                      ? "Sin ítems"
+                      : "No items"}
                   </p>
                 </div>
 

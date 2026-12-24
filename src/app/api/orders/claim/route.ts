@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCustomerSession } from "@/lib/customerAuth";
+import { hydrateItemsWithLocalization } from "@/lib/orderItemLocalization.server";
 
 export async function GET(request: Request) {
   try {
@@ -45,6 +46,9 @@ export async function GET(request: Request) {
       items = JSON.parse(order.itemsJson || "[]");
     } catch {
       items = [];
+    }
+    if (Array.isArray(items) && items.length > 0) {
+      items = await hydrateItemsWithLocalization(items);
     }
 
     return NextResponse.json({

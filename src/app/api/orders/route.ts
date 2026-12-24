@@ -7,6 +7,7 @@ import { checkRateLimit, createRateLimitResponse, getClientIp } from "@/lib/rate
 import { checkAndAcquireIdempotency, completeIdempotency, releaseIdempotency } from "@/lib/idempotency";
 import { logger, getOrCreateRequestId } from "@/lib/logger";
 import { createInitialSplitPaymentData, isEligibleForSplitPayment } from "@/lib/splitPayment";
+import { hydrateItemsWithLocalization } from "@/lib/orderItemLocalization.server";
 
 export async function GET(request: Request) {
   try {
@@ -474,6 +475,10 @@ export async function POST(request: Request) {
       }
     }
 
+    const localizedItems = Array.isArray(sanitizedItems)
+      ? await hydrateItemsWithLocalization(sanitizedItems)
+      : [];
+
     const orderData: any = {
       orderNumber,
       status,
@@ -489,7 +494,7 @@ export async function POST(request: Request) {
       taxCRC,
       requiresElectronicInvoice,
       electronicInvoiceJson,
-      itemsJson: JSON.stringify(Array.isArray(sanitizedItems) ? sanitizedItems : []),
+      itemsJson: JSON.stringify(localizedItems),
       commentsJson: initialComments,
       serviceType: serviceType || "STORE_PICKUP",
       shippingAddress: shippingAddress || null,

@@ -3,6 +3,7 @@ import { requireStealthSession } from "@/lib/stealthAuth";
 import { prisma } from "@/lib/prisma";
 import { isRejectedPaymentCorrected } from "@/lib/orderWorkflow";
 import { normalizeSearchTerm } from "@/lib/search";
+import { hydrateOrdersListLocalization } from "@/lib/orderItemLocalization.server";
 
 export async function GET(request: Request) {
   const auth = await requireStealthSession();
@@ -162,9 +163,11 @@ export async function GET(request: Request) {
       };
     });
 
+    const hydratedOrders = await hydrateOrdersListLocalization(orders);
+
     return NextResponse.json({
       success: true,
-      orders,
+      orders: hydratedOrders,
       correctedRejectedCount,
       pagination: {
         total,

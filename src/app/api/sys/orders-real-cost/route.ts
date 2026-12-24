@@ -292,11 +292,29 @@ export async function GET(request: Request) {
           id: it?.id || null,
           sku: it?.sku || matchedProd?.sku || matchedCombo?.slug || `ITM-${idx + 1}`,
           title:
+            it?.nameEs ||
+            it?.titleEs ||
             it?.name ||
             it?.title ||
             matchedProd?.nameEs ||
             matchedCombo?.titleEs ||
             `Artículo ${idx + 1}`,
+          nameEs:
+            it?.nameEs ||
+            it?.titleEs ||
+            matchedProd?.nameEs ||
+            matchedCombo?.titleEs ||
+            it?.name ||
+            it?.title ||
+            `Artículo ${idx + 1}`,
+          nameEn:
+            it?.nameEn ||
+            it?.titleEn ||
+            matchedProd?.nameEn ||
+            matchedCombo?.titleEn ||
+            it?.name ||
+            it?.title ||
+            `Item ${idx + 1}`,
           brand: it?.brand || matchedProd?.brandName || (matchedCombo ? "ZxZ Mods" : null),
           imageUrl:
             it?.imageUrl ||

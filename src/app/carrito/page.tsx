@@ -14,6 +14,7 @@ import { useCart } from "@/context/CartContext";
 import { useGarage } from "@/context/GarageContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { formatCRC, formatUSD } from "@/lib/i18n";
+import { getLocalizedItemName } from "@/lib/itemLocalization";
 import { isPlatformOrVehicleMatch, formatModelWithYear, isUniversalFit } from "@/lib/products";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { PreCheckoutOptimizationModal } from "@/components/checkout/PreCheckoutOptimizationModal";
@@ -417,11 +418,11 @@ export default function CartPage() {
                       {/* 1. Main Image */}
                       <div
                         className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-gray-50 border border-gray-200 flex-shrink-0 self-center md:self-start group-hover:opacity-90 transition-opacity"
-                        title={item.title}
+                        title={getLocalizedItemName(item, lang)}
                       >
                         <Image
                           src={item.imageUrl || "/images/logo.png"}
-                          alt={item.title}
+                          alt={getLocalizedItemName(item, lang)}
                           fill
                           className="object-cover"
                         />
@@ -429,11 +430,11 @@ export default function CartPage() {
 
                       {/* 2. Product Information */}
                       <div className="flex-1 min-w-0 flex flex-col justify-between">
-                        <div>
+                        <div className="min-w-0">
                           <div className="flex items-start justify-between gap-3">
-                            <div>
+                            <div className="flex-1 min-w-0">
                               {/* 3. Product Brand */}
-                              <div className="flex items-center gap-1.5 mb-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
                                 <span className="inline-flex items-center gap-1 text-[11px] font-bold text-gray-700 bg-gray-100 px-2 py-0.5 rounded-md border border-gray-200">
                                   <Tag className="w-3 h-3 text-[#C02030]" />
                                   <span>{t.cartProductBrandLabel}</span>
@@ -449,9 +450,9 @@ export default function CartPage() {
 
                               {/* 2. Product Title */}
                               <h3
-                                className="text-sm sm:text-base font-extrabold text-[#111827] leading-snug group-hover:text-[#C02030] transition-colors"
+                                className="text-sm sm:text-base font-extrabold text-[#111827] leading-snug break-words whitespace-normal group-hover:text-[#C02030] transition-colors"
                               >
-                                {item.title}
+                                {getLocalizedItemName(item, lang)}
                               </h3>
 
                               {/* Live US Supplier Availability Chip */}

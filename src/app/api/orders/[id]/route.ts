@@ -8,6 +8,7 @@ import {
   computeOrderInstallationSummary,
   resolveOrderDiscountCRC,
 } from "@/lib/orderFinancials";
+import { hydrateItemsWithLocalization } from "@/lib/orderItemLocalization.server";
 
 export const dynamic = "force-dynamic";
 
@@ -74,6 +75,9 @@ export async function GET(
       items = JSON.parse(order.itemsJson);
     } catch {
       items = [];
+    }
+    if (Array.isArray(items) && items.length > 0) {
+      items = await hydrateItemsWithLocalization(items);
     }
 
     let comments: any[] = [];

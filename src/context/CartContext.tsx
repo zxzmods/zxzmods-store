@@ -17,6 +17,10 @@ export interface CartItem {
   id: string;
   sku?: string;
   title: string;
+  titleEs?: string;
+  titleEn?: string;
+  nameEs?: string;
+  nameEn?: string;
   brand?: string;
   category?: string[];
   comp?: string[];
@@ -284,9 +288,17 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
               const freshLeadMax = matched.supplierLeadDaysMax ?? 21;
               const freshComp = matched.comp || cartItem.comp;
               const compChanged = Boolean(matched.comp && JSON.stringify(cartItem.comp || []) !== JSON.stringify(matched.comp));
+              const freshNameEs = matched.nameEs || matched.p_title || cartItem.nameEs || cartItem.title;
+              const freshNameEn = matched.nameEn || matched.nameEs || matched.p_title || cartItem.nameEn || cartItem.title;
+              const namesChanged =
+                cartItem.nameEs !== freshNameEs ||
+                cartItem.nameEn !== freshNameEn ||
+                cartItem.titleEs !== freshNameEs ||
+                cartItem.titleEn !== freshNameEn;
 
               if (
                 compChanged ||
+                namesChanged ||
                 cartItem.homeInstallation !== freshHomeInstall ||
                 cartItem.priceCRC !== freshPrice ||
                 cartItem.installationPriceCRC !== freshInstallPrice ||
@@ -297,6 +309,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
                 hasChanges = true;
                 return {
                   ...cartItem,
+                  nameEs: freshNameEs,
+                  nameEn: freshNameEn,
+                  titleEs: freshNameEs,
+                  titleEn: freshNameEn,
                   comp: freshComp,
                   homeInstallation: freshHomeInstall,
                   basePriceCRC: freshBasePrice,
@@ -335,8 +351,16 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
               const freshStockMsg = matched.availability?.summaryEs || null;
               const freshLeadMin = matched.leadDaysMin || matched.availability?.leadDaysMin || 7;
               const freshLeadMax = matched.leadDaysMax || matched.availability?.leadDaysMax || 21;
+              const freshTitleEs = matched.titleEs || matched.nameEs || cartItem.titleEs || cartItem.title;
+              const freshTitleEn = matched.titleEn || matched.nameEn || matched.titleEs || cartItem.titleEn || cartItem.title;
+              const comboNamesChanged =
+                cartItem.titleEs !== freshTitleEs ||
+                cartItem.titleEn !== freshTitleEn ||
+                cartItem.nameEs !== freshTitleEs ||
+                cartItem.nameEn !== freshTitleEn;
 
               if (
+                comboNamesChanged ||
                 cartItem.homeInstallation !== freshHomeInstall ||
                 cartItem.installationAvailable !== comboIncludesInstall ||
                 cartItem.priceCRC !== freshPrice ||
@@ -348,6 +372,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
                 hasChanges = true;
                 return {
                   ...cartItem,
+                  titleEs: freshTitleEs,
+                  titleEn: freshTitleEn,
+                  nameEs: freshTitleEs,
+                  nameEn: freshTitleEn,
                   homeInstallation: freshHomeInstall,
                   installationAvailable: comboIncludesInstall,
                   basePriceCRC: freshBasePrice,

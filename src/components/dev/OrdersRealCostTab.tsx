@@ -18,6 +18,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { useLanguage } from "@/context/LanguageContext";
+import { getLocalizedItemName } from "@/lib/itemLocalization";
 import {
   MetalicKpiCard,
   BackdoorDrawer,
@@ -62,6 +63,8 @@ interface RealCostOrderItem {
   id: string | null;
   sku: string;
   title: string;
+  nameEs?: string;
+  nameEn?: string;
   brand: string | null;
   imageUrl: string;
   quantity: number;
@@ -429,7 +432,7 @@ export function OrdersRealCostTab({
       orderId: selectedOrder.id,
       entryType: drawerTab,
       itemKey: matchedItem ? matchedItem.itemKey : null,
-      itemTitle: matchedItem ? matchedItem.title : null,
+      itemTitle: matchedItem ? getLocalizedItemName(matchedItem, lang) : null,
       itemSku: matchedItem ? matchedItem.sku : null,
       quantityCovered: matchedItem ? matchedItem.quantity : 1,
       currency: entryCurrency,
@@ -1132,9 +1135,9 @@ export function OrdersRealCostTab({
                           key={it.itemKey}
                           className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
                         >
-                          <div className="min-w-0">
-                            <span className="font-semibold text-[#0F172A] block truncate">
-                              {it.quantity}x {it.title}
+                          <div className="flex-1 min-w-0">
+                            <span className="font-semibold text-[#0F172A] block break-words whitespace-normal leading-snug">
+                              {it.quantity}x {getLocalizedItemName(it, lang)}
                             </span>
                             <span className="text-[11px] font-mono text-[#64748B]">
                               SKU: {it.sku} • {isEs ? "Proy:" : "Proj:"} $
@@ -1236,7 +1239,7 @@ export function OrdersRealCostTab({
                         },
                         ...selectedOrder.items.map((it) => ({
                           value: it.itemKey,
-                          label: `${it.quantity}x ${it.title}`,
+                          label: `${it.quantity}x ${getLocalizedItemName(it, lang)}`,
                           sublabel: `SKU: ${it.sku}`,
                         })),
                       ]}

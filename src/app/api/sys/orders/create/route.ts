@@ -11,6 +11,7 @@ import {
 } from "@/lib/splitPayment";
 import { normalizeOrderItemWithDiscount } from "@/lib/itemDiscount";
 import { computeOrderInstallationSummary } from "@/lib/orderFinancials";
+import { hydrateItemsWithLocalization } from "@/lib/orderItemLocalization.server";
 
 export async function POST(request: Request) {
   const auth = await requireStealthSession();
@@ -362,7 +363,7 @@ export async function POST(request: Request) {
         discountReason: discountReason || null,
         discountAppliedBy: auth.session.email,
         assignedStaffId: auth.session.userId,
-        itemsJson: JSON.stringify(enrichedItems),
+        itemsJson: JSON.stringify(await hydrateItemsWithLocalization(enrichedItems)),
         serviceDocumentsJson: JSON.stringify(initialServiceDocs),
         notes: finalNotes,
         staffNotes: staffNotes || null,

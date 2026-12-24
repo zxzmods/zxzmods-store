@@ -9,6 +9,7 @@ import { useLanguage } from "@/context/LanguageContext";
 import { useAuth } from "@/context/AuthContext";
 import { Footer } from "@/components/layout/Footer";
 import { uploadPaymentProof } from "@/lib/clientPaymentUpload";
+import { getLocalizedItemName } from "@/lib/itemLocalization";
 import {
   UploadCloud,
   CheckCircle2,
@@ -821,7 +822,7 @@ export default function CheckoutPage() {
                         {item.imageUrl ? (
                           <Image
                             src={item.imageUrl}
-                            alt={item.title}
+                            alt={getLocalizedItemName(item, lang)}
                             fill
                             className="object-cover"
                             sizes="64px"
@@ -836,9 +837,9 @@ export default function CheckoutPage() {
                       {/* Product Info & Line Breakdown */}
                       <div className="flex-1 min-w-0">
                         <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <h3 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug line-clamp-2">
-                              {item.title}
+                          <div className="flex-1 min-w-0">
+                            <h3 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug break-words whitespace-normal line-clamp-2">
+                              {getLocalizedItemName(item, lang)}
                             </h3>
                             {item.selectedParameters && item.selectedParameters.length > 0 && (
                               <div className="flex flex-wrap items-center gap-1.5 mt-1">

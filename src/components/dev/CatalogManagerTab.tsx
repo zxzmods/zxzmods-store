@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useLanguage } from "@/context/LanguageContext";
 import { formatCRC } from "@/lib/i18n";
-import { BackdoorConfirmDialog } from "./BackdoorDesignPrimitives";
+import { BackdoorConfirmDialog, BackdoorDrawer } from "./BackdoorDesignPrimitives";
 import {
   evaluateProductSearch,
   evaluateComboSearch,
@@ -15,6 +15,7 @@ import {
 } from "@/lib/search";
 import {
   Search,
+  Filter,
   Plus,
   Edit2,
   Trash2,
@@ -3536,7 +3537,7 @@ function CustomerTextInputsSection({
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                     {/* Website-styled Required/Optional Toggle */}
                     <button
                       type="button"
@@ -4650,6 +4651,7 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
   const [backdoorDistributorBrand, setBackdoorDistributorBrand] = useState<string>("all");
   const [backdoorInStockOnly, setBackdoorInStockOnly] = useState<boolean>(false);
   const [backdoorDiscountedOnly, setBackdoorDiscountedOnly] = useState<boolean>(false);
+  const [catalogFiltersDrawerOpen, setCatalogFiltersDrawerOpen] = useState<boolean>(false);
 
   // Unsaved changes warning state (User Requirement)
   const [initialFormSnapshot, setInitialFormSnapshot] = useState<string>("");
@@ -8923,7 +8925,7 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
         <div className="relative rounded-3xl bg-rose-50/75 border-2 border-red-300 shadow-md p-5 sm:p-8 space-y-8 backdrop-blur-sm transition-all duration-300">
           {/* Header Bar */}
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-5 border-b border-red-200/80">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={handleRequestExitEditView}
@@ -11383,7 +11385,7 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
                   />
                 ) : (
                   <div className="p-4 rounded-2xl bg-sky-50/70 border border-sky-200 flex items-center justify-between flex-wrap gap-3">
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                       <div className="w-9 h-9 rounded-xl bg-sky-100 border border-sky-200 flex items-center justify-center text-sky-700 shrink-0">
                         <Truck className="w-5 h-5" />
                       </div>
@@ -13273,7 +13275,7 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
                       <label className="text-[11px] font-bold text-slate-700 block">
                         {t.devComboUniqueProductImage}:
                       </label>
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                         {comboForm.uniqueProduct.imageUrl ? (
                           <div className="relative w-14 h-14 rounded-xl bg-slate-100 border border-slate-200 p-1 flex items-center justify-center shrink-0">
                             <img
@@ -14359,361 +14361,436 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
         </div>
       )}
 
-      {/* Top Controls Bar */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveCatalogType("products")}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
-              activeCatalogType === "products"
-                ? "bg-slate-900 text-white shadow-sm"
-                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-            }`}
-          >
-            <Package className="w-3.5 h-3.5" />
-            <span>
-              {lang === "es" ? "Productos" : "Products"} ({products.length})
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveCatalogType("combos")}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
-              activeCatalogType === "combos"
-                ? "bg-slate-900 text-white shadow-sm"
-                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>Combos ({combos.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveCatalogType("price_decreases")}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
-              activeCatalogType === "price_decreases"
-                ? "bg-emerald-700 text-white shadow-sm"
-                : pendingPriceDropsCount > 0
-                ? "bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100"
-                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-            }`}
-          >
-            <TrendingDown className="w-3.5 h-3.5" />
-            <span>{t.priceDropsTabLabel || (lang === "es" ? "Bajas de Precio" : "Price Decreases")}</span>
-            {pendingPriceDropsCount > 0 && (
-              <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black leading-none ${
-                  activeCatalogType === "price_decreases"
-                    ? "bg-white text-emerald-800"
-                    : "bg-emerald-600 text-white"
-                }`}
-              >
-                {pendingPriceDropsCount}
-              </span>
-            )}
-          </button>
-        </div>
+      {/* Top Controls Bar (Responsive + Filter Drawer Trigger) */}
+      {(() => {
+        const activeCatalogFilterCount =
+          (backdoorCategory !== "all" ? 1 : 0) +
+          (backdoorVehicleBrand !== "all" ? 1 : 0) +
+          (backdoorDistributorBrand !== "all" ? 1 : 0) +
+          (backdoorInStockOnly ? 1 : 0) +
+          (backdoorDiscountedOnly ? 1 : 0) +
+          ((activeCatalogType === "products" ? productFilterStatus !== "all" : comboFilterStatus !== "all") ? 1 : 0);
 
-        {activeCatalogType !== "price_decreases" && (
-        <div className="flex items-center gap-3">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-            <input
-              type="text"
-              value={search}
-              onFocus={() => setIsBackdoorSearchFocused(true)}
-              onBlur={() => setTimeout(() => setIsBackdoorSearchFocused(false), 180)}
-              onKeyDown={handleBackdoorSearchKeyDown}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setIsBackdoorSearchFocused(true);
-              }}
-              placeholder={
-                activeCatalogType === "products"
-                  ? lang === "es"
-                    ? "Buscar marca (DRT), vehículo (z10, x3), categoría o SKU..."
-                    : "Search brand (DRT), vehicle (z10, x3), category or SKU..."
-                  : lang === "es"
-                  ? "Filtrar combos (ES/EN, marca, vehículo)..."
-                  : "Search combos (EN/ES, brand, vehicle)..."
-              }
-              className="w-64 sm:w-80 bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-7 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 focus:bg-white"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearch("");
-                  setIsBackdoorSearchFocused(false);
-                }}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-0.5 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-            {isBackdoorSearchFocused && backdoorSmartSuggestions.length > 0 && (
-              <div className="absolute left-0 top-full mt-1.5 w-80 sm:w-96 bg-white border border-slate-200 rounded-2xl shadow-xl z-40 p-2 space-y-1.5">
-                <div className="flex items-center justify-between px-2 pb-1 border-b border-slate-100">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
-                    <Sparkles className="w-3 h-3 text-[#C02030]" />
-                    <span>{t.smartSearchSuggestionsHeader}</span>
+        return (
+          <>
+            <div className="zxz-card p-3.5 sm:p-4 flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3">
+              {/* Primary Catalog Mode Tabs */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveCatalogType("products")}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                    activeCatalogType === "products"
+                      ? "bg-[#0F172A] text-white shadow-xs"
+                      : "bg-[#F1F5F9] text-[#334155] hover:bg-[#E2E8F0]"
+                  }`}
+                >
+                  <Package className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {lang === "es" ? "Productos" : "Products"} ({products.length})
                   </span>
-                  <span className="text-[9px] text-slate-400">Enter</span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {backdoorSmartSuggestions.map((sug: SmartSearchSuggestion) => (
-                    <button
-                      key={sug.id}
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        const leftover =
-                          sug.apply.vehicleModel && !sug.apply.remainingQuery
-                            ? sug.apply.vehicleModel.replace(/-/g, " ")
-                            : sug.apply.modelCategory && !sug.apply.remainingQuery
-                            ? sug.apply.modelCategory
-                            : sug.apply.remainingQuery || "";
-                        applyBackdoorSmartFilters({
-                          distributorBrand: sug.apply.distributorBrand,
-                          vehicleBrand: sug.apply.vehicleBrand,
-                          category: sug.apply.category,
-                          remainingQuery: leftover,
-                        });
-                      }}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                        sug.kind === "combined"
-                          ? "bg-slate-900 text-white border-slate-900 hover:bg-[#C02030] hover:border-[#C02030]"
-                          : sug.kind === "vehicle"
-                          ? "bg-rose-50 text-[#C02030] border-rose-200 hover:bg-[#C02030] hover:text-white"
-                          : sug.kind === "brand"
-                          ? "bg-slate-50 text-slate-900 border-slate-200 hover:bg-slate-900 hover:text-white"
-                          : "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-600 hover:text-white"
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveCatalogType("combos")}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                    activeCatalogType === "combos"
+                      ? "bg-[#0F172A] text-white shadow-xs"
+                      : "bg-[#F1F5F9] text-[#334155] hover:bg-[#E2E8F0]"
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5 shrink-0" />
+                  <span>Combos ({combos.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveCatalogType("price_decreases")}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                    activeCatalogType === "price_decreases"
+                      ? "bg-emerald-700 text-white shadow-xs"
+                      : pendingPriceDropsCount > 0
+                      ? "bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100"
+                      : "bg-[#F1F5F9] text-[#334155] hover:bg-[#E2E8F0]"
+                  }`}
+                >
+                  <TrendingDown className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t.priceDropsTabLabel || (lang === "es" ? "Bajas de Precio" : "Price Decreases")}</span>
+                  {pendingPriceDropsCount > 0 && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black leading-none ${
+                        activeCatalogType === "price_decreases"
+                          ? "bg-white text-emerald-800"
+                          : "bg-emerald-600 text-white"
                       }`}
                     >
-                      <span>{sug.label}</span>
+                      {pendingPriceDropsCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              {activeCatalogType !== "price_decreases" && (
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 min-w-0">
+                  <div className="relative flex-1 min-w-0 sm:w-72">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8] pointer-events-none" />
+                    <input
+                      type="text"
+                      value={search}
+                      onFocus={() => setIsBackdoorSearchFocused(true)}
+                      onBlur={() => setTimeout(() => setIsBackdoorSearchFocused(false), 180)}
+                      onKeyDown={handleBackdoorSearchKeyDown}
+                      onChange={(e) => {
+                        setSearch(e.target.value);
+                        setIsBackdoorSearchFocused(true);
+                      }}
+                      placeholder={
+                        activeCatalogType === "products"
+                          ? lang === "es"
+                            ? "Buscar marca, vehículo, categoría o SKU..."
+                            : "Search brand, vehicle, category or SKU..."
+                          : lang === "es"
+                          ? "Filtrar combos (ES/EN, marca, vehículo)..."
+                          : "Search combos (EN/ES, brand, vehicle)..."
+                      }
+                      className="zxz-input !pl-8 !pr-7 !min-h-[38px] !text-xs w-full"
+                    />
+                    {search && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearch("");
+                          setIsBackdoorSearchFocused(false);
+                        }}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#0F172A] p-0.5 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {isBackdoorSearchFocused && backdoorSmartSuggestions.length > 0 && (
+                      <div className="absolute left-0 right-0 sm:right-auto sm:w-96 top-full mt-1.5 bg-white border border-[#CBD5E1] rounded-2xl shadow-xl z-40 p-2 space-y-1.5">
+                        <div className="flex items-center justify-between px-2 pb-1 border-b border-slate-100">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                            <Sparkles className="w-3 h-3 text-[#C02030]" />
+                            <span>{t.smartSearchSuggestionsHeader}</span>
+                          </span>
+                          <span className="text-[9px] text-slate-400">Enter</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {backdoorSmartSuggestions.map((sug: SmartSearchSuggestion) => (
+                            <button
+                              key={sug.id}
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                const leftover =
+                                  sug.apply.vehicleModel && !sug.apply.remainingQuery
+                                    ? sug.apply.vehicleModel.replace(/-/g, " ")
+                                    : sug.apply.modelCategory && !sug.apply.remainingQuery
+                                    ? sug.apply.modelCategory
+                                    : sug.apply.remainingQuery || "";
+                                applyBackdoorSmartFilters({
+                                  distributorBrand: sug.apply.distributorBrand,
+                                  vehicleBrand: sug.apply.vehicleBrand,
+                                  category: sug.apply.category,
+                                  remainingQuery: leftover,
+                                });
+                              }}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                                sug.kind === "combined"
+                                  ? "bg-slate-900 text-white border-slate-900 hover:bg-[#C02030] hover:border-[#C02030]"
+                                  : sug.kind === "vehicle"
+                                  ? "bg-rose-50 text-[#C02030] border-rose-200 hover:bg-[#C02030] hover:text-white"
+                                  : sug.kind === "brand"
+                                  ? "bg-slate-50 text-slate-900 border-slate-200 hover:bg-slate-900 hover:text-white"
+                                  : "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-600 hover:text-white"
+                              }`}
+                            >
+                              <span>{sug.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {/* Filter Drawer Trigger Button */}
+                    <button
+                      type="button"
+                      onClick={() => setCatalogFiltersDrawerOpen(true)}
+                      className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-2 transition cursor-pointer ${
+                        activeCatalogFilterCount > 0
+                          ? "bg-[#0F172A] text-white border-[#0F172A]"
+                          : "bg-white text-[#334155] border-[#CBD5E1] hover:bg-[#F8FAFC]"
+                      }`}
+                    >
+                      <Filter className="w-3.5 h-3.5 shrink-0" />
+                      <span>{lang === "es" ? "Filtros" : "Filters"}</span>
+                      {activeCatalogFilterCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-white/20 text-white font-mono text-[10px] font-bold">
+                          {activeCatalogFilterCount}
+                        </span>
+                      )}
                     </button>
-                  ))}
+
+                    {activeCatalogType === "products" ? (
+                      <button
+                        type="button"
+                        onClick={handleOpenCreateProduct}
+                        className="zxz-btn-primary flex-1 sm:flex-initial !min-h-[38px] !px-3.5 !py-2 !text-xs"
+                      >
+                        <Plus className="w-3.5 h-3.5 shrink-0" />
+                        <span>{lang === "es" ? "Nuevo Producto" : "New Product"}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleOpenCreateCombo}
+                        className="zxz-btn-primary flex-1 sm:flex-initial !min-h-[38px] !px-3.5 !py-2 !text-xs"
+                      >
+                        <Plus className="w-3.5 h-3.5 shrink-0" />
+                        <span>{lang === "es" ? "Nuevo Combo" : "New Combo"}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Catalog Filters Side Drawer (Hidden until opened) */}
+            <BackdoorDrawer
+              isOpen={catalogFiltersDrawerOpen}
+              onClose={() => setCatalogFiltersDrawerOpen(false)}
+              side="right"
+              widthClass="w-full max-w-md"
+              eyebrow={lang === "es" ? "Catálogo y Combos" : "Catalog & Combos"}
+              title={lang === "es" ? "Filtros del Catálogo" : "Catalog Filters"}
+              subtitle={
+                lang === "es"
+                  ? "Filtra por estado, categoría, marca de vehículo, fabricante, stock u oferta."
+                  : "Filter by status, category, vehicle brand, manufacturer, stock, or sale."
+              }
+              footer={
+                <div className="flex flex-col-reverse sm:flex-row sm:justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={handleClearBackdoorFilters}
+                    className="zxz-btn-secondary w-full sm:w-auto"
+                  >
+                    {t.productsClearFilters || (lang === "es" ? "Limpiar filtros" : "Clear filters")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCatalogFiltersDrawerOpen(false)}
+                    className="zxz-btn-primary w-full sm:w-auto"
+                  >
+                    {lang === "es" ? "Aplicar Filtros" : "Apply Filters"}
+                  </button>
+                </div>
+              }
+            >
+              <div className="p-5 space-y-5">
+                {/* Status Filter (All / Active / Archived) */}
+                <div className="space-y-2">
+                  <label className="zxz-label">
+                    {lang === "es" ? "Estado de Publicación" : "Publication Status"}
+                  </label>
+                  {activeCatalogType === "products" ? (
+                    <div className="grid grid-cols-3 gap-1.5 bg-[#F1F5F9] p-1 rounded-xl border border-[#E2E8F0]">
+                      <button
+                        type="button"
+                        onClick={() => setProductFilterStatus("all")}
+                        className={`px-2 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                          productFilterStatus === "all"
+                            ? "bg-[#0F172A] text-white shadow-2xs"
+                            : "text-[#475569] hover:text-[#0F172A]"
+                        }`}
+                      >
+                        {t.productFilterAll} ({products.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProductFilterStatus("active")}
+                        className={`px-2 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                          productFilterStatus === "active"
+                            ? "bg-[#0F172A] text-white shadow-2xs"
+                            : "text-[#475569] hover:text-[#0F172A]"
+                        }`}
+                      >
+                        {t.productFilterActive} ({activeProductsCount})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProductFilterStatus("archived")}
+                        className={`px-2 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition cursor-pointer ${
+                          productFilterStatus === "archived"
+                            ? "bg-[#0F172A] text-white shadow-2xs"
+                            : "text-[#475569] hover:text-[#0F172A]"
+                        }`}
+                      >
+                        <Archive className="w-3 h-3 shrink-0" />
+                        <span>{t.productFilterArchived} ({archivedProductsCount})</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-1.5 bg-[#F1F5F9] p-1 rounded-xl border border-[#E2E8F0]">
+                      <button
+                        type="button"
+                        onClick={() => setComboFilterStatus("all")}
+                        className={`px-2 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                          comboFilterStatus === "all"
+                            ? "bg-[#0F172A] text-white shadow-2xs"
+                            : "text-[#475569] hover:text-[#0F172A]"
+                        }`}
+                      >
+                        {t.comboFilterAll} ({combos.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setComboFilterStatus("active")}
+                        className={`px-2 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                          comboFilterStatus === "active"
+                            ? "bg-[#0F172A] text-white shadow-2xs"
+                            : "text-[#475569] hover:text-[#0F172A]"
+                        }`}
+                      >
+                        {t.comboFilterActive} ({activeCombosCount})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setComboFilterStatus("archived")}
+                        className={`px-2 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition cursor-pointer ${
+                          comboFilterStatus === "archived"
+                            ? "bg-[#0F172A] text-white shadow-2xs"
+                            : "text-[#475569] hover:text-[#0F172A]"
+                        }`}
+                      >
+                        <Archive className="w-3 h-3 shrink-0" />
+                        <span>{t.comboFilterArchived} ({archivedCombosCount})</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Category */}
+                <div className="space-y-1.5">
+                  <label className="zxz-label">
+                    {t.productsFilterCategory || (lang === "es" ? "Categoría" : "Category")}
+                  </label>
+                  <CustomSelect
+                    value={backdoorCategory}
+                    onChange={setBackdoorCategory}
+                    icon={<Layers className="w-3.5 h-3.5 text-blue-600" />}
+                    labelPrefix=""
+                    options={[
+                      {
+                        value: "all",
+                        label: t.productsAllCategories || (lang === "es" ? "Todas las Categorías" : "All Categories"),
+                        count: availableCategories.length,
+                      },
+                      ...availableCategories.map((c) => ({
+                        value: c.slug,
+                        label: c.title,
+                        count: c.count,
+                      })),
+                    ]}
+                  />
+                </div>
+
+                {/* Vehicle Brand */}
+                <div className="space-y-1.5">
+                  <label className="zxz-label">
+                    {t.productsFilterVehicleBrand || (lang === "es" ? "Marca de Vehículo" : "Vehicle Brand")}
+                  </label>
+                  <CustomSelect
+                    value={backdoorVehicleBrand}
+                    onChange={setBackdoorVehicleBrand}
+                    icon={<Car className="w-3.5 h-3.5 text-[#C02030]" />}
+                    labelPrefix=""
+                    options={[
+                      {
+                        value: "all",
+                        label: t.productsAllVehicleBrands || (lang === "es" ? "Todos los Vehículos" : "All Vehicles"),
+                        count: availableVehicleBrands.length,
+                      },
+                      ...availableVehicleBrands.map((vb) => ({
+                        value: vb.slug,
+                        label: vb.title,
+                        count: vb.count,
+                      })),
+                    ]}
+                  />
+                </div>
+
+                {/* Distributor Brand */}
+                <div className="space-y-1.5">
+                  <label className="zxz-label">
+                    {t.productsFilterDistributorBrand || (lang === "es" ? "Marca Fabricante" : "Dealer Brand")}
+                  </label>
+                  <CustomSelect
+                    value={backdoorDistributorBrand}
+                    onChange={setBackdoorDistributorBrand}
+                    icon={<Tag className="w-3.5 h-3.5 text-slate-500" />}
+                    labelPrefix=""
+                    options={[
+                      {
+                        value: "all",
+                        label: t.productsAllDistributorBrands || (lang === "es" ? "Todas las Marcas" : "All Brands"),
+                        count: availableDistributorBrands.length,
+                      },
+                      ...availableDistributorBrands.map((db) => ({
+                        value: db.name,
+                        label: db.name,
+                        count: db.count,
+                      })),
+                    ]}
+                  />
+                </div>
+
+                {/* Quick Toggles */}
+                <div className="space-y-2 pt-2 border-t border-[#E2E8F0]">
+                  <label className="zxz-label">
+                    {lang === "es" ? "Condiciones Rápidas" : "Quick Conditions"}
+                  </label>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setBackdoorInStockOnly(!backdoorInStockOnly)}
+                      disabled={!hasInStockItems && !backdoorInStockOnly}
+                      className={`px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition border cursor-pointer ${
+                        backdoorInStockOnly
+                          ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                          : hasInStockItems
+                          ? "bg-[#F8FAFC] text-[#334155] border-[#CBD5E1] hover:bg-[#F1F5F9]"
+                          : "bg-slate-50 text-slate-400 border-slate-200 opacity-50 cursor-not-allowed"
+                      }`}
+                    >
+                      <span className={`w-2 h-2 rounded-full ${backdoorInStockOnly ? "bg-white" : "bg-emerald-500"}`} />
+                      <span>{t.productsFilterInStock || (lang === "es" ? "En Stock" : "In Stock")}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setBackdoorDiscountedOnly(!backdoorDiscountedOnly)}
+                      disabled={!hasDiscountedItems && !backdoorDiscountedOnly}
+                      className={`px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition border cursor-pointer ${
+                        backdoorDiscountedOnly
+                          ? "bg-[#C02030] text-white border-[#C02030] shadow-xs"
+                          : hasDiscountedItems
+                          ? "bg-[#F8FAFC] text-[#334155] border-[#CBD5E1] hover:bg-[#F1F5F9]"
+                          : "bg-slate-50 text-slate-400 border-slate-200 opacity-50 cursor-not-allowed"
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{t.productsFilterDiscounted || (lang === "es" ? "En Oferta" : "On Sale")}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            {activeCatalogType === "products" && (
-              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setProductFilterStatus("all")}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
-                    productFilterStatus === "all"
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {t.productFilterAll} ({products.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setProductFilterStatus("active")}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
-                    productFilterStatus === "active"
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {t.productFilterActive} ({activeProductsCount})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setProductFilterStatus("archived")}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 transition ${
-                    productFilterStatus === "archived"
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  <Archive className="w-3 h-3 text-amber-600" />
-                  <span>{t.productFilterArchived} ({archivedProductsCount})</span>
-                </button>
-              </div>
-            )}
-
-            {activeCatalogType === "combos" && (
-              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setComboFilterStatus("all")}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
-                    comboFilterStatus === "all"
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {t.comboFilterAll} ({combos.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setComboFilterStatus("active")}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
-                    comboFilterStatus === "active"
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {t.comboFilterActive} ({activeCombosCount})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setComboFilterStatus("archived")}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 transition ${
-                    comboFilterStatus === "archived"
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  <Archive className="w-3 h-3 text-amber-600" />
-                  <span>{t.comboFilterArchived} ({archivedCombosCount})</span>
-                </button>
-              </div>
-            )}
-
-            {activeCatalogType === "products" ? (
-              <button
-                type="button"
-                onClick={handleOpenCreateProduct}
-                className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold py-1.5 px-3.5 rounded-xl flex items-center gap-1.5 transition shadow-sm"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{lang === "es" ? "Nuevo Producto" : "New Product"}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleOpenCreateCombo}
-                className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold py-1.5 px-3.5 rounded-xl flex items-center gap-1.5 transition shadow-sm"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{lang === "es" ? "Nuevo Combo" : "New Combo"}</span>
-              </button>
-            )}
-          </div>
-        </div>
-        )}
-      </div>
-
-      {/* Separated Catalog Parameters Filter Bar (Category, Vehicle Brand, Distributor Brand, In Stock, Discounted) */}
-      {activeCatalogType !== "price_decreases" && (
-      <div className="bg-white p-3.5 sm:p-4 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Category Parameter Dropdown (Zero Mock Data: strictly present categories only) */}
-          <CustomSelect
-            value={backdoorCategory}
-            onChange={setBackdoorCategory}
-            icon={<Layers className="w-3.5 h-3.5 text-blue-600" />}
-            labelPrefix={`${t.productsFilterCategory || (lang === "es" ? "Categoría" : "Category")}:`}
-            options={[
-              {
-                value: "all",
-                label: t.productsAllCategories || (lang === "es" ? "Todas las Categorías" : "All Categories"),
-                count: availableCategories.length,
-              },
-              ...availableCategories.map((c) => ({
-                value: c.slug,
-                label: c.title,
-                count: c.count,
-              })),
-            ]}
-          />
-
-          {/* Vehicle Brand Parameter Dropdown (Zero Mock Data: strictly present brands only) */}
-          <CustomSelect
-            value={backdoorVehicleBrand}
-            onChange={setBackdoorVehicleBrand}
-            icon={<Car className="w-3.5 h-3.5 text-[#C02030]" />}
-            labelPrefix={`${t.productsFilterVehicleBrand || (lang === "es" ? "Marca de Vehículo" : "Vehicle Brand")}:`}
-            options={[
-              {
-                value: "all",
-                label: t.productsAllVehicleBrands || (lang === "es" ? "Todos los Vehículos" : "All Vehicles"),
-                count: availableVehicleBrands.length,
-              },
-              ...availableVehicleBrands.map((vb) => ({
-                value: vb.slug,
-                label: vb.title,
-                count: vb.count,
-              })),
-            ]}
-          />
-
-          {/* Distributor Brand Parameter Dropdown (Zero Mock Data: strictly present brands only) */}
-          <CustomSelect
-            value={backdoorDistributorBrand}
-            onChange={setBackdoorDistributorBrand}
-            icon={<Tag className="w-3.5 h-3.5 text-slate-500" />}
-            labelPrefix={`${t.productsFilterDistributorBrand || (lang === "es" ? "Marca Fabricante" : "Dealer Brand")}:`}
-            options={[
-              {
-                value: "all",
-                label: t.productsAllDistributorBrands || (lang === "es" ? "Todas las Marcas" : "All Brands"),
-                count: availableDistributorBrands.length,
-              },
-              ...availableDistributorBrands.map((db) => ({
-                value: db.name,
-                label: db.name,
-                count: db.count,
-              })),
-            ]}
-          />
-
-          {/* In Stock Toggle Parameter */}
-          <button
-            type="button"
-            onClick={() => setBackdoorInStockOnly(!backdoorInStockOnly)}
-            disabled={!hasInStockItems && !backdoorInStockOnly}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition border ${
-              backdoorInStockOnly
-                ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
-                : hasInStockItems
-                ? "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                : "bg-slate-50 text-slate-400 border-slate-200 opacity-50 cursor-not-allowed"
-            }`}
-          >
-            <span className={`w-2 h-2 rounded-full ${backdoorInStockOnly ? "bg-white" : "bg-emerald-500"}`} />
-            <span>{t.productsFilterInStock || (lang === "es" ? "En Stock" : "In Stock")}</span>
-          </button>
-
-          {/* Discounted Toggle Parameter */}
-          <button
-            type="button"
-            onClick={() => setBackdoorDiscountedOnly(!backdoorDiscountedOnly)}
-            disabled={!hasDiscountedItems && !backdoorDiscountedOnly}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition border ${
-              backdoorDiscountedOnly
-                ? "bg-[#C02030] text-white border-[#C02030] shadow-xs"
-                : hasDiscountedItems
-                ? "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                : "bg-slate-50 text-slate-400 border-slate-200 opacity-50 cursor-not-allowed"
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>{t.productsFilterDiscounted || (lang === "es" ? "En Oferta" : "On Sale")}</span>
-          </button>
-        </div>
-
-        {/* Clear Filters Button (shown when any filter is active) */}
-        {hasActiveBackdoorFilters && (
-          <button
-            type="button"
-            onClick={handleClearBackdoorFilters}
-            className="text-xs font-bold text-slate-500 hover:text-red-600 flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-red-50 transition"
-          >
-            <X className="w-3.5 h-3.5" />
-            <span>{t.productsClearFilters || (lang === "es" ? "Limpiar filtros" : "Clear filters")}</span>
-          </button>
-        )}
-      </div>
-      )}
+            </BackdoorDrawer>
+          </>
+        );
+      })()}
 
       {/* Active Filter Pills Bar */}
       {activeCatalogType !== "price_decreases" && hasActiveBackdoorFilters && (
@@ -14917,10 +14994,135 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
         );
       })()}
 
-      {/* PRODUCTS TABLE */}
+      {/* PRODUCTS LIST (MOBILE CARDS < 768px + DESKTOP TABLE >= 768px) */}
       {activeCatalogType === "products" && (
-        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
-          <table className="w-full text-left text-xs">
+        <div className="space-y-3">
+          {/* Mobile Product Cards */}
+          <div className="md:hidden space-y-3">
+            {filteredProducts.map((prod) => {
+              const resolvedDisc =
+                Number(prod.dealerDiscountPercent) ||
+                getDealerBrandDiscount(
+                  prod.brandName || (Array.isArray(prod.brand) ? prod.brand[0] : "")
+                ) ||
+                0;
+              const liveInfo = computeProductLivePricing(
+                { ...prod, dealerDiscountPercent: resolvedDisc },
+                liveExchangeRate
+              );
+              const prodDisplayTitle =
+                lang === "es"
+                  ? prod.nameEs || prod.p_title || prod.nameEn
+                  : prod.nameEn || prod.nameEs || prod.p_title;
+
+              return (
+                <div
+                  key={prod.id}
+                  className={`zxz-card p-3.5 space-y-3 overflow-hidden ${liveInfo.hasProfitAlert ? "border-rose-300 bg-rose-50/20" : ""}`}
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-14 h-14 rounded-xl bg-slate-50 border border-slate-200 p-1 flex items-center justify-center shrink-0">
+                      <img
+                        src={prod.imageUrl || "/products/z10_bikeman_exhaust.webp"}
+                        alt={prodDisplayTitle || ""}
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    </div>
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono font-bold text-[11px] text-[#0F172A] break-all">
+                          {prod.sku}
+                        </span>
+                        {liveInfo.hasProfitAlert && (
+                          <span className="inline-flex items-center gap-1 text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-300">
+                            <AlertTriangle className="w-2.5 h-2.5 text-rose-600" />
+                            <span>-{liveInfo.profitLossPercent}%</span>
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs font-semibold text-[#0F172A] break-words whitespace-normal leading-snug">
+                        {prodDisplayTitle}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <span className="text-[10px] font-mono font-bold text-[#0F172A] bg-[#F8FAFC] border border-[#E2E8F0] px-2 py-0.5 rounded-md">
+                          {formatCRC(prod.priceCRC)}
+                        </span>
+                        <span className="text-[10px] font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                          {lang === "es" ? "Gan:" : "Prof:"} {formatCRC(liveInfo.effectiveProfitCRC)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-2.5 border-t border-[#E2E8F0]">
+                    {liveInfo.hasProfitAlert && (
+                      <button
+                        type="button"
+                        disabled={adjustingProductId === prod.id}
+                        onClick={() => handleAdjustProductLockedPrice(prod)}
+                        className="px-2.5 py-1.5 text-white bg-rose-600 hover:bg-rose-700 rounded-lg text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${adjustingProductId === prod.id ? "animate-spin" : ""}`} />
+                        <span>{lang === "es" ? "Ajustar ₡" : "Adjust ₡"}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditProduct(prod)}
+                      className="zxz-btn-secondary !min-h-[34px] !px-3 !py-1 !text-xs flex-1 sm:flex-initial"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                      <span>{lang === "es" ? "Editar" : "Edit"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleArchiveProduct(prod)}
+                      className={`min-h-[34px] px-2.5 py-1 rounded-xl border text-xs font-semibold flex items-center justify-center transition cursor-pointer ${
+                        prod.isArchived
+                          ? "border-amber-200 bg-amber-50 text-amber-700"
+                          : "border-[#E2E8F0] bg-white text-[#475569]"
+                      }`}
+                      title={prod.isArchived ? t.productUnarchiveBtn : t.productArchiveBtn}
+                    >
+                      {prod.isArchived ? <ArchiveRestore className="w-3.5 h-3.5" /> : <Archive className="w-3.5 h-3.5" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEliminateModal(prod)}
+                      className="min-h-[34px] px-2.5 py-1 rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] flex items-center justify-center transition cursor-pointer"
+                      title={t.productEliminateBtn}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+            {filteredProducts.length === 0 && (
+              <div className="zxz-card py-10 px-4 text-center text-slate-400 space-y-2">
+                <Package className="w-8 h-8 mx-auto text-slate-300" />
+                <p className="font-semibold text-xs text-slate-600">
+                  {lang === "es"
+                    ? "No se encontraron productos con los filtros seleccionados."
+                    : "No products found matching the selected filters."}
+                </p>
+                {hasActiveBackdoorFilters && (
+                  <button
+                    type="button"
+                    onClick={handleClearBackdoorFilters}
+                    className="text-xs font-bold text-[#C02030] hover:underline"
+                  >
+                    {lang === "es" ? "Limpiar todos los filtros" : "Clear all filters"}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Desktop Product Table */}
+          <div className="hidden md:block zxz-card overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px] font-bold tracking-wider">
               <tr>
                 <th className="p-3.5">{lang === "es" ? "SKU / Producto" : "SKU / Product"}</th>
@@ -14945,7 +15147,7 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
                 return (
                 <tr key={prod.id} className={`hover:bg-slate-50/70 transition ${liveInfo.hasProfitAlert ? "bg-rose-50/30" : ""}`}>
                   <td className="p-3.5">
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                       <div className="w-10 h-10 rounded-lg bg-slate-50 border border-slate-200 p-1 flex items-center justify-center shrink-0">
                         <img
                           src={prod.imageUrl || "/products/z10_bikeman_exhaust.webp"}
@@ -14963,7 +15165,7 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
                             </span>
                           )}
                         </div>
-                        <span className="text-slate-600 text-[11px] line-clamp-1">
+                        <span className="text-slate-600 text-[11px] break-words whitespace-normal line-clamp-2">
                           {lang === "es" ? (prod.nameEs || prod.p_title || prod.nameEn) : (prod.nameEn || prod.nameEs || prod.p_title)}
                         </span>
                       </div>
@@ -15145,15 +15347,18 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
                 </tr>
               )}
             </tbody>
-          </table>
+              </table>
+            </div>
+          </div>
         </div>
       )}
 
       {/* COMBOS TABLE */}
       {activeCatalogType === "combos" && (
         <div className="space-y-4">
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
-            <table className="w-full text-left text-xs">
+          <div className="zxz-card overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px] font-bold tracking-wider">
                 <tr>
                   <th className="p-3.5">{lang === "es" ? "Combo / Título" : "Combo / Title"}</th>
@@ -15178,7 +15383,7 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
                   return (
                     <tr key={combo.id} className="hover:bg-slate-50/70 transition">
                       <td className="p-3.5">
-                        <div className="flex items-center gap-3">
+                        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                           <div className="w-12 h-10 rounded-lg bg-slate-50 border border-slate-200 p-1 flex items-center justify-center shrink-0">
                             <img
                               src={combo.imageUrl || "/images/sxs/z10_front.png"}
@@ -15352,7 +15557,8 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
                   </tr>
                 )}
             </tbody>
-            </table>
+              </table>
+            </div>
           </div>
         </div>
       )}

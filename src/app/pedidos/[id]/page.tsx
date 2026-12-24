@@ -20,6 +20,7 @@ import { useCart } from "@/context/CartContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { getWhatsAppUrl } from "@/config/company";
 import { formatCRC, formatUSD, convertCRCToUSD } from "@/lib/i18n";
+import { getLocalizedItemName } from "@/lib/itemLocalization";
 import { hasAnyConfirmedPayment } from "@/lib/orderReceipt";
 import { OrderElectronicInvoiceCard } from "@/components/orders/OrderElectronicInvoiceCard";
 import {
@@ -1581,11 +1582,7 @@ export default function OrderDetailPage() {
                         const itemPrice = item.priceCRC || 0;
                         const qty = item.quantity || 1;
                         const lineTotal = itemPrice * qty;
-                        const itemDisplayTitle =
-                          (lang === "es"
-                            ? item.nameEs || item.title || item.name || item.nameEn
-                            : item.nameEn || item.title || item.name || item.nameEs) ||
-                          (lang === "es" ? "Artículo" : "Item");
+                        const itemDisplayTitle = getLocalizedItemName(item, lang);
                         const isComboItem = String(item.type || "").toLowerCase() === "combo";
                         const isCustomItem = String(item.type || "").toLowerCase() === "custom";
                         const itemSlugOrSku = item.slug || item.sku || item.id;
@@ -1596,10 +1593,10 @@ export default function OrderDetailPage() {
                         return (
                           <div
                             key={idx}
-                            className="p-4 rounded-2xl bg-gray-50/70 border border-gray-200/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-all hover:border-gray-300"
+                            className="p-3.5 sm:p-4 rounded-2xl bg-gray-50/70 border border-gray-200/80 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4 overflow-hidden transition-all hover:border-gray-300"
                           >
-                            <div className="flex items-center gap-3.5 min-w-0">
-                              <div className="relative w-16 h-16 rounded-xl overflow-hidden bg-white border border-gray-200 flex-shrink-0">
+                            <div className="flex items-start sm:items-center gap-3 sm:gap-3.5 w-full sm:flex-1 min-w-0">
+                              <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden bg-white border border-gray-200 flex-shrink-0">
                                 <Image
                                   src={item.imageUrl || "/images/logo.png"}
                                   alt={itemDisplayTitle}
@@ -1608,29 +1605,29 @@ export default function OrderDetailPage() {
                                 />
                               </div>
 
-                              <div className="min-w-0 space-y-1">
+                              <div className="flex-1 min-w-0 space-y-1">
                                 {itemHref ? (
                                   <Link
                                     href={itemHref}
-                                    className="text-sm font-bold text-gray-900 hover:text-[#0052CC] transition-colors truncate block"
+                                    className="text-sm font-bold text-gray-900 hover:text-[#0052CC] transition-colors break-words whitespace-normal leading-snug block"
                                   >
                                     {itemDisplayTitle}
                                   </Link>
                                 ) : (
-                                  <span className="text-sm font-bold text-gray-900 truncate block">
+                                  <span className="text-sm font-bold text-gray-900 break-words whitespace-normal leading-snug block">
                                     {itemDisplayTitle}
                                   </span>
                                 )}
 
-                                <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs">
                                   {item.brand && (
-                                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0052CC] bg-[#EBF3FC] border border-[#C2DBFE] px-2 py-0.5 rounded-md">
-                                      <Tag className="w-3 h-3 text-[#0052CC]" />
-                                      <span>{item.brand}</span>
+                                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0052CC] bg-[#EBF3FC] border border-[#C2DBFE] px-2 py-0.5 rounded-md max-w-full truncate">
+                                      <Tag className="w-3 h-3 text-[#0052CC] shrink-0" />
+                                      <span className="truncate">{item.brand}</span>
                                     </span>
                                   )}
                                   <span className="text-gray-500 font-mono text-[11px]">
-                                    Cant: {qty} × {formatPrice(itemPrice)}
+                                    {lang === "es" ? "Cant:" : "Qty:"} {qty} × {formatPrice(itemPrice)}
                                   </span>
                                 </div>
 

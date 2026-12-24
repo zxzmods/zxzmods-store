@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useLanguage } from "@/context/LanguageContext";
 import { formatCRC } from "@/lib/i18n";
+import { getLocalizedItemName } from "@/lib/itemLocalization";
 import {
   evaluateProductSearch,
   evaluateComboSearch,
@@ -866,8 +867,10 @@ export function CreateOrderTab({
                         >
                           {it.type}
                         </span>
-                        <div className="min-w-0">
-                          <span className="font-semibold text-slate-900 block break-words">{it.name}</span>
+                        <div className="flex-1 min-w-0">
+                          <span className="font-semibold text-slate-900 block break-words whitespace-normal leading-snug">
+                            {getLocalizedItemName(it, lang)}
+                          </span>
                           {it.sku && <span className="text-[10px] text-slate-400 font-mono block truncate">{it.sku}</span>}
                           {it.parametersSummary && (
                             <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-[#1E3A8A] bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md break-words">
@@ -979,9 +982,9 @@ export function CreateOrderTab({
                         >
                           {item.type}
                         </span>
-                        <div className="truncate">
-                          <span className="font-bold text-xs text-slate-900 block truncate group-hover:text-[#C02030] transition-colors">
-                            {item.name}
+                        <div className="flex-1 min-w-0">
+                          <span className="font-bold text-xs text-slate-900 block break-words whitespace-normal leading-snug group-hover:text-[#C02030] transition-colors">
+                            {getLocalizedItemName(item, lang)}
                           </span>
                           <span className="text-[10px] text-slate-400 font-mono">{item.sku}</span>
                         </div>

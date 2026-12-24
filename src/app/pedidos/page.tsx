@@ -876,9 +876,9 @@ export default function PedidosPage() {
                           return (
                             <div
                               key={idx}
-                              className="p-3.5 rounded-2xl bg-gray-50/70 border border-gray-100 flex items-center justify-between gap-3"
+                              className="p-3.5 rounded-2xl bg-gray-50/70 border border-gray-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3 overflow-hidden"
                             >
-                              <div className="flex items-center gap-3 min-w-0">
+                              <div className="flex items-start sm:items-center gap-3 flex-1 min-w-0">
                                 <div className="w-12 h-12 rounded-xl bg-white border border-gray-200 overflow-hidden flex-shrink-0 relative flex items-center justify-center">
                                   {item.imageUrl ? (
                                     <Image
@@ -891,12 +891,14 @@ export default function PedidosPage() {
                                     <Package className="w-5 h-5 text-gray-400" />
                                   )}
                                 </div>
-                                <div className="min-w-0">
-                                  <h4 className="text-xs font-bold text-gray-900 truncate">
+                                <div className="flex-1 min-w-0">
+                                  <h4 className="text-xs font-bold text-gray-900 break-words whitespace-normal leading-snug">
                                     {itemDisplayTitle}
                                   </h4>
-                                  <div className="flex items-center gap-2 text-[11px] text-gray-500 mt-0.5">
-                                    <span className="font-mono">Cant: {qty}</span>
+                                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-gray-500 mt-0.5">
+                                    <span className="font-mono">
+                                      {lang === "es" ? "Cant:" : "Qty:"} {qty}
+                                    </span>
                                     {item.withInstallation && (
                                       <span className="text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded text-[10px] font-semibold">
                                         + {lang === "es" ? "Instalación" : "Installation"}

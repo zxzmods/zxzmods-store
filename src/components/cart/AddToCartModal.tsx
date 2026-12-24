@@ -7,6 +7,7 @@ import { useCart } from "@/context/CartContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ProductItem } from "@/lib/products";
+import { getLocalizedItemName } from "@/lib/itemLocalization";
 import {
   Check,
   X,
@@ -167,14 +168,14 @@ export function AddToCartModal() {
               <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-slate-100 border border-slate-200 overflow-hidden flex-shrink-0">
                 <Image
                   src={liveAddedItem.imageUrl || "/images/sxs/z10_front.png"}
-                  alt={liveAddedItem.title}
+                  alt={getLocalizedItemName(liveAddedItem, lang)}
                   fill
                   className="object-cover"
                 />
               </div>
               <div className="flex-1 min-w-0">
-                <h4 className="text-sm sm:text-base font-bold text-slate-900 line-clamp-2 leading-snug">
-                  {liveAddedItem.title}
+                <h4 className="text-sm sm:text-base font-bold text-slate-900 break-words line-clamp-2 leading-snug">
+                  {getLocalizedItemName(liveAddedItem, lang)}
                 </h4>
                 {liveAddedItem.parametersSummary && (
                   <p className="text-xs text-slate-500 truncate mt-0.5">

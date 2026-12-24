@@ -11,6 +11,7 @@ import { Footer } from "@/components/layout/Footer";
 import { useAuth } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { formatCRC } from "@/lib/i18n";
+import { getLocalizedItemName } from "@/lib/itemLocalization";
 import {
   Package,
   CheckCircle2,
@@ -221,7 +222,7 @@ export default function ClaimOrderPage() {
                   <div key={idx} className="p-3 sm:p-3.5 flex items-start justify-between gap-3 text-xs">
                     <div className="min-w-0 flex-1 pr-1">
                       <span className="font-bold text-slate-900 block break-words leading-snug">
-                        {it.name || it.title || t.claimItemDefaultTitle}
+                        {getLocalizedItemName(it, lang, t.claimItemDefaultTitle)}
                       </span>
                       {it.sku && (
                         <span className="text-[10px] text-slate-400 font-mono block truncate max-w-full mt-0.5" title={it.sku}>

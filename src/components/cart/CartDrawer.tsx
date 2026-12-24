@@ -8,6 +8,7 @@ import { useCart } from "@/context/CartContext";
 import { useGarage } from "@/context/GarageContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { formatCRC, formatUSD } from "@/lib/i18n";
+import { getLocalizedItemName } from "@/lib/itemLocalization";
 import { PaymentPlanSelector } from "@/components/cart/PaymentPlanSelector";
 import {
   X,
@@ -197,11 +198,11 @@ export function CartDrawer() {
             >
               <div
                 className="relative w-12 h-12 rounded-lg overflow-hidden bg-white border border-gray-200 flex-shrink-0 group-hover:opacity-90 transition-opacity"
-                title={lastAddedItem.title}
+                title={getLocalizedItemName(lastAddedItem, lang)}
               >
                 <Image
                   src={lastAddedItem.imageUrl || "/images/logo.png"}
-                  alt={lastAddedItem.title}
+                  alt={getLocalizedItemName(lastAddedItem, lang)}
                   fill
                   className="object-cover"
                 />
@@ -209,9 +210,9 @@ export function CartDrawer() {
 
               <div className="flex-1 min-w-0">
                 <div
-                  className="text-xs font-bold text-[#111827] truncate block group-hover:text-[#C02030] transition-colors cursor-pointer"
+                  className="text-xs font-bold text-[#111827] break-words whitespace-normal leading-snug line-clamp-2 block group-hover:text-[#C02030] transition-colors cursor-pointer"
                 >
-                  {lastAddedItem.title}
+                  {getLocalizedItemName(lastAddedItem, lang)}
                 </div>
                 {lastAddedItem.selectedParameters && lastAddedItem.selectedParameters.length > 0 && (
                   <div className="flex flex-wrap gap-1 mt-0.5">
@@ -326,11 +327,11 @@ export function CartDrawer() {
                 >
                   <div
                     className="relative w-16 h-16 rounded-xl overflow-hidden bg-white border border-gray-200 flex-shrink-0 group-hover:opacity-90 transition-opacity block cursor-pointer"
-                    title={item.title}
+                    title={getLocalizedItemName(item, lang)}
                   >
                     <Image
                       src={item.imageUrl || "/images/logo.png"}
-                      alt={item.title}
+                      alt={getLocalizedItemName(item, lang)}
                       fill
                       className="object-cover"
                     />
@@ -338,9 +339,9 @@ export function CartDrawer() {
 
                   <div className="flex-1 min-w-0">
                     <div
-                      className="text-sm font-bold text-[#111827] truncate block group-hover:text-[#C02030] transition-colors cursor-pointer"
+                      className="text-sm font-bold text-[#111827] break-words whitespace-normal leading-snug block group-hover:text-[#C02030] transition-colors cursor-pointer"
                     >
-                      {item.title}
+                      {getLocalizedItemName(item, lang)}
                     </div>
 
                     {/* Configurable Parameters Badges */}
