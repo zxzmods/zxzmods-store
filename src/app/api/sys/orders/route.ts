@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { isRejectedPaymentCorrected } from "@/lib/orderWorkflow";
 import { normalizeSearchTerm } from "@/lib/search";
 import { hydrateOrdersListLocalization } from "@/lib/orderItemLocalization.server";
+import { syncUnpaidQuotationPricesForOrders } from "@/lib/syncQuotationPrices.server";
 
 export async function GET(request: Request) {
   const auth = await requireStealthSession();
@@ -163,7 +164,8 @@ export async function GET(request: Request) {
       };
     });
 
-    const hydratedOrders = await hydrateOrdersListLocalization(orders);
+    const priceSyncedOrders = await syncUnpaidQuotationPricesForOrders(orders);
+    const hydratedOrders = await hydrateOrdersListLocalization(priceSyncedOrders);
 
     return NextResponse.json({
       success: true,

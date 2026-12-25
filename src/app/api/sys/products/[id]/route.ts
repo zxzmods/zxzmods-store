@@ -11,6 +11,7 @@ import { normalizeAudioUrl, normalizeVideoUrl, cleanDescriptionText } from "@/li
 import { cleanupRemovedMediaUrls } from "@/lib/storage";
 import { fetchLiveSupplierAvailability } from "@/lib/supplierAvailability";
 import { sanitizeExtraParts } from "@/lib/catalogExtraParts";
+import { syncAllUnpaidQuotationsInDb } from "@/lib/syncQuotationPrices.server";
 
 function collectProductMediaUrls(p: any): string[] {
   if (!p) return [];
@@ -505,6 +506,11 @@ export async function PATCH(
       where: { id: productId },
       data: updateData,
     });
+
+    // Propagate updated product price to all unpaid COTIZACION orders (never paid or non-quotation orders)
+    if (existingProduct.priceCRC !== updatedProduct.priceCRC) {
+      await syncAllUnpaidQuotationsInDb();
+    }
 
     // Eliminate any replaced or removed media files from cloud/local storage
     try {

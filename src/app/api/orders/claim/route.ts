@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCustomerSession } from "@/lib/customerAuth";
 import { hydrateItemsWithLocalization } from "@/lib/orderItemLocalization.server";
+import { syncUnpaidQuotationPricesForOrders } from "@/lib/syncQuotationPrices.server";
 
 export async function GET(request: Request) {
   try {
@@ -41,9 +42,12 @@ export async function GET(request: Request) {
       );
     }
 
+    const [syncedOrder] = await syncUnpaidQuotationPricesForOrders([order]);
+    const activeOrder = syncedOrder || order;
+
     let items = [];
     try {
-      items = JSON.parse(order.itemsJson || "[]");
+      items = JSON.parse(activeOrder.itemsJson || "[]");
     } catch {
       items = [];
     }
@@ -54,23 +58,23 @@ export async function GET(request: Request) {
     return NextResponse.json({
       success: true,
       order: {
-        id: order.id,
-        orderNumber: order.orderNumber,
-        status: order.status,
-        serviceType: order.serviceType,
-        totalCRC: order.totalCRC,
-        partsSubtotalCRC: order.partsSubtotalCRC,
-        installationCostCRC: order.installationCostCRC,
-        shippingCostCRC: order.shippingCostCRC,
-        pickupCostCRC: order.pickupCostCRC,
-        discountType: order.discountType,
-        discountValue: order.discountValue,
-        discountCRC: order.discountCRC,
-        customerName: order.customerName,
-        customerPhone: order.customerPhone,
-        shippingAddress: order.shippingAddress,
+        id: activeOrder.id,
+        orderNumber: activeOrder.orderNumber,
+        status: activeOrder.status,
+        serviceType: activeOrder.serviceType,
+        totalCRC: activeOrder.totalCRC,
+        partsSubtotalCRC: activeOrder.partsSubtotalCRC,
+        installationCostCRC: activeOrder.installationCostCRC,
+        shippingCostCRC: activeOrder.shippingCostCRC,
+        pickupCostCRC: activeOrder.pickupCostCRC,
+        discountType: activeOrder.discountType,
+        discountValue: activeOrder.discountValue,
+        discountCRC: activeOrder.discountCRC,
+        customerName: activeOrder.customerName,
+        customerPhone: activeOrder.customerPhone,
+        shippingAddress: activeOrder.shippingAddress,
         items,
-        createdAt: order.createdAt,
+        createdAt: activeOrder.createdAt,
       },
     });
   } catch (error) {

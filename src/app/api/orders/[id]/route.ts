@@ -9,6 +9,7 @@ import {
   resolveOrderDiscountCRC,
 } from "@/lib/orderFinancials";
 import { hydrateItemsWithLocalization } from "@/lib/orderItemLocalization.server";
+import { syncUnpaidQuotationPricesForOrders } from "@/lib/syncQuotationPrices.server";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +32,7 @@ export async function GET(
     const stealthSession = await getStealthSession();
     const isStaff = Boolean(stealthSession && (stealthSession.role === "MASTER" || stealthSession.role === "STAFF"));
 
-    const order = await prisma.order.findFirst({
+    let order = await prisma.order.findFirst({
       where: {
         OR: [{ id: orderId }, { orderNumber: orderId }],
       },
@@ -67,6 +68,12 @@ export async function GET(
         { success: false, error: "No autorizado para consultar esta orden" },
         { status: 403 }
       );
+    }
+
+    // Keep unpaid COTIZACION orders synchronized with live catalog prices
+    const [syncedOrder] = await syncUnpaidQuotationPricesForOrders([order]);
+    if (syncedOrder) {
+      order = syncedOrder;
     }
 
     // Parse items & comments safely

@@ -6,6 +6,7 @@ import { recordAuditLog } from "@/lib/audit";
 import { cleanDescriptionText } from "@/lib/products";
 import { cleanupRemovedMediaUrls } from "@/lib/storage";
 import { sanitizeExtraParts } from "@/lib/catalogExtraParts";
+import { syncAllUnpaidQuotationsInDb } from "@/lib/syncQuotationPrices.server";
 
 function revalidateComboPaths(slug?: string) {
   try {
@@ -273,6 +274,11 @@ export async function PATCH(
       where: { id: comboId },
       data: updateData,
     });
+
+    // Propagate updated combo price to all unpaid COTIZACION orders (never paid or non-quotation orders)
+    if (existingCombo.priceCRC !== updatedCombo.priceCRC) {
+      await syncAllUnpaidQuotationsInDb();
+    }
 
     // Eliminate any replaced or removed media files from cloud/local storage
     try {

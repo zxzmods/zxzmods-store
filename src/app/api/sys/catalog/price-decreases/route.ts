@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { syncAllUnpaidQuotationsInDb } from "@/lib/syncQuotationPrices.server";
 import { requireStealthSession } from "@/lib/stealthAuth";
 import { prisma } from "@/lib/prisma";
 import {
@@ -193,6 +194,9 @@ export async function POST(request: Request) {
           { status: 400 }
         );
       }
+      if (action !== "DISMISSED") {
+        await syncAllUnpaidQuotationsInDb();
+      }
       return NextResponse.json({
         success: true,
         batch: batchRes,
@@ -219,6 +223,10 @@ export async function POST(request: Request) {
         { success: false, error: res.error || "No se pudo procesar la solicitud." },
         { status: 400 }
       );
+    }
+
+    if (action !== "DISMISSED") {
+      await syncAllUnpaidQuotationsInDb();
     }
 
     return NextResponse.json({

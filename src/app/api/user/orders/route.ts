@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getCustomerSession } from "@/lib/customerAuth";
 import { cleanExpiredQuotations, generateOrderNumber } from "@/lib/orders";
 import { createInitialSplitPaymentData, isEligibleForSplitPayment } from "@/lib/splitPayment";
+import { syncUnpaidQuotationPricesForOrders } from "@/lib/syncQuotationPrices.server";
 
 export async function GET() {
   try {
@@ -14,10 +15,12 @@ export async function GET() {
       return NextResponse.json({ success: false, orders: [] }, { status: 401 });
     }
 
-    const orders = await prisma.order.findMany({
+    const rawOrders = await prisma.order.findMany({
       where: { userId: session.userId },
       orderBy: { createdAt: "desc" },
     });
+
+    const orders = await syncUnpaidQuotationPricesForOrders(rawOrders);
 
     const orderIds = orders.map((o) => o.id);
     const orderNumbers = orders.map((o) => o.orderNumber);
