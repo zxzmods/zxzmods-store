@@ -4,6 +4,8 @@ import { getCustomerSession } from "@/lib/customerAuth";
 import { hydrateItemsWithLocalization } from "@/lib/orderItemLocalization.server";
 import { syncUnpaidQuotationPricesForOrders } from "@/lib/syncQuotationPrices.server";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);

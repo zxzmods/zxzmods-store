@@ -24,6 +24,7 @@ function stripVariantSuffix(rawId: unknown): string {
 /**
  * Strictly returns true ONLY when an order is in COTIZACION status AND completely unpaid
  * (no payment proof uploaded, no confirmed initial/split/final payment).
+ * Once an order is paid or moves out of COTIZACION, prices stay permanently locked.
  */
 export function isUnpaidQuotationOrder(order: any): boolean {
   if (!order) return false;
@@ -58,106 +59,229 @@ export function isUnpaidQuotationOrder(order: any): boolean {
   return true;
 }
 
-interface CatalogPriceMaps {
-  productsById: Map<string, { id: string; sku: string; slug: string; priceCRC: number; installationPriceCRC: number; isInstallationIncluded: boolean }>;
-  productsBySku: Map<string, { id: string; sku: string; slug: string; priceCRC: number; installationPriceCRC: number; isInstallationIncluded: boolean }>;
-  productsBySlug: Map<string, { id: string; sku: string; slug: string; priceCRC: number; installationPriceCRC: number; isInstallationIncluded: boolean }>;
-  combosById: Map<string, { id: string; slug: string; priceCRC: number; installationPriceCRC: number }>;
-  combosBySlug: Map<string, { id: string; slug: string; priceCRC: number; installationPriceCRC: number }>;
+interface CatalogProductRow {
+  id: string;
+  sku: string;
+  slug: string;
+  nameEs: string;
+  nameEn: string;
+  priceCRC: number;
+  installationPriceCRC: number;
+  isInstallationIncluded: boolean;
+  parametersJson: string | null;
 }
 
-async function loadCatalogPriceMaps(itemsList: any[]): Promise<CatalogPriceMaps> {
+interface CatalogComboRow {
+  id: string;
+  slug: string;
+  titleEs: string;
+  titleEn: string;
+  priceCRC: number;
+  installationPriceCRC: number;
+  parametersJson: string | null;
+}
+
+interface CatalogPriceMaps {
+  productsById: Map<string, CatalogProductRow>;
+  productsBySku: Map<string, CatalogProductRow>;
+  productsBySlug: Map<string, CatalogProductRow>;
+  productsByName: Map<string, CatalogProductRow>;
+  combosById: Map<string, CatalogComboRow>;
+  combosBySlug: Map<string, CatalogComboRow>;
+  combosByTitle: Map<string, CatalogComboRow>;
+}
+
+/**
+ * Loads all Product & Combo pricing records in one lightweight query and indexes them
+ * case-insensitively in JS. Avoids PostgreSQL case-sensitive `{ in: [...] }` misses
+ * when cart/order SKUs or slugs were saved in uppercase or mixed case.
+ */
+async function loadAllCatalogPriceMaps(): Promise<CatalogPriceMaps> {
   const maps: CatalogPriceMaps = {
     productsById: new Map(),
     productsBySku: new Map(),
     productsBySlug: new Map(),
+    productsByName: new Map(),
     combosById: new Map(),
     combosBySlug: new Map(),
+    combosByTitle: new Map(),
   };
 
-  if (itemsList.length === 0) return maps;
-
-  const prodIds = new Set<string>();
-  const prodSkus = new Set<string>();
-  const prodSlugs = new Set<string>();
-  const comboIds = new Set<string>();
-  const comboSlugs = new Set<string>();
-
-  for (const it of itemsList) {
-    if (!it || typeof it !== "object") continue;
-    const typeUpper = String(it.type || "").toUpperCase();
-    if (typeUpper === "CUSTOM") continue;
-
-    const baseId = stripVariantSuffix(it.id);
-    const prodId = stripVariantSuffix(it.productId);
-    const cmbId = stripVariantSuffix(it.comboId);
-    const sku = typeof it.sku === "string" ? it.sku.trim() : "";
-    const slug = typeof it.slug === "string" ? it.slug.trim() : "";
-
-    if (typeUpper === "COMBO" || typeUpper === "PACKAGE" || sku.toLowerCase().startsWith("combo-")) {
-      const cleanComboId = baseId.replace(/^combo-/i, "");
-      if (cmbId) comboIds.add(cmbId);
-      if (cleanComboId) comboIds.add(cleanComboId);
-      if (baseId) comboIds.add(baseId);
-      if (slug) comboSlugs.add(slug);
-      if (sku) comboSlugs.add(sku);
-    } else {
-      if (prodId) prodIds.add(prodId);
-      if (baseId) prodIds.add(baseId);
-      if (sku) prodSkus.add(sku);
-      if (slug) prodSlugs.add(slug);
-      if (baseId) comboIds.add(baseId.replace(/^combo-/i, ""));
-      if (slug) comboSlugs.add(slug);
-    }
-  }
-
-  const productOr: any[] = [];
-  if (prodIds.size > 0) productOr.push({ id: { in: Array.from(prodIds) } });
-  if (prodSkus.size > 0) productOr.push({ sku: { in: Array.from(prodSkus) } });
-  if (prodSlugs.size > 0) productOr.push({ slug: { in: Array.from(prodSlugs) } });
-
-  const comboOr: any[] = [];
-  if (comboIds.size > 0) comboOr.push({ id: { in: Array.from(comboIds) } });
-  if (comboSlugs.size > 0) comboOr.push({ slug: { in: Array.from(comboSlugs) } });
-
   const [products, combos] = await Promise.all([
-    productOr.length > 0
-      ? prisma.product.findMany({
-          where: { OR: productOr },
-          select: {
-            id: true,
-            sku: true,
-            slug: true,
-            priceCRC: true,
-            installationPriceCRC: true,
-            isInstallationIncluded: true,
-          },
-        })
-      : Promise.resolve([]),
-    comboOr.length > 0
-      ? prisma.combo.findMany({
-          where: { OR: comboOr },
-          select: {
-            id: true,
-            slug: true,
-            priceCRC: true,
-            installationPriceCRC: true,
-          },
-        })
-      : Promise.resolve([]),
+    prisma.product.findMany({
+      select: {
+        id: true,
+        sku: true,
+        slug: true,
+        nameEs: true,
+        nameEn: true,
+        priceCRC: true,
+        installationPriceCRC: true,
+        isInstallationIncluded: true,
+        parametersJson: true,
+      },
+    }),
+    prisma.combo.findMany({
+      select: {
+        id: true,
+        slug: true,
+        titleEs: true,
+        titleEn: true,
+        priceCRC: true,
+        installationPriceCRC: true,
+        parametersJson: true,
+      },
+    }),
   ]);
 
   for (const p of products) {
-    maps.productsById.set(p.id, p);
+    maps.productsById.set(normalizeKey(p.id), p);
     if (p.sku) maps.productsBySku.set(normalizeKey(p.sku), p);
     if (p.slug) maps.productsBySlug.set(normalizeKey(p.slug), p);
+    if (p.nameEs) maps.productsByName.set(normalizeKey(p.nameEs), p);
+    if (p.nameEn) maps.productsByName.set(normalizeKey(p.nameEn), p);
   }
+
   for (const c of combos) {
-    maps.combosById.set(c.id, c);
+    maps.combosById.set(normalizeKey(c.id), c);
     if (c.slug) maps.combosBySlug.set(normalizeKey(c.slug), c);
+    if (c.titleEs) maps.combosByTitle.set(normalizeKey(c.titleEs), c);
+    if (c.titleEn) maps.combosByTitle.set(normalizeKey(c.titleEn), c);
   }
 
   return maps;
+}
+
+/**
+ * Refreshes `priceDeltaCRC` on `selectedParameters` from the live catalog `parametersJson`
+ * if a matching parameter/option exists.
+ */
+function refreshSelectedParameters(
+  selectedParameters: any[] | undefined,
+  catalogParametersJson: string | null | undefined
+): { nextSelectedParameters: any[] | undefined; deltaSum: number; paramsChanged: boolean } {
+  if (!Array.isArray(selectedParameters) || selectedParameters.length === 0) {
+    return { nextSelectedParameters: selectedParameters, deltaSum: 0, paramsChanged: false };
+  }
+
+  let liveParams: any[] = [];
+  if (typeof catalogParametersJson === "string" && catalogParametersJson.trim()) {
+    try {
+      const parsed = JSON.parse(catalogParametersJson);
+      if (Array.isArray(parsed)) liveParams = parsed;
+    } catch {}
+  }
+
+  let paramsChanged = false;
+  let deltaSum = 0;
+
+  const nextSelected = selectedParameters.map((sp) => {
+    const oldDelta = Number(sp?.priceDeltaCRC) || 0;
+    let resolvedDelta = oldDelta;
+
+    if (liveParams.length > 0 && sp && typeof sp === "object") {
+      const spParamId = normalizeKey(sp.parameterId);
+      const spParamName = normalizeKey(sp.parameterName);
+      const spOptId = normalizeKey(sp.optionId);
+      const spOptLabel = normalizeKey(sp.optionLabel);
+
+      const matchedParam = liveParams.find(
+        (lp) =>
+          (spParamId && normalizeKey(lp?.id) === spParamId) ||
+          (spParamName &&
+            (normalizeKey(lp?.nameEs) === spParamName ||
+              normalizeKey(lp?.nameEn) === spParamName ||
+              normalizeKey(lp?.name) === spParamName))
+      );
+
+      if (matchedParam && Array.isArray(matchedParam.options)) {
+        const matchedOpt = matchedParam.options.find(
+          (opt: any) =>
+            (spOptId && normalizeKey(opt?.id) === spOptId) ||
+            (spOptLabel &&
+              (normalizeKey(opt?.labelEs) === spOptLabel ||
+                normalizeKey(opt?.labelEn) === spOptLabel ||
+                normalizeKey(opt?.label) === spOptLabel))
+        );
+        if (matchedOpt && typeof matchedOpt.priceDeltaCRC === "number") {
+          resolvedDelta = Math.round(matchedOpt.priceDeltaCRC);
+        }
+      }
+    }
+
+    if (resolvedDelta !== oldDelta) {
+      paramsChanged = true;
+    }
+    deltaSum += resolvedDelta;
+    return resolvedDelta !== oldDelta ? { ...sp, priceDeltaCRC: resolvedDelta } : sp;
+  });
+
+  return { nextSelectedParameters: nextSelected, deltaSum, paramsChanged };
+}
+
+function matchCatalogEntity(
+  it: any,
+  maps: CatalogPriceMaps
+): { kind: "PRODUCT"; entity: CatalogProductRow } | { kind: "COMBO"; entity: CatalogComboRow } | null {
+  const typeUpper = String(it.type || "").toUpperCase();
+  if (typeUpper === "CUSTOM") return null;
+
+  const baseIdKey = normalizeKey(stripVariantSuffix(it.id));
+  const prodIdKey = normalizeKey(stripVariantSuffix(it.productId));
+  const cmbIdKey = normalizeKey(stripVariantSuffix(it.comboId));
+  const skuKey = normalizeKey(it.sku);
+  const slugKey = normalizeKey(it.slug);
+  const nameEsKey = normalizeKey(it.nameEs || it.titleEs);
+  const nameEnKey = normalizeKey(it.nameEn || it.titleEn);
+  const genericNameKey = normalizeKey(it.title || it.name);
+
+  const isExplicitCombo =
+    typeUpper === "COMBO" || typeUpper === "PACKAGE" || skuKey.startsWith("combo-") || baseIdKey.startsWith("combo-");
+
+  const findCombo = (): CatalogComboRow | undefined => {
+    const cleanId = baseIdKey.replace(/^combo-/, "");
+    const cleanSku = skuKey.replace(/^combo-/, "");
+    return (
+      (cmbIdKey ? maps.combosById.get(cmbIdKey) : undefined) ||
+      (cleanId ? maps.combosById.get(cleanId) : undefined) ||
+      (baseIdKey ? maps.combosById.get(baseIdKey) : undefined) ||
+      (slugKey ? maps.combosBySlug.get(slugKey) : undefined) ||
+      (skuKey ? maps.combosBySlug.get(skuKey) : undefined) ||
+      (cleanSku ? maps.combosBySlug.get(cleanSku) : undefined) ||
+      (nameEsKey ? maps.combosByTitle.get(nameEsKey) : undefined) ||
+      (nameEnKey ? maps.combosByTitle.get(nameEnKey) : undefined) ||
+      (genericNameKey ? maps.combosByTitle.get(genericNameKey) : undefined)
+    );
+  };
+
+  const findProduct = (): CatalogProductRow | undefined => {
+    return (
+      (prodIdKey ? maps.productsById.get(prodIdKey) : undefined) ||
+      (baseIdKey ? maps.productsById.get(baseIdKey) : undefined) ||
+      (skuKey ? maps.productsBySku.get(skuKey) : undefined) ||
+      (slugKey ? maps.productsBySlug.get(slugKey) : undefined) ||
+      (baseIdKey ? maps.productsBySku.get(baseIdKey) : undefined) ||
+      (baseIdKey ? maps.productsBySlug.get(baseIdKey) : undefined) ||
+      (skuKey ? maps.productsBySlug.get(skuKey) : undefined) ||
+      (nameEsKey ? maps.productsByName.get(nameEsKey) : undefined) ||
+      (nameEnKey ? maps.productsByName.get(nameEnKey) : undefined) ||
+      (genericNameKey ? maps.productsByName.get(genericNameKey) : undefined)
+    );
+  };
+
+  if (isExplicitCombo) {
+    const c = findCombo();
+    if (c) return { kind: "COMBO", entity: c };
+    const p = findProduct();
+    if (p) return { kind: "PRODUCT", entity: p };
+    return null;
+  }
+
+  const p = findProduct();
+  if (p) return { kind: "PRODUCT", entity: p };
+  const c = findCombo();
+  if (c) return { kind: "COMBO", entity: c };
+  return null;
 }
 
 function recomputeOrderIfChanged(order: any, maps: CatalogPriceMaps): {
@@ -189,70 +313,28 @@ function recomputeOrderIfChanged(order: any, maps: CatalogPriceMaps): {
   const updatedItems = rawItems.map((it) => {
     if (!it || typeof it !== "object") return it;
     const qty = Math.max(1, Math.round(Number(it.quantity) || 1));
-    const typeUpper = String(it.type || "").toUpperCase();
 
-    if (typeUpper === "CUSTOM") {
+    const matched = matchCatalogEntity(it, maps);
+    if (!matched || matched.entity.priceCRC <= 0) {
       const curUnit = Math.max(0, Math.round(Number(it.priceCRC ?? it.unitPriceCRC ?? 0) || 0));
       newPartsSubtotalCRC += curUnit * qty;
       return it;
     }
 
-    const baseId = stripVariantSuffix(it.id);
-    const prodId = stripVariantSuffix(it.productId);
-    const cmbId = stripVariantSuffix(it.comboId);
-    const skuKey = normalizeKey(it.sku);
-    const slugKey = normalizeKey(it.slug);
+    const liveCatalogBaseCRC = Math.round(matched.entity.priceCRC);
 
-    const isCombo =
-      typeUpper === "COMBO" || typeUpper === "PACKAGE" || skuKey.startsWith("combo-");
-
-    let liveCatalogBaseCRC: number | null = null;
-    if (isCombo) {
-      const cleanId = baseId.replace(/^combo-/i, "");
-      const matchedCombo =
-        (cmbId ? maps.combosById.get(cmbId) : undefined) ||
-        (cleanId ? maps.combosById.get(cleanId) : undefined) ||
-        (baseId ? maps.combosById.get(baseId) : undefined) ||
-        (slugKey ? maps.combosBySlug.get(slugKey) : undefined) ||
-        (skuKey ? maps.combosBySlug.get(skuKey) : undefined);
-      if (matchedCombo && matchedCombo.priceCRC > 0) {
-        liveCatalogBaseCRC = Math.round(matchedCombo.priceCRC);
-      }
-    } else {
-      const matchedProd =
-        (prodId ? maps.productsById.get(prodId) : undefined) ||
-        (baseId ? maps.productsById.get(baseId) : undefined) ||
-        (skuKey ? maps.productsBySku.get(skuKey) : undefined) ||
-        (slugKey ? maps.productsBySlug.get(slugKey) : undefined);
-      if (matchedProd && matchedProd.priceCRC > 0) {
-        liveCatalogBaseCRC = Math.round(matchedProd.priceCRC);
-      } else {
-        const cleanId = baseId.replace(/^combo-/i, "");
-        const fallbackCombo =
-          (cleanId ? maps.combosById.get(cleanId) : undefined) ||
-          (slugKey ? maps.combosBySlug.get(slugKey) : undefined);
-        if (fallbackCombo && fallbackCombo.priceCRC > 0) {
-          liveCatalogBaseCRC = Math.round(fallbackCombo.priceCRC);
-        }
-      }
+    // Refresh any selected parameter price deltas against live catalog parametersJson
+    const { nextSelectedParameters, deltaSum, paramsChanged } = refreshSelectedParameters(
+      it.selectedParameters,
+      matched.entity.parametersJson
+    );
+    if (paramsChanged) {
+      anyItemChanged = true;
     }
 
-    if (liveCatalogBaseCRC === null) {
-      const curUnit = Math.max(0, Math.round(Number(it.priceCRC ?? it.unitPriceCRC ?? 0) || 0));
-      newPartsSubtotalCRC += curUnit * qty;
-      return it;
-    }
+    const nextBaseUnitCRC = Math.max(0, Math.round(liveCatalogBaseCRC + deltaSum));
 
-    // Preserve any selected parameter price deltas
-    const paramDeltaSum = Array.isArray(it.selectedParameters)
-      ? it.selectedParameters.reduce(
-          (acc: number, p: any) => acc + (Number(p?.priceDeltaCRC) || 0),
-          0
-        )
-      : 0;
-    const nextBaseUnitCRC = Math.max(0, Math.round(liveCatalogBaseCRC + paramDeltaSum));
-
-    // Preserve any per-item staff discount
+    // Preserve any per-item staff discount on top of the updated live price
     const calc = computeItemDiscountLine(
       nextBaseUnitCRC,
       qty,
@@ -266,7 +348,8 @@ function recomputeOrderIfChanged(order: any, maps: CatalogPriceMaps): {
     if (
       prevPrice !== calc.effectiveUnitPriceCRC ||
       prevOrig !== calc.originalUnitPriceCRC ||
-      (it.basePriceCRC !== undefined && Math.round(Number(it.basePriceCRC) || 0) !== liveCatalogBaseCRC)
+      (it.basePriceCRC !== undefined &&
+        Math.round(Number(it.basePriceCRC) || 0) !== liveCatalogBaseCRC)
     ) {
       anyItemChanged = true;
     }
@@ -275,6 +358,9 @@ function recomputeOrderIfChanged(order: any, maps: CatalogPriceMaps): {
 
     return {
       ...it,
+      ...(nextSelectedParameters !== undefined
+        ? { selectedParameters: nextSelectedParameters }
+        : {}),
       basePriceCRC: liveCatalogBaseCRC,
       originalUnitPriceCRC: calc.originalUnitPriceCRC,
       priceCRC: calc.effectiveUnitPriceCRC,
@@ -285,11 +371,7 @@ function recomputeOrderIfChanged(order: any, maps: CatalogPriceMaps): {
     };
   });
 
-  if (!anyItemChanged) {
-    return { changed: false };
-  }
-
-  // Recompute order-level discount
+  // Also check if order-level partsSubtotalCRC / totalCRC is already out of sync
   const dType = String(order.discountType || "NONE").toUpperCase();
   const dVal = Math.max(0, Number(order.discountValue) || 0);
   let newDiscountCRC = 0;
@@ -305,7 +387,14 @@ function recomputeOrderIfChanged(order: any, maps: CatalogPriceMaps): {
   const pickupCost = Math.max(0, Math.round(Number(order.pickupCostCRC) || 0));
   const newTotalCRC = Math.max(0, netPartsCRC + laborSub + shipCost + pickupCost);
 
-  // Also synchronize Split 70/30 or Last Payment amounts inside serviceDocumentsJson if configured
+  const prevTotalCRC = Math.round(Number(order.totalCRC) || 0);
+  const prevPartsSubCRC = Math.round(Number(order.partsSubtotalCRC) || 0);
+
+  if (!anyItemChanged && prevTotalCRC === newTotalCRC && prevPartsSubCRC === newPartsSubtotalCRC) {
+    return { changed: false };
+  }
+
+  // Synchronize Split 70/30 or Last Payment amounts inside serviceDocumentsJson if configured
   let nextDocsJson: string | undefined = undefined;
   const docs = parseOrderDocs(order);
   if (docs && typeof docs === "object" && Object.keys(docs).length > 0) {
@@ -328,7 +417,10 @@ function recomputeOrderIfChanged(order: any, maps: CatalogPriceMaps): {
       const lpCalc = computeLastPaymentAmounts({
         partsNetCRC: netPartsCRC,
         installationCostCRC: Math.max(0, Math.round(Number(lp.installationCostCRC) || 0)),
-        serviceCostCRC: Math.max(0, Math.round(Number(lp.serviceCostCRC) || shipCost + pickupCost)),
+        serviceCostCRC: Math.max(
+          0,
+          Math.round(Number(lp.serviceCostCRC) || shipCost + pickupCost)
+        ),
         initialMode: lp.initialMode || "AMOUNT",
         initialInputValue: Number(lp.initialInputValue) || 0,
       });
@@ -367,25 +459,16 @@ export async function syncUnpaidQuotationPricesForOrders<T extends Record<string
   if (!Array.isArray(orders) || orders.length === 0) return orders;
 
   const eligibleIndices: number[] = [];
-  const allItems: any[] = [];
-
   orders.forEach((order, idx) => {
-    if (!isUnpaidQuotationOrder(order)) return;
-    eligibleIndices.push(idx);
-    if (Array.isArray(order.items)) {
-      allItems.push(...order.items);
-    } else if (typeof order.itemsJson === "string" && order.itemsJson.trim()) {
-      try {
-        const parsed = JSON.parse(order.itemsJson);
-        if (Array.isArray(parsed)) allItems.push(...parsed);
-      } catch {}
+    if (isUnpaidQuotationOrder(order)) {
+      eligibleIndices.push(idx);
     }
   });
 
-  if (eligibleIndices.length === 0 || allItems.length === 0) return orders;
+  if (eligibleIndices.length === 0) return orders;
 
   try {
-    const maps = await loadCatalogPriceMaps(allItems);
+    const maps = await loadAllCatalogPriceMaps();
     const result = [...orders];
     const dbUpdates: Promise<unknown>[] = [];
 
@@ -418,7 +501,10 @@ export async function syncUnpaidQuotationPricesForOrders<T extends Record<string
               data: check.updatePayload,
             })
             .catch((err) => {
-              console.error(`[syncUnpaidQuotationPrices] DB update failed for order ${order.id}:`, err);
+              console.error(
+                `[syncUnpaidQuotationPrices] DB update failed for order ${order.id}:`,
+                err
+              );
             })
         );
       }
@@ -436,32 +522,21 @@ export async function syncUnpaidQuotationPricesForOrders<T extends Record<string
 }
 
 /**
- * Write-time sync: Called whenever a Product or Combo price is updated in the Backdoor
- * (manual edit or price-increase/price-decrease approval).
- * Scans all unpaid COTIZACION orders in DB and updates any affected quotation immediately.
+ * Write-time sync: Called whenever a Product or Combo price or parameter delta is updated
+ * in the Backdoor. Scans all unpaid COTIZACION orders in DB and updates any affected quotation.
  */
 export async function syncAllUnpaidQuotationsInDb(): Promise<number> {
   try {
     const quotations = await prisma.order.findMany({
       where: {
-        status: "COTIZACION",
-        paymentProofUrl: null,
+        status: { in: ["COTIZACION", "cotizacion"] },
       },
     });
 
     const unpaidQuotations = quotations.filter((q) => isUnpaidQuotationOrder(q));
     if (unpaidQuotations.length === 0) return 0;
 
-    const allItems: any[] = [];
-    for (const q of unpaidQuotations) {
-      try {
-        const parsed = JSON.parse(q.itemsJson || "[]");
-        if (Array.isArray(parsed)) allItems.push(...parsed);
-      } catch {}
-    }
-    if (allItems.length === 0) return 0;
-
-    const maps = await loadCatalogPriceMaps(allItems);
+    const maps = await loadAllCatalogPriceMaps();
     let updatedCount = 0;
 
     await Promise.all(

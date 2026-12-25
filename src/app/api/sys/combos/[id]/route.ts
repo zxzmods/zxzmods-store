@@ -275,8 +275,12 @@ export async function PATCH(
       data: updateData,
     });
 
-    // Propagate updated combo price to all unpaid COTIZACION orders (never paid or non-quotation orders)
-    if (existingCombo.priceCRC !== updatedCombo.priceCRC) {
+    // Propagate updated combo price / parameter deltas to all unpaid COTIZACION orders (never paid or non-quotation orders)
+    if (
+      existingCombo.priceCRC !== updatedCombo.priceCRC ||
+      existingCombo.parametersJson !== updatedCombo.parametersJson ||
+      existingCombo.installationPriceCRC !== updatedCombo.installationPriceCRC
+    ) {
       await syncAllUnpaidQuotationsInDb();
     }
 

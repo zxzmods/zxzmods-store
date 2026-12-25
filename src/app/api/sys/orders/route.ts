@@ -6,6 +6,8 @@ import { normalizeSearchTerm } from "@/lib/search";
 import { hydrateOrdersListLocalization } from "@/lib/orderItemLocalization.server";
 import { syncUnpaidQuotationPricesForOrders } from "@/lib/syncQuotationPrices.server";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(request: Request) {
   const auth = await requireStealthSession();
   if (!auth.authorized) return auth.response;

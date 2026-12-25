@@ -5,6 +5,8 @@ import { cleanExpiredQuotations, generateOrderNumber } from "@/lib/orders";
 import { createInitialSplitPaymentData, isEligibleForSplitPayment } from "@/lib/splitPayment";
 import { syncUnpaidQuotationPricesForOrders } from "@/lib/syncQuotationPrices.server";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   try {
     // Automatically erase quotations older than 2 months (60 days) with no activity
