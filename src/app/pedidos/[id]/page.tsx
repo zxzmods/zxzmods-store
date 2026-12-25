@@ -433,9 +433,9 @@ export default function OrderDetailPage() {
   const isRejected = order?.status?.toUpperCase() === "PAYMENT_REJECTED";
   const isPaymentCorrected = Boolean(isRejected && isRejectedPaymentCorrected(order));
   const hasPaid = order ? (!isRejected && isPaymentConfirmedOrMore(order.status)) : false;
+  const isUnpaidQuote = Boolean(isQuote && !hasPaid && !(order?.paymentProofUrl && String(order.paymentProofUrl).trim()));
   const isCurrencyBonded = Boolean(
-    order &&
-    (order.paidCurrency || (order.status && order.status.toUpperCase() !== "COTIZACION"))
+    order && !isUnpaidQuote && (order.paidCurrency || (order.status && order.status.toUpperCase() !== "COTIZACION"))
   );
   const isOrderPaid = Boolean(
     order && (hasPaid || (order.paidCurrency && !isQuote) || Boolean(order.paymentProofUrl))

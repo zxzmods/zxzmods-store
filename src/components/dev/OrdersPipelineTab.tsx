@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useLanguage } from "@/context/LanguageContext";
-import { formatCRC, formatUSD } from "@/lib/i18n";
+import { formatCRC, formatUSD, convertCRCToUSD } from "@/lib/i18n";
 import { getLocalizedItemName } from "@/lib/itemLocalization";
 import { BackdoorDrawer } from "@/components/dev/BackdoorDesignPrimitives";
 import {
@@ -330,6 +330,23 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
   const [toDate, setToDate] = useState("");
   const [filtersDrawerOpen, setFiltersDrawerOpen] = useState(false);
   const [actionDrawerOrderId, setActionDrawerOrderId] = useState<string | null>(null);
+  const [liveSellRate, setLiveSellRate] = useState<number>(455.21);
+  const [quoteViewCurrency, setQuoteViewCurrency] = useState<"CRC" | "USD">("CRC");
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/exchange-rate", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((res) => {
+        if (active && res?.data?.rate && Number(res.data.rate) > 300) {
+          setLiveSellRate(Number(res.data.rate));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Confirmation Modal state
   const [confirmModal, setConfirmModal] = useState<{
@@ -2573,7 +2590,38 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Quotation-Only Live Currency Switcher (CRC / USD) */}
+            <div className="inline-flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2 py-1 text-[11px] font-mono">
+              <span className="text-[10px] font-semibold text-slate-500">
+                T.C. ₡{liveSellRate.toFixed(2)}
+              </span>
+              <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setQuoteViewCurrency("CRC")}
+                  className={`px-2 py-0.5 rounded-md font-bold transition cursor-pointer ${
+                    quoteViewCurrency === "CRC"
+                      ? "bg-[#0F172A] text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  ₡ CRC
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuoteViewCurrency("USD")}
+                  className={`px-2 py-0.5 rounded-md font-bold transition cursor-pointer ${
+                    quoteViewCurrency === "USD"
+                      ? "bg-[#0F172A] text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  $ USD
+                </button>
+              </div>
+            </div>
+
             <button
               type="button"
               onClick={() => setEditingQuoteOrder(null)}
@@ -2781,6 +2829,9 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                 order={editingQuoteOrder}
                 catalogProducts={catalogProducts}
                 catalogCombos={catalogCombos}
+                sellRate={liveSellRate}
+                currency={quoteViewCurrency}
+                onCurrencyChange={setQuoteViewCurrency}
                 liveItems={quoteForm.items}
                 liveTotalCRC={currentTotal}
                 onOrderUpdated={(updated) => {
@@ -3318,23 +3369,27 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                   quotePaymentPlan === "LAST_PAYMENT"
                     ? currentTotal + quoteInstallSummary.extraPayableInstallationCRC + quoteServiceTotal
                     : currentTotal;
+                const fmtQuoteAmt = (crc: number) =>
+                  quoteViewCurrency === "USD"
+                    ? formatUSD(convertCRCToUSD(crc, liveSellRate))
+                    : formatCRC(crc);
                 return (
                   <div className="p-4 bg-slate-900 text-white rounded-2xl space-y-2">
                     <div className="flex items-center justify-between text-xs text-slate-400">
-                      <span>Subtotal Piezas:</span>
-                      <span className="font-mono font-semibold text-slate-200">{formatCRC(grossTotal)}</span>
+                      <span>{lang === "es" ? "Subtotal Piezas:" : "Parts Subtotal:"}</span>
+                      <span className="font-mono font-semibold text-slate-200">{fmtQuoteAmt(grossTotal)}</span>
                     </div>
                     {discountCRC > 0 && (
                       <div className="flex items-center justify-between text-xs text-purple-400">
-                        <span>Descuento Aplicado:</span>
-                        <span className="font-mono font-semibold">-{formatCRC(discountCRC)}</span>
+                        <span>{lang === "es" ? "Descuento Aplicado:" : "Discount Applied:"}</span>
+                        <span className="font-mono font-semibold">-{fmtQuoteAmt(discountCRC)}</span>
                       </div>
                     )}
                     {quotePaymentPlan === "LAST_PAYMENT" && quoteInstallSummary.extraPayableInstallationCRC > 0 && (
                       <div className="flex items-center justify-between text-xs text-blue-300">
                         <span>{lang === "es" ? "Instalación Adicional:" : "Additional Installation:"}</span>
                         <span className="font-mono font-semibold">
-                          +{formatCRC(quoteInstallSummary.extraPayableInstallationCRC)}
+                          +{fmtQuoteAmt(quoteInstallSummary.extraPayableInstallationCRC)}
                         </span>
                       </div>
                     )}
@@ -3343,7 +3398,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
                           {quotePaymentPlan === "LAST_PAYMENT"
                             ? lang === "es" ? "Total Consolidado (Last Payment)" : "Consolidated Total (Last Payment)"
-                            : "Total Cotización (100%)"}
+                            : lang === "es" ? "Total Cotización (100%)" : "Quotation Total (100%)"}
                         </span>
                         <span className="text-[10px] text-slate-400">
                           {quotePaymentPlan === "LAST_PAYMENT"
@@ -3353,9 +3408,16 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                             : t.manualOrderPaymentPlanFullLabel}
                         </span>
                       </div>
-                      <span className="text-xl font-black font-mono text-emerald-400">
-                        {formatCRC(displayedBottomTotal)}
-                      </span>
+                      <div className="text-right">
+                        <span className="text-xl font-black font-mono text-emerald-400 block">
+                          {fmtQuoteAmt(displayedBottomTotal)}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400 block">
+                          {quoteViewCurrency === "USD"
+                            ? formatCRC(displayedBottomTotal)
+                            : `≈ ${formatUSD(convertCRCToUSD(displayedBottomTotal, liveSellRate))} (₡${liveSellRate.toFixed(2)})`}
+                        </span>
+                      </div>
                     </div>
                     {quotePaymentPlan === "SPLIT_70_30" && (
                       <div className="pt-2 border-t border-slate-800 grid grid-cols-2 gap-2 text-xs">
@@ -5022,6 +5084,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                 order={managingOrder}
                 catalogProducts={catalogProducts}
                 catalogCombos={catalogCombos}
+                sellRate={liveSellRate}
                 liveCustomPartsCostCRC={
                   manageForm.orderPartsCostCRC !== ""
                     ? Math.max(0, Math.round(Number(manageForm.orderPartsCostCRC) || 0))

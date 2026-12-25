@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { useLanguage } from "@/context/LanguageContext";
-import { formatCRC, formatUSD } from "@/lib/i18n";
+import { formatCRC, formatUSD, convertCRCToUSD } from "@/lib/i18n";
 import { getLocalizedItemName } from "@/lib/itemLocalization";
 import { computeOrderFullDisassembly } from "@/lib/orderFinancials";
 import {
@@ -27,6 +27,8 @@ interface OrderStaffDisassemblyCardProps {
   catalogProducts: any[];
   catalogCombos?: any[];
   sellRate?: number;
+  currency?: "CRC" | "USD";
+  onCurrencyChange?: (c: "CRC" | "USD") => void;
   liveItems?: any[];
   liveTotalCRC?: number;
   liveCustomPartsCostCRC?: number | null;
@@ -47,7 +49,9 @@ export function OrderStaffDisassemblyCard({
   order,
   catalogProducts,
   catalogCombos = [],
-  sellRate = 455.21,
+  sellRate,
+  currency: controlledCurrency,
+  onCurrencyChange,
   liveItems,
   liveTotalCRC,
   liveCustomPartsCostCRC,
@@ -55,6 +59,55 @@ export function OrderStaffDisassemblyCard({
 }: OrderStaffDisassemblyCardProps) {
   const { lang } = useLanguage();
   const isEs = lang === "es";
+
+  const isUnpaidQuotation = Boolean(
+    order &&
+      String(order.status || "").toUpperCase() === "COTIZACION" &&
+      !(order.paymentProofUrl && String(order.paymentProofUrl).trim())
+  );
+
+  const [fetchedLiveRate, setFetchedLiveRate] = useState<number>(
+    Number.isFinite(sellRate) && (sellRate || 0) > 300 ? (sellRate as number) : 455.21
+  );
+  const [internalCurrency, setInternalCurrency] = useState<"CRC" | "USD">("CRC");
+
+  useEffect(() => {
+    if (Number.isFinite(sellRate) && (sellRate || 0) > 300) {
+      setFetchedLiveRate(sellRate as number);
+      return;
+    }
+    let mounted = true;
+    fetch("/api/exchange-rate", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((res) => {
+        if (mounted && res?.data?.rate && Number(res.data.rate) > 300) {
+          setFetchedLiveRate(Number(res.data.rate));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [sellRate]);
+
+  const effectiveRate =
+    Number.isFinite(sellRate) && (sellRate || 0) > 300 ? (sellRate as number) : fetchedLiveRate;
+
+  // Currency switching is ONLY enabled when order is in unpaid COTIZACION state
+  const activeCurrency: "CRC" | "USD" = isUnpaidQuotation
+    ? controlledCurrency ?? internalCurrency
+    : "CRC";
+
+  const handleSelectCurrency = (next: "CRC" | "USD") => {
+    if (!isUnpaidQuotation) return;
+    setInternalCurrency(next);
+    onCurrencyChange?.(next);
+  };
+
+  const fmtAmt = (crcAmount: number) =>
+    activeCurrency === "USD"
+      ? formatUSD(convertCRCToUSD(crcAmount, effectiveRate))
+      : formatCRC(crcAmount);
 
   const [savingHacienda, setSavingHacienda] = useState(false);
   const [optimisticHacienda, setOptimisticHacienda] = useState<boolean | undefined>(undefined);
@@ -69,7 +122,7 @@ export function OrderStaffDisassemblyCard({
 
   const d = useMemo(
     () =>
-      computeOrderFullDisassembly(order, catalogProducts, catalogCombos, sellRate, {
+      computeOrderFullDisassembly(order, catalogProducts, catalogCombos, effectiveRate, {
         items: liveItems,
         totalCRC: liveTotalCRC,
         customPartsCostCRC: liveCustomPartsCostCRC,
@@ -80,7 +133,7 @@ export function OrderStaffDisassemblyCard({
       order,
       catalogProducts,
       catalogCombos,
-      sellRate,
+      effectiveRate,
       liveItems,
       liveTotalCRC,
       liveCustomPartsCostCRC,
@@ -265,7 +318,45 @@ export function OrderStaffDisassemblyCard({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {isUnpaidQuotation && (
+            <>
+              <span
+                className="text-[10px] font-mono tabular-nums font-semibold px-2 py-1 rounded-lg bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE]"
+                title={
+                  isEs
+                    ? "Tipo de cambio vivo BCCR aplicado a precios en dólares y ganancias"
+                    : "Live BCCR exchange rate applied to USD prices and profits"
+                }
+              >
+                {isEs ? "T.C. Vivo:" : "Live USD:"} ₡{effectiveRate.toFixed(2)}
+              </span>
+              <div className="inline-flex items-center bg-[#F1F5F9] p-0.5 rounded-lg border border-[#E2E8F0] text-[10px] font-mono font-bold">
+                <button
+                  type="button"
+                  onClick={() => handleSelectCurrency("CRC")}
+                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                    activeCurrency === "CRC"
+                      ? "bg-[#0F172A] text-white"
+                      : "text-[#475569] hover:text-[#0F172A]"
+                  }`}
+                >
+                  ₡ CRC
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectCurrency("USD")}
+                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                    activeCurrency === "USD"
+                      ? "bg-[#0F172A] text-white"
+                      : "text-[#475569] hover:text-[#0F172A]"
+                  }`}
+                >
+                  $ USD
+                </button>
+              </div>
+            </>
+          )}
           <span className="text-[10px] font-mono tabular-nums font-bold px-2.5 py-1 rounded-lg bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]">
             {isEs ? "Margen:" : "Margin:"} {d.profitMarginPercent}%
           </span>
@@ -489,7 +580,7 @@ export function OrderStaffDisassemblyCard({
             </div>
           </div>
           <span className="font-mono tabular-nums font-bold text-[#0F172A] shrink-0">
-            {formatCRC(d.piecesCostCRC)}
+            {fmtAmt(d.piecesCostCRC)}
           </span>
         </div>
 
@@ -512,7 +603,7 @@ export function OrderStaffDisassemblyCard({
             </div>
           </div>
           <span className="font-mono tabular-nums font-bold text-[#0F172A] shrink-0">
-            {formatCRC(d.shippingCostCRC)}
+            {fmtAmt(d.shippingCostCRC)}
           </span>
         </div>
 
@@ -540,7 +631,7 @@ export function OrderStaffDisassemblyCard({
               </div>
             </div>
             <span className="font-mono tabular-nums font-bold text-[#0F172A] shrink-0">
-              {formatCRC(d.installationPriceCRC)}
+              {fmtAmt(d.installationPriceCRC)}
             </span>
           </div>
 
@@ -679,7 +770,7 @@ export function OrderStaffDisassemblyCard({
                   </div>
                   <div className="text-right shrink-0">
                     <span className="font-mono tabular-nums font-bold text-[#0F172A] block">
-                      +{formatCRC(src.amountCRC)}
+                      +{fmtAmt(src.amountCRC)}
                     </span>
                     <span
                       className={`inline-block text-[9.5px] font-mono tabular-nums font-bold px-1.5 py-0.2 rounded border mt-0.5 ${src.badgeClass}`}
@@ -766,9 +857,9 @@ export function OrderStaffDisassemblyCard({
         <div className="flex items-center justify-between text-[11px] text-slate-300">
           <span>{isEs ? "Total Venta Cliente:" : "Client Gross Total:"}</span>
           <span className="font-mono tabular-nums font-bold text-white">
-            {formatCRC(d.grossClientTotalCRC)}{" "}
+            {fmtAmt(d.grossClientTotalCRC)}{" "}
             <span className="text-[10px] text-slate-400 font-normal">
-              ({formatUSD(d.grossClientTotalUSD)})
+              ({activeCurrency === "USD" ? formatCRC(d.grossClientTotalCRC) : formatUSD(d.grossClientTotalUSD)})
             </span>
           </span>
         </div>
@@ -776,7 +867,7 @@ export function OrderStaffDisassemblyCard({
         <div className="flex items-center justify-between text-[11px] text-slate-300">
           <span>{isEs ? "Costos Directos Totales:" : "Total Direct Costs:"}</span>
           <span className="font-mono tabular-nums font-semibold text-slate-200">
-            -{formatCRC(d.totalDirectCostsCRC)}{" "}
+            -{fmtAmt(d.totalDirectCostsCRC)}{" "}
             <span className="text-[10px] text-slate-400 font-normal">
               ({pctOfGross(d.totalDirectCostsCRC)}%)
             </span>
@@ -798,10 +889,13 @@ export function OrderStaffDisassemblyCard({
           </span>
           <div className="text-right shrink-0">
             <span className="font-mono tabular-nums font-black text-sm sm:text-base text-emerald-400 block">
-              {formatCRC(d.effectiveProfitCRC)}
+              {fmtAmt(d.effectiveProfitCRC)}
             </span>
             <span className="text-[10px] font-mono tabular-nums text-emerald-300/80 block">
-              {formatUSD(d.effectiveProfitUSD)} USD • {d.profitMarginPercent}%
+              {activeCurrency === "USD"
+                ? formatCRC(d.effectiveProfitCRC)
+                : `${formatUSD(d.effectiveProfitUSD)} USD`}{" "}
+              • {d.profitMarginPercent}%
             </span>
           </div>
         </div>
@@ -810,7 +904,7 @@ export function OrderStaffDisassemblyCard({
           <div className="flex items-center justify-between text-xs text-slate-200 pt-1.5 border-t border-slate-800">
             <span>{isEs ? "Efectivo Neto (después de Renta 30%):" : "Net Cash (after 30% Renta):"}</span>
             <span className="font-mono tabular-nums font-bold text-white">
-              {formatCRC(d.netCashAfterTaxCRC)}{" "}
+              {fmtAmt(d.netCashAfterTaxCRC)}{" "}
               <span className="text-[10px] text-slate-400 font-normal">
                 ({d.netMarginPercent}%)
               </span>

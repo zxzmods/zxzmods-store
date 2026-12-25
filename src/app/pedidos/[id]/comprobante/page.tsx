@@ -149,7 +149,18 @@ export default function OrderReceiptPage() {
     return order ? extractReceiptItems(order) : [];
   }, [order]);
 
-  const currency = String(order?.paidCurrency || "CRC").toUpperCase() === "USD" ? "USD" : "CRC";
+  const queryCurrency = String(searchParams?.get("currency") || "").toUpperCase();
+  const isUnpaidQuotation = Boolean(
+    order &&
+      String(order.status || "").toUpperCase() === "COTIZACION" &&
+      !anyPaid &&
+      !(order.paymentProofUrl && String(order.paymentProofUrl).trim())
+  );
+  const [quoteCurrency, setQuoteCurrency] = useState<"CRC" | "USD">(
+    queryCurrency === "USD" ? "USD" : "CRC"
+  );
+  const lockedCurrency = String(order?.paidCurrency || "CRC").toUpperCase() === "USD" ? "USD" : "CRC";
+  const currency: "CRC" | "USD" = isUnpaidQuotation ? quoteCurrency : lockedCurrency;
   const [sellRate, setSellRate] = useState<number>(455.21);
   const [companyInfo, setCompanyInfo] = useState({
     legalName: COMPANY_CONFIG.legalName,
@@ -520,6 +531,34 @@ export default function OrderReceiptPage() {
         )}
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Quotation-Only Live Currency Switcher (CRC / USD) */}
+          {isUnpaidQuotation && (
+            <div className="flex items-center bg-white border border-neutral-200 rounded-lg p-0.5 text-xs font-semibold shadow-2xs">
+              <button
+                type="button"
+                onClick={() => setQuoteCurrency("CRC")}
+                className={`px-2 py-1 rounded transition cursor-pointer font-mono ${
+                  currency === "CRC"
+                    ? "bg-neutral-900 text-white"
+                    : "text-neutral-600 hover:text-neutral-900"
+                }`}
+              >
+                ₡ CRC
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuoteCurrency("USD")}
+                className={`px-2 py-1 rounded transition cursor-pointer font-mono ${
+                  currency === "USD"
+                    ? "bg-neutral-900 text-white"
+                    : "text-neutral-600 hover:text-neutral-900"
+                }`}
+              >
+                $ USD
+              </button>
+            </div>
+          )}
+
           {/* Language Switcher */}
           <div className="flex items-center bg-white border border-neutral-200 rounded-lg p-0.5 text-xs font-semibold shadow-2xs">
             <button
