@@ -22,35 +22,22 @@ function stripVariantSuffix(rawId: unknown): string {
 }
 
 /**
- * Strictly returns true ONLY when an order is in COTIZACION status AND completely unpaid
- * (no payment proof uploaded, no confirmed initial/split/final payment).
- * Once an order is paid or moves out of COTIZACION, prices stay permanently locked.
+ * Strictly returns true ONLY when an order is in COTIZACION status AND has no confirmed payment.
+ * Once an order is paid or moves out of COTIZACION (e.g. PAYMENT_CONFIRMATION, NEED_TO_GET_ORDER, etc.),
+ * prices stay permanently locked.
  */
 export function isUnpaidQuotationOrder(order: any): boolean {
   if (!order) return false;
   if (String(order.status || "").toUpperCase() !== "COTIZACION") return false;
-  if (order.paymentProofUrl && String(order.paymentProofUrl).trim()) return false;
-  if (order.installationPaymentProofUrl && String(order.installationPaymentProofUrl).trim()) {
-    return false;
-  }
-  if (order.servicePaymentProofUrl && String(order.servicePaymentProofUrl).trim()) {
-    return false;
-  }
 
   const docs = parseOrderDocs(order);
   const split = extractSplitPayment(order);
-  if (
-    split &&
-    (split.initial70Confirmed || split.remaining30Confirmed || Boolean(split.remaining30ProofUrl))
-  ) {
+  if (split && (split.initial70Confirmed || split.remaining30Confirmed)) {
     return false;
   }
 
   const lp = extractLastPayment(order);
-  if (
-    lp &&
-    (lp.initialConfirmed || lp.finalConfirmed || Boolean(lp.finalProofUrl))
-  ) {
+  if (lp && (lp.initialConfirmed || lp.finalConfirmed)) {
     return false;
   }
 
@@ -203,8 +190,8 @@ function refreshSelectedParameters(
                 normalizeKey(opt?.labelEn) === spOptLabel ||
                 normalizeKey(opt?.label) === spOptLabel))
         );
-        if (matchedOpt && typeof matchedOpt.priceDeltaCRC === "number") {
-          resolvedDelta = Math.round(matchedOpt.priceDeltaCRC);
+        if (matchedOpt) {
+          resolvedDelta = Math.round(Number(matchedOpt.priceDeltaCRC) || 0);
         }
       }
     }

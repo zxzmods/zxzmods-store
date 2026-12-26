@@ -61,9 +61,7 @@ export function OrderStaffDisassemblyCard({
   const isEs = lang === "es";
 
   const isUnpaidQuotation = Boolean(
-    order &&
-      String(order.status || "").toUpperCase() === "COTIZACION" &&
-      !(order.paymentProofUrl && String(order.paymentProofUrl).trim())
+    order && String(order.status || "").toUpperCase() === "COTIZACION"
   );
 
   const [fetchedLiveRate, setFetchedLiveRate] = useState<number>(

@@ -569,7 +569,9 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
       if (statusFilter !== "ALL") params.append("status", statusFilter);
       if (search.trim()) params.append("search", search.trim());
 
-      const res = await fetch(`/api/sys/orders?${params.toString()}`);
+      const res = await fetch(`/api/sys/orders?${params.toString()}`, {
+        cache: "no-store",
+      });
       const data = await res.json();
       if (res.ok && data.success) {
         if (typeof data.correctedRejectedCount === "number") {
@@ -1730,6 +1732,9 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     }
 
     setEditingQuoteOrder(order);
+    setQuoteViewCurrency(
+      String(order.paidCurrency || "").toUpperCase() === "USD" ? "USD" : "CRC"
+    );
     setQuoteForm({
       customerName: order.customerName || "",
       customerPhone: order.customerPhone || "",
@@ -1909,6 +1914,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
           notes: quoteForm.notes.trim() || null,
           staffNotes: quoteForm.staffNotes.trim() || null,
           paymentPlan: quotePaymentPlan,
+          paidCurrency: quoteViewCurrency,
           lastPaymentInitialMode: quotePaymentPlan === "LAST_PAYMENT" ? quoteLastPaymentMode : undefined,
           lastPaymentInitialValue:
             quotePaymentPlan === "LAST_PAYMENT" ? Math.max(0, parseFloat(quoteLastPaymentValue) || 0) : undefined,
@@ -2564,6 +2570,25 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
       discountCRC = numDiscVal;
     }
     const currentTotal = Math.max(0, grossTotal - discountCRC);
+    const fmtQuoteItemAmt = (crc: number) =>
+      quoteViewCurrency === "USD"
+        ? formatUSD(convertCRCToUSD(crc, liveSellRate))
+        : formatCRC(crc);
+
+    const handleChangeQuoteCurrency = async (nextCurrency: "CRC" | "USD") => {
+      setQuoteViewCurrency(nextCurrency);
+      setEditingQuoteOrder((prev) => (prev ? { ...prev, paidCurrency: nextCurrency } : prev));
+      setOrders((prev) =>
+        prev.map((o) => (o.id === editingQuoteOrder.id ? { ...o, paidCurrency: nextCurrency } : o))
+      );
+      try {
+        await fetch(`/api/sys/orders/${editingQuoteOrder.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ paidCurrency: nextCurrency }),
+        });
+      } catch {}
+    };
 
     return (
       <div className="space-y-6">
@@ -2599,7 +2624,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
               <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg">
                 <button
                   type="button"
-                  onClick={() => setQuoteViewCurrency("CRC")}
+                  onClick={() => handleChangeQuoteCurrency("CRC")}
                   className={`px-2 py-0.5 rounded-md font-bold transition cursor-pointer ${
                     quoteViewCurrency === "CRC"
                       ? "bg-[#0F172A] text-white"
@@ -2610,7 +2635,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                 </button>
                 <button
                   type="button"
-                  onClick={() => setQuoteViewCurrency("USD")}
+                  onClick={() => handleChangeQuoteCurrency("USD")}
                   className={`px-2 py-0.5 rounded-md font-bold transition cursor-pointer ${
                     quoteViewCurrency === "USD"
                       ? "bg-[#0F172A] text-white"
@@ -2831,7 +2856,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                 catalogCombos={catalogCombos}
                 sellRate={liveSellRate}
                 currency={quoteViewCurrency}
-                onCurrencyChange={setQuoteViewCurrency}
+                onCurrencyChange={handleChangeQuoteCurrency}
                 liveItems={quoteForm.items}
                 liveTotalCRC={currentTotal}
                 onOrderUpdated={(updated) => {
@@ -2929,20 +2954,22 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                           </div>
 
                           <div className="flex items-center gap-1.5 bg-white px-2 py-1 rounded-lg border border-slate-200">
-                            <span className="text-[10px] text-slate-400">Precio:</span>
+                            <span className="text-[10px] text-slate-400">
+                              {lang === "es" ? "Precio:" : "Price:"}
+                            </span>
                             <span className="font-bold font-mono text-xs text-slate-900">
-                              {formatCRC(item.priceCRC || 0)}
+                              {fmtQuoteItemAmt(item.priceCRC || 0)}
                             </span>
                           </div>
 
                           <div className="text-right hidden sm:block">
                             {itemDiscCRC > 0 && (
                               <span className="block text-[10px] line-through text-slate-400 font-mono">
-                                {formatCRC(origUnit * (item.quantity || 1))}
+                                {fmtQuoteItemAmt(origUnit * (item.quantity || 1))}
                               </span>
                             )}
                             <span className="font-black font-mono text-xs text-slate-900">
-                              {formatCRC((item.priceCRC || 0) * (item.quantity || 1))}
+                              {fmtQuoteItemAmt((item.priceCRC || 0) * (item.quantity || 1))}
                             </span>
                           </div>
 
@@ -7243,12 +7270,30 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
 
                 {/* Right: Total & Actions */}
                 <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 w-full md:w-auto pt-2 md:pt-0 border-t md:border-t-0 border-slate-100">
-                  {/* Total */}
+                  {/* Total (Shows in $ USD when order currency is USD, otherwise ₡ CRC) */}
                   <div className="text-left md:text-right pr-2">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">Total</span>
-                    <span className="text-base font-black text-slate-900 font-mono">
-                      {formatCRC(order.totalCRC)}
+                    <span className="text-[10px] uppercase font-bold text-slate-400 flex items-center md:justify-end gap-1 tracking-wider">
+                      <span>Total</span>
+                      {String(order.paidCurrency || "").toUpperCase() === "USD" && (
+                        <span className="px-1.5 py-0.2 rounded bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE] font-mono text-[9px] font-bold">
+                          USD
+                        </span>
+                      )}
                     </span>
+                    {String(order.paidCurrency || "").toUpperCase() === "USD" ? (
+                      <div>
+                        <span className="text-base font-black text-slate-900 font-mono tabular-nums block">
+                          {formatUSD(convertCRCToUSD(order.totalCRC, liveSellRate))}
+                        </span>
+                        <span className="text-[10px] text-slate-400 font-mono tabular-nums block">
+                          {formatCRC(order.totalCRC)}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-base font-black text-slate-900 font-mono tabular-nums">
+                        {formatCRC(order.totalCRC)}
+                      </span>
+                    )}
                   </div>
 
                   {/* Streamlined Card Actions: ONLY Edit/Overview, Advance State & Options Drawer */}
