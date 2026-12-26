@@ -4,6 +4,8 @@
  * based on all listed/included products in the combo.
  */
 
+import { parseComboItemLine } from "./comboItems";
+
 export type ComboStockStatus =
   | "IN_STOCK"
   | "LOW_STOCK"
@@ -81,12 +83,12 @@ export function findProductForComboItem(
 
   // String reference
   if (typeof item === "string") {
-    const raw = item.trim();
+    const parsed = parseComboItemLine(item);
+    const raw = parsed.cleanText;
     if (!raw) return null;
 
-    // Check bracketed SKU: e.g. "Escape Deportivo [BMP-Z10-EXH-01]"
-    const skuMatch = raw.match(/\[([A-Za-z0-9\-_]+)\]/);
-    const bracketSku = skuMatch ? skuMatch[1].toLowerCase() : null;
+    // Check bracketed SKU: e.g. "2x Escape Deportivo [BMP-Z10-EXH-01]"
+    const bracketSku = parsed.sku ? parsed.sku.toLowerCase() : null;
 
     if (bracketSku) {
       const found = catalogProducts.find((p) => {

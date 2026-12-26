@@ -9,6 +9,7 @@ import { useCart } from "@/context/CartContext";
 import { useGarage } from "@/context/GarageContext";
 import { formatCRC } from "@/lib/i18n";
 import { CatalogPagination } from "@/components/ui/CatalogPagination";
+import { groupComboItemLines } from "@/lib/comboItems";
 import {
   PackagePlus,
   Wrench,
@@ -191,10 +192,17 @@ export function CombosSection({ combos }: CombosSectionProps) {
                       <span className="text-[11px] font-mono uppercase tracking-wider text-[#4D5660] block font-semibold">
                         {t.combosIncludes}
                       </span>
-                      {combo.items.map((item, idx) => (
-                        <div key={idx} className="flex items-start gap-2 text-xs text-[#E6E6E8]">
+                      {groupComboItemLines(combo.items).map((groupedItem, idx) => (
+                        <div key={`${groupedItem.sku || groupedItem.cleanText}-${idx}`} className="flex items-start gap-2 text-xs text-[#E6E6E8]">
                           <Check className="w-3.5 h-3.5 text-[#10B981] flex-shrink-0 mt-0.5" />
-                          <span>{item}</span>
+                          <div className="flex items-start gap-1.5 min-w-0 flex-1 flex-wrap">
+                            {groupedItem.quantity > 1 && (
+                              <span className="inline-flex items-center justify-center shrink-0 px-1.5 py-0.5 rounded bg-[#C02030] text-white font-mono text-[10px] font-bold leading-none mt-0.5">
+                                {groupedItem.quantity}×
+                              </span>
+                            )}
+                            <span className="break-words whitespace-normal">{groupedItem.cleanText}</span>
+                          </div>
                         </div>
                       ))}
                     </div>

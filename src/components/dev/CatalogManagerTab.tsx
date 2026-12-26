@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useLanguage } from "@/context/LanguageContext";
 import { formatCRC } from "@/lib/i18n";
+import { parseComboItemLine, formatComboItemLine, normalizeComboQuantity } from "@/lib/comboItems";
 import { BackdoorConfirmDialog, BackdoorDrawer } from "./BackdoorDesignPrimitives";
 import {
   evaluateProductSearch,
@@ -6664,6 +6665,7 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
       let sumSPriceUSD = 0;
 
       (productList || []).forEach((p: any) => {
+        const qty = normalizeComboQuantity(p?.comboQuantity ?? p?.quantity ?? 1);
         const pD = Number(p?.processingPriceD ?? p?.price?.P_price_D ?? 0) || 0;
         const sD = Number(p?.shippingPriceD ?? p?.price?.S_price_D ?? 0) || 0;
         const pCRC = Math.round(
@@ -6682,12 +6684,12 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
             ? Math.max(0, Math.round(tCRC / 1.13) - (pCRC + sCRC))
             : 0;
 
-        sumPPriceCRC += pCRC;
-        sumSPriceCRC += sCRC;
-        sumProductsProfitCRC += inferredProfCRC;
-        sumProductsTPriceCRC += tCRC;
-        sumPPriceUSD += pD;
-        sumSPriceUSD += sD;
+        sumPPriceCRC += pCRC * qty;
+        sumSPriceCRC += sCRC * qty;
+        sumProductsProfitCRC += inferredProfCRC * qty;
+        sumProductsTPriceCRC += tCRC * qty;
+        sumPPriceUSD += pD * qty;
+        sumSPriceUSD += sD * qty;
       });
 
       const minCostFloorCRC = sumPPriceCRC + sumSPriceCRC;
@@ -6718,29 +6720,53 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
     }
 
     const matchedProducts: any[] = [];
+    const matchedProductIndexByKey = new Map<string, number>();
     const manualItemsList: string[] = [];
+
+    const pushOrMergeMatchedProduct = (prodObj: any, qtyToAdd: number) => {
+      const safeQty = normalizeComboQuantity(qtyToAdd);
+      const dedupeKey = prodObj?.id
+        ? `id:${String(prodObj.id).toLowerCase()}`
+        : prodObj?.sku
+        ? `sku:${String(prodObj.sku).toLowerCase()}`
+        : `name:${String(prodObj?.nameEs || prodObj?.p_title || prodObj?.title || "").toLowerCase()}`;
+      const existingIdx = matchedProductIndexByKey.get(dedupeKey);
+      if (existingIdx !== undefined) {
+        matchedProducts[existingIdx] = {
+          ...matchedProducts[existingIdx],
+          comboQuantity: normalizeComboQuantity(matchedProducts[existingIdx].comboQuantity) + safeQty,
+        };
+      } else {
+        matchedProductIndexByKey.set(dedupeKey, matchedProducts.length);
+        matchedProducts.push({
+          ...prodObj,
+          comboQuantity: safeQty,
+        });
+      }
+    };
 
     parsedItems.forEach((item) => {
       if (typeof item === "object" && item !== null) {
+        const itemQty = normalizeComboQuantity(item.comboQuantity ?? item.quantity ?? 1);
         const p = products.find((cp: Product) => cp.sku === item.sku || cp.id === item.id || cp.slug === item.slug);
-        if (p) matchedProducts.push(p);
-        else matchedProducts.push(item);
+        if (p) pushOrMergeMatchedProduct(p, itemQty);
+        else pushOrMergeMatchedProduct(item, itemQty);
       } else if (typeof item === "string") {
-        const itemStr = item.trim();
-        const skuMatch = itemStr.match(/\[([A-Za-z0-9\-_]+)\]/);
-        const extractedSku = skuMatch ? skuMatch[1] : null;
+        const parsedLine = parseComboItemLine(item);
+        const cleanStr = parsedLine.cleanText;
+        const extractedSku = parsedLine.sku;
 
         const p = products.find(
           (cp: Product) =>
             (extractedSku && cp.sku?.toLowerCase() === extractedSku.toLowerCase()) ||
-            cp.sku?.toLowerCase() === itemStr.toLowerCase() ||
-            cp.nameEs?.toLowerCase() === itemStr.toLowerCase() ||
-            cp.nameEn?.toLowerCase() === itemStr.toLowerCase()
+            cp.sku?.toLowerCase() === cleanStr.toLowerCase() ||
+            cp.nameEs?.toLowerCase() === cleanStr.toLowerCase() ||
+            cp.nameEn?.toLowerCase() === cleanStr.toLowerCase()
         );
         if (p) {
-          matchedProducts.push(p);
-        } else {
-          manualItemsList.push(itemStr);
+          pushOrMergeMatchedProduct(p, parsedLine.quantity);
+        } else if (parsedLine.raw) {
+          manualItemsList.push(parsedLine.raw);
         }
       }
     });
@@ -6997,7 +7023,7 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
       });
       const data = await res.json();
       if (res.ok && data.success && data.product) {
-        applyComboSelectedProductsChange([...comboSelectedProducts, data.product]);
+        applyComboSelectedProductsChange([...comboSelectedProducts, { ...data.product, comboQuantity: 1 }]);
         setIsQuickProductModalOpen(false);
         setQuickProductNameEs("");
         setQuickProductNameEn("");
@@ -7095,10 +7121,13 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
     const url = isEdit ? `/api/sys/combos/${editingCombo?.id}` : "/api/sys/combos";
     const method = isEdit ? "PATCH" : "POST";
 
-    const productItems = comboSelectedProducts.map((p) => {
-      const skuStr = p.sku ? ` [${p.sku}]` : "";
-      return `${p.nameEs || p.p_title || p.title || "Pieza"}${skuStr}`;
-    });
+    const productItems = comboSelectedProducts.map((p) =>
+      formatComboItemLine(
+        p.nameEs || p.p_title || p.title || "Pieza",
+        p.sku,
+        p.comboQuantity ?? 1
+      )
+    );
 
     const manualItems = comboForm.itemsText
       .split("\n")
@@ -7836,10 +7865,11 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
     let totalDuration = 0;
 
     comboSelectedProducts.forEach((p: any) => {
+      const qty = normalizeComboQuantity(p?.comboQuantity ?? p?.quantity ?? 1);
       const pLabour = Number(p.installLabourCostCRC) || Number(p.price?.I_price?.I_price) || Number(p.installationPriceCRC) || 0;
       const pProfit = Number(p.installProfitCRC) || 0;
       const pDuration = Number(p.installationDurationMinutes) > 0 ? Number(p.installationDurationMinutes) : 60;
-      totalDuration += pDuration;
+      totalDuration += pDuration * qty;
       let pParts: InstallExtraPart[] = [];
       if (Array.isArray(p.installExtraParts)) {
         pParts = p.installExtraParts;
@@ -7850,16 +7880,22 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
         } catch {}
       }
       const pPartsTotal = pParts.reduce((s, pt) => s + (Number(pt.priceCRC) || 0), 0);
-      totalLabour += pLabour;
-      totalProfit += pProfit;
+      totalLabour += pLabour * qty;
+      totalProfit += pProfit * qty;
       const pTot = (Number(p.installationPriceCRC) || Number(p.price?.I_price?.I_price) || (pLabour + pPartsTotal + pProfit));
-      totalInstall += pTot;
+      totalInstall += pTot * qty;
 
       pParts.forEach((pt) => {
+        const ptUnit = Number(pt.unitPriceCRC) > 0 ? Number(pt.unitPriceCRC) : (Number(pt.priceCRC) || 0);
+        const ptBaseQty = Number(pt.quantity) > 0 ? Number(pt.quantity) : 1;
+        const combinedQty = Number((ptBaseQty * qty).toFixed(2));
         allExtraParts.push({
           id: `cp-${p.id || p.sku || "p"}-${Math.random().toString(36).substring(2, 6)}`,
-          name: `${p.nameEs || p.p_title || p.title || "Pieza"}: ${pt.name}`,
-          priceCRC: Number(pt.priceCRC) || 0,
+          name: `${qty > 1 ? `${qty}× ` : ""}${p.nameEs || p.p_title || p.title || "Pieza"}: ${pt.name}`,
+          unitPriceCRC: ptUnit,
+          quantity: combinedQty,
+
+          priceCRC: Math.round((Number(pt.priceCRC) || 0) * qty),
         });
       });
     });
@@ -12182,7 +12218,11 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
   if (isEditingComboView) {
     const isEdit = Boolean(editingCombo);
     const totalIncludedPrice = comboSelectedProducts.reduce(
-      (sum, p) => sum + (p.priceCRC || p.price?.T_price || 0),
+      (sum, p) => sum + (p.priceCRC || p.price?.T_price || 0) * normalizeComboQuantity(p.comboQuantity ?? 1),
+      0
+    );
+    const totalIncludedUnits = comboSelectedProducts.reduce(
+      (sum, p) => sum + normalizeComboQuantity(p.comboQuantity ?? 1),
       0
     );
     const totalIncludedWithInstall =
@@ -12598,7 +12638,12 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
                   <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900 flex items-center gap-2">
                     <Package className="w-4 h-4 text-[#C02030]" />
                     <span>{t.devComboIncludedProducts}</span>
-                    <span className="text-slate-400 font-mono">({comboSelectedProducts.length})</span>
+                    <span className="text-slate-400 font-mono">
+                      ({comboSelectedProducts.length}
+                      {totalIncludedUnits > comboSelectedProducts.length
+                        ? ` · ${totalIncludedUnits} ${lang === "es" ? "uds" : "units"}`
+                        : ""})
+                    </span>
                   </h3>
                   {totalIncludedPrice > 0 && (
                     <span className="text-xs font-mono font-bold text-slate-600 bg-slate-50 px-2.5 py-1 rounded-xl border border-slate-200">
@@ -12646,7 +12691,24 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
                         <div
                           key={prod.id}
                           onClick={() => {
-                            applyComboSelectedProductsChange([...comboSelectedProducts, prod]);
+                            const existingIdx = comboSelectedProducts.findIndex(
+                              (cp) =>
+                                (prod.id && cp.id === prod.id) ||
+                                (prod.sku && cp.sku && String(cp.sku).toLowerCase() === String(prod.sku).toLowerCase())
+                            );
+                            if (existingIdx >= 0) {
+                              const nextList = comboSelectedProducts.map((cp, i) =>
+                                i === existingIdx
+                                  ? { ...cp, comboQuantity: normalizeComboQuantity(cp.comboQuantity ?? 1) + 1 }
+                                  : cp
+                              );
+                              applyComboSelectedProductsChange(nextList);
+                            } else {
+                              applyComboSelectedProductsChange([
+                                ...comboSelectedProducts,
+                                { ...prod, comboQuantity: 1 },
+                              ]);
+                            }
                             setComboProductSearch("");
                             setIsComboSearchDropdownOpen(false);
                           }}
@@ -12737,25 +12799,42 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
                 ) : (
                   comboSelectedProducts.map((p, idx) => {
                     const pStock = resolveProductStockStatus(p);
+                    const pQty = normalizeComboQuantity(p.comboQuantity ?? 1);
+                    const unitPrice = Number(p.priceCRC || p.price?.T_price || 0);
+                    const lineTotal = unitPrice * pQty;
+
+                    const updateProductQty = (nextQtyRaw: number) => {
+                      const safeQty = normalizeComboQuantity(nextQtyRaw);
+                      const nextList = comboSelectedProducts.map((cp, i) =>
+                        i === idx ? { ...cp, comboQuantity: safeQty } : cp
+                      );
+                      applyComboSelectedProductsChange(nextList);
+                    };
+
                     return (
                     <div
-                      key={idx}
-                      className={`p-3.5 bg-slate-50 rounded-2xl border flex items-center justify-between gap-3 transition ${
+                      key={p.id || p.sku || idx}
+                      className={`p-3.5 bg-slate-50 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition ${
                         pStock.status === "OUT_OF_STOCK" || pStock.status === "UNAVAILABLE"
                           ? "border-rose-300 bg-rose-50/40"
                           : "border-slate-200 hover:border-slate-300"
                       }`}
                     >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-12 h-12 rounded-xl bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0">
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="w-12 h-12 rounded-xl bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0 relative">
                           <img
                             src={p.imageUrl || "/images/logo.png"}
                             alt=""
                             className="max-h-full max-w-full object-contain"
                           />
+                          {pQty > 1 && (
+                            <span className="absolute -top-1.5 -right-1.5 px-1.5 py-0.5 rounded-md bg-slate-900 text-white font-mono text-[9px] font-black leading-none shadow-xs">
+                              {pQty}×
+                            </span>
+                          )}
                         </div>
-                        <div className="min-w-0">
-                          <span className="text-xs font-bold text-slate-900 block truncate">
+                        <div className="min-w-0 flex-1">
+                          <span className="text-xs font-bold text-slate-900 block break-words whitespace-normal">
                             {p.nameEs || p.p_title || p.title || "Pieza"}
                           </span>
                           <div className="flex items-center gap-2 text-[10px] text-slate-500 font-mono mt-0.5 flex-wrap">
@@ -12764,9 +12843,15 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
                                 #{p.sku}
                               </span>
                             )}
-                            <span className="text-emerald-700 font-bold">
-                              {formatCRC(p.priceCRC || p.price?.T_price || 0)}
-                            </span>
+                            {pQty > 1 ? (
+                              <span className="text-emerald-700 font-bold tabular-nums">
+                                {pQty}× {formatCRC(unitPrice)} = <strong className="text-slate-900">{formatCRC(lineTotal)}</strong>
+                              </span>
+                            ) : (
+                              <span className="text-emerald-700 font-bold tabular-nums">
+                                {formatCRC(unitPrice)}
+                              </span>
+                            )}
                             {/* Component Live Stock Badge */}
                             {pStock.status === "OUT_OF_STOCK" || pStock.status === "UNAVAILABLE" ? (
                               <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-800 bg-rose-100/90 border border-rose-200 px-2 py-0.5 rounded-md">
@@ -12793,13 +12878,54 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
+                        {/* Quantity / Multiplier Stepper */}
+                        <div
+                          className="inline-flex items-center bg-white border border-slate-200 rounded-xl overflow-hidden shadow-2xs"
+                          title={lang === "es" ? "Cantidad de esta pieza en el combo" : "Quantity of this product in combo"}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => updateProductQty(pQty - 1)}
+                            disabled={pQty <= 1}
+                            className="px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35 disabled:cursor-not-allowed transition"
+                            aria-label={lang === "es" ? "Disminuir cantidad" : "Decrease quantity"}
+                          >
+                            −
+                          </button>
+                          <div className="flex items-center border-x border-slate-200 bg-slate-50/70 px-1">
+                            <input
+                              type="number"
+                              min={1}
+                              max={999}
+                              step={1}
+                              value={pQty}
+                              onChange={(e) => {
+                                const val = parseInt(e.target.value, 10);
+                                if (Number.isFinite(val) && val >= 1) {
+                                  updateProductQty(val);
+                                }
+                              }}
+                              className="w-10 py-1 text-center text-xs font-mono font-bold text-slate-900 bg-transparent focus:outline-none tabular-nums"
+                            />
+                            <span className="text-[10px] font-mono font-bold text-slate-400 pr-1">×</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => updateProductQty(pQty + 1)}
+                            className="px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
+                            aria-label={lang === "es" ? "Aumentar cantidad" : "Increase quantity"}
+                          >
+                            +
+                          </button>
+                        </div>
+
                         {/* Direct link to edit product in public/store product screen */}
                         <button
                           type="button"
                           onClick={() => handleOpenEditProduct(p)}
                           className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold flex items-center gap-1.5 transition shadow-2xs"
-                          title="Abrir editor completo de este producto"
+                          title={lang === "es" ? "Abrir editor completo de este producto" : "Open full editor for this product"}
                         >
                           <Edit2 className="w-3.5 h-3.5 text-slate-500" />
                           <span>{t.devComboEditProductLink}</span>
@@ -12811,7 +12937,7 @@ export function CatalogManagerTab({ userRole }: { userRole: "MASTER" | "STAFF" }
                             applyComboSelectedProductsChange(comboSelectedProducts.filter((_, i) => i !== idx));
                           }}
                           className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition"
-                          title="Eliminar del combo"
+                          title={lang === "es" ? "Eliminar del combo" : "Remove from combo"}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

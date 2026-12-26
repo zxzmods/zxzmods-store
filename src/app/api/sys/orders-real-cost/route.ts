@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireStealthSession } from "@/lib/stealthAuth";
 import { getLiveExchangeRate } from "@/lib/exchangeRate";
 import { computeProductLivePricing } from "@/lib/productPricing";
+import { parseComboItemLine, normalizeComboQuantity } from "@/lib/comboItems";
 import { recordAuditLog } from "@/lib/audit";
 import { resolvePrimaryPaymentDate, toCostaRicaDateParts } from "@/lib/paymentDates";
 
@@ -226,24 +227,27 @@ export async function GET(request: Request) {
             if (Array.isArray(compList)) {
               for (const comp of compList) {
                 let compProd = null;
+                let compQty = 1;
                 if (typeof comp === "object" && comp !== null) {
+                  compQty = normalizeComboQuantity(comp.comboQuantity ?? comp.quantity ?? 1);
                   compProd =
                     prodMap.get(String(comp.id || "").toLowerCase()) ||
                     prodMap.get(String(comp.sku || "").toLowerCase()) ||
                     prodMap.get(String(comp.slug || "").toLowerCase());
                 } else if (typeof comp === "string") {
-                  const bracket = comp.match(/\[([A-Za-z0-9\-_]+)\]/);
-                  if (bracket?.[1]) {
-                    compProd = prodMap.get(bracket[1].toLowerCase());
+                  const parsed = parseComboItemLine(comp);
+                  compQty = parsed.quantity;
+                  if (parsed.sku) {
+                    compProd = prodMap.get(parsed.sku.toLowerCase());
                   }
                 }
                 if (compProd) {
                   const cLive = computeProductLivePricing(compProd, sellRate);
-                  unitProjProdCRC += Math.max(0, Math.round(cLive.livePPriceCRC));
-                  unitProjProdUSD += cLive.pPriceUSD;
-                  unitProjShipCRC += Math.max(0, Math.round(cLive.liveSPriceCRC));
-                  unitProjShipUSD += cLive.sPriceUSD;
-                  unitWeightLb += compProd.shippingWeightLb || 0;
+                  unitProjProdCRC += Math.max(0, Math.round(cLive.livePPriceCRC)) * compQty;
+                  unitProjProdUSD += cLive.pPriceUSD * compQty;
+                  unitProjShipCRC += Math.max(0, Math.round(cLive.liveSPriceCRC)) * compQty;
+                  unitProjShipUSD += cLive.sPriceUSD * compQty;
+                  unitWeightLb += (compProd.shippingWeightLb || 0) * compQty;
                 }
               }
             }

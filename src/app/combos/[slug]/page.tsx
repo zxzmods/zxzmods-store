@@ -33,6 +33,7 @@ import {
 } from "@/lib/products";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useTouchSwipe } from "@/lib/useTouchSwipe";
+import { groupComboItemLines } from "@/lib/comboItems";
 import { ProductThumbnailStrip } from "@/components/product/ProductThumbnailStrip";
 import {
   Wrench,
@@ -1070,15 +1071,22 @@ export default function ComboDetailPage() {
                       </div>
                     )}
 
-                    {combo.items.map((item, idx) => {
-                      const compInfo = combo.availability?.components?.[idx] ||
-                        combo.availability?.components?.find((c: any) => c.originalText === item || c.name === item);
+                    {groupComboItemLines(combo.items).map((groupedItem, idx) => {
+                      const compInfo =
+                        combo.availability?.components?.[groupedItem.firstIndex] ||
+                        combo.availability?.components?.find(
+                          (c: any) =>
+                            groupedItem.rawVariants.includes(c.originalText) ||
+                            c.originalText === groupedItem.raw ||
+                            c.name === groupedItem.cleanText ||
+                            (groupedItem.sku && c.sku && String(c.sku).toLowerCase() === groupedItem.sku.toLowerCase())
+                        );
                       const isOutOfStock = compInfo && (!compInfo.available || compInfo.status === "OUT_OF_STOCK" || compInfo.status === "UNAVAILABLE");
                       const isPreOrder = compInfo && compInfo.status === "PRE_ORDER";
 
                       return (
                         <div
-                          key={idx}
+                          key={`${groupedItem.sku || groupedItem.cleanText}-${idx}`}
                           className={`flex items-start justify-between gap-2.5 text-xs font-medium p-2.5 rounded-xl border transition-all ${
                             isOutOfStock
                               ? "bg-rose-50/70 border-rose-200 text-rose-950"
@@ -1087,7 +1095,7 @@ export default function ComboDetailPage() {
                               : "bg-white border-gray-100 text-gray-800"
                           }`}
                         >
-                          <div className="flex items-start gap-2.5 min-w-0">
+                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
                             {isOutOfStock ? (
                               <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
                             ) : isPreOrder ? (
@@ -1095,7 +1103,14 @@ export default function ComboDetailPage() {
                             ) : (
                               <Check className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
                             )}
-                            <span className="truncate">{item}</span>
+                            <div className="flex items-start gap-1.5 min-w-0 flex-1 flex-wrap">
+                              {groupedItem.quantity > 1 && (
+                                <span className="inline-flex items-center justify-center shrink-0 px-1.5 py-0.5 rounded-md bg-slate-900 text-white font-mono text-[10px] font-black leading-none mt-0.5">
+                                  {groupedItem.quantity}×
+                                </span>
+                              )}
+                              <span className="break-words whitespace-normal min-w-0 flex-1">{groupedItem.cleanText}</span>
+                            </div>
                           </div>
 
                           {/* Individual Part Status Badge */}

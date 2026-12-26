@@ -6,6 +6,7 @@ import {
   LastPaymentInitialMode,
 } from "@/lib/splitPayment";
 import { computeProductLivePricing } from "@/lib/productPricing";
+import { parseComboItemLine, normalizeComboQuantity } from "@/lib/comboItems";
 
 export interface OrderInstallationSummary {
   /** Total installation value across ALL products & combos (or manual staff override) */
@@ -676,21 +677,24 @@ export function computeOrderFullDisassembly(
           if (Array.isArray(compList)) {
             for (const comp of compList) {
               let cp: any = null;
+              let compQty = 1;
               if (typeof comp === "object" && comp !== null) {
+                compQty = normalizeComboQuantity(comp.comboQuantity ?? comp.quantity ?? 1);
                 cp =
                   prodMap.get(normalizeLookupKey(comp.id)) ||
                   prodMap.get(normalizeLookupKey(comp.sku)) ||
                   prodMap.get(normalizeLookupKey(comp.slug));
               } else if (typeof comp === "string") {
-                const bracket = comp.match(/\[([A-Za-z0-9\-_]+)\]/);
-                if (bracket?.[1]) cp = prodMap.get(normalizeLookupKey(bracket[1]));
+                const parsed = parseComboItemLine(comp);
+                compQty = parsed.quantity;
+                if (parsed.sku) cp = prodMap.get(normalizeLookupKey(parsed.sku));
               }
               if (cp) {
                 const cLive = computeProductLivePricing(cp, safeRate);
-                compPiecesCRC += Math.max(0, Math.round(cLive.livePPriceCRC));
-                compPiecesUSD += cLive.pPriceUSD;
-                compShipCRC += Math.max(0, Math.round(cLive.liveSPriceCRC));
-                compShipUSD += cLive.sPriceUSD;
+                compPiecesCRC += Math.max(0, Math.round(cLive.livePPriceCRC)) * compQty;
+                compPiecesUSD += cLive.pPriceUSD * compQty;
+                compShipCRC += Math.max(0, Math.round(cLive.liveSPriceCRC)) * compQty;
+                compShipUSD += cLive.sPriceUSD * compQty;
               }
             }
           }
