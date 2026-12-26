@@ -3724,6 +3724,8 @@ function InstallationBreakdownEditor({
     const newPart: InstallExtraPart = {
       id: `pt-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       name: "",
+      unitPriceCRC: 0,
+      quantity: 1,
       priceCRC: 0,
     };
     onChange(labourCostCRC || 0, [...(extraParts || []), newPart], profitCRC || 0);
@@ -3741,32 +3743,64 @@ function InstallationBreakdownEditor({
     }
 
     const emptyIdx = existingParts.findIndex((p) => !p.name || !p.name.trim());
-    const finalPrice = Math.max(0, Math.round(Number(priceCRC) || 0));
+    const unitPrice = Math.max(0, Math.round(Number(priceCRC) || 0));
     if (emptyIdx >= 0) {
+      const existingQty =
+        Number(existingParts[emptyIdx].quantity) > 0 ? Number(existingParts[emptyIdx].quantity) : 1;
       existingParts[emptyIdx] = {
         ...existingParts[emptyIdx],
         name: name.trim(),
-        priceCRC: finalPrice,
+        unitPriceCRC: unitPrice,
+        quantity: existingQty,
+        priceCRC: Math.max(0, Math.round(unitPrice * existingQty)),
       };
       onChange(labourCostCRC || 0, existingParts, profitCRC || 0);
     } else {
       const newPart: InstallExtraPart = {
         id: `pt-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         name: name.trim(),
-        priceCRC: finalPrice,
+        unitPriceCRC: unitPrice,
+        quantity: 1,
+        priceCRC: unitPrice,
       };
       onChange(labourCostCRC || 0, [...existingParts, newPart], profitCRC || 0);
     }
   };
 
-  const handleUpdateExtraPart = (idx: number, field: "name" | "priceCRC", value: any) => {
+  const handleUpdateExtraPart = (
+    idx: number,
+    field: "name" | "unitPriceCRC" | "quantity" | "priceCRC",
+    value: any
+  ) => {
     const updated = [...(extraParts || [])];
     if (!updated[idx]) return;
-    const finalVal = field === "priceCRC" ? Math.max(0, Math.round(Number(value) || 0)) : value;
-    updated[idx] = {
-      ...updated[idx],
-      [field]: finalVal,
-    };
+    const cur = updated[idx];
+    const curQty = Number(cur.quantity) > 0 ? Number(cur.quantity) : 1;
+    const curUnit =
+      cur.unitPriceCRC !== undefined && cur.unitPriceCRC !== null
+        ? Math.max(0, Math.round(Number(cur.unitPriceCRC) || 0))
+        : Math.max(0, Math.round((Number(cur.priceCRC) || 0) / curQty));
+
+    if (field === "name") {
+      updated[idx] = { ...cur, name: value };
+    } else if (field === "unitPriceCRC" || field === "priceCRC") {
+      const nextUnit = Math.max(0, Math.round(Number(value) || 0));
+      updated[idx] = {
+        ...cur,
+        unitPriceCRC: nextUnit,
+        quantity: curQty,
+        priceCRC: Math.max(0, Math.round(nextUnit * curQty)),
+      };
+    } else if (field === "quantity") {
+      const parsedQty = parseFloat(String(value));
+      const nextQty = Number.isFinite(parsedQty) && parsedQty >= 0 ? parsedQty : 0;
+      updated[idx] = {
+        ...cur,
+        unitPriceCRC: curUnit,
+        quantity: nextQty,
+        priceCRC: Math.max(0, Math.round(curUnit * nextQty)),
+      };
+    }
     onChange(labourCostCRC || 0, updated, profitCRC || 0);
   };
 
@@ -4006,57 +4040,95 @@ function InstallationBreakdownEditor({
             </p>
           </div>
         ) : (
-          <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-            {extraParts.map((part, idx) => (
-              <div
-                key={part.id || `pt-${idx}`}
-                className="flex items-center gap-2 p-2 bg-slate-50/80 rounded-lg border border-slate-200/90 text-xs"
-              >
-                <div className="flex-1 min-w-0">
-                  <input
-                    type="text"
-                    list="used-extra-parts-datalist"
-                    value={part.name}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      handleUpdateExtraPart(idx, "name", val);
-                      if ((!part.priceCRC || part.priceCRC === 0) && suggestedExtraParts && suggestedExtraParts.length > 0) {
-                        const cleanInput = normalizePartKey(val);
-                        if (cleanInput) {
-                          const match = suggestedExtraParts.find((s) => normalizePartKey(s.name) === cleanInput);
-                          if (match && match.priceCRC > 0) {
-                            handleUpdateExtraPart(idx, "priceCRC", match.priceCRC);
+          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+            {extraParts.map((part, idx) => {
+              const partQty = part.quantity !== undefined ? part.quantity : 1;
+              const partUnitPrice =
+                part.unitPriceCRC !== undefined && part.unitPriceCRC !== null
+                  ? part.unitPriceCRC
+                  : partQty > 0
+                  ? Math.round((Number(part.priceCRC) || 0) / partQty)
+                  : Number(part.priceCRC) || 0;
+              const partLineTotal = Math.max(0, Math.round(Number(part.priceCRC) || 0));
+
+              return (
+                <div
+                  key={part.id || `pt-${idx}`}
+                  className="p-2 bg-slate-50/80 rounded-xl border border-slate-200/90 text-xs space-y-1.5"
+                >
+                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                    {/* Part Name */}
+                    <div className="w-full sm:flex-1 min-w-0">
+                      <input
+                        type="text"
+                        list="used-extra-parts-datalist"
+                        value={part.name}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          handleUpdateExtraPart(idx, "name", val);
+                          if ((!partUnitPrice || partUnitPrice === 0) && suggestedExtraParts && suggestedExtraParts.length > 0) {
+                            const cleanInput = normalizePartKey(val);
+                            if (cleanInput) {
+                              const match = suggestedExtraParts.find((s) => normalizePartKey(s.name) === cleanInput);
+                              if (match && match.priceCRC > 0) {
+                                handleUpdateExtraPart(idx, "unitPriceCRC", match.priceCRC);
+                              }
+                            }
                           }
-                        }
-                      }
-                    }}
-                    placeholder={t.devInstallExtraPartsNamePlaceholder || "Nombre del material o repuesto (ej: Red Locktite, Pasta Térmica...)"}
-                    className="w-full bg-white border border-slate-200 rounded px-2 py-1 text-xs text-slate-800 focus:outline-none focus:border-emerald-500 font-medium"
-                  />
-                </div>
-                <div className="w-28 sm:w-32 shrink-0">
-                  <div className="relative">
-                    <span className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 font-mono text-[10px]">₡</span>
-                    <input
-                      type="number"
-                      min="0"
-                      value={part.priceCRC || ""}
-                      onChange={(e) => handleUpdateExtraPart(idx, "priceCRC", e.target.value)}
-                      placeholder="0"
-                      className="w-full bg-white border border-slate-200 rounded pl-5 pr-2 py-1 text-xs font-mono text-slate-800 text-right focus:outline-none focus:border-emerald-500 font-bold"
-                    />
+                        }}
+                        placeholder={t.devInstallExtraPartsNamePlaceholder || "Nombre del material (ej: Cable por pie, Red Locktite...)"}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-500 font-medium"
+                      />
+                    </div>
+
+                    {/* Unit Price (₡/u) × Multiplier (Qty/Feet) = Line Total */}
+                    <div className="flex items-center gap-1.5 w-full sm:w-auto justify-between sm:justify-end">
+                      <div className="relative w-24 sm:w-28 shrink-0" title={lang === "es" ? "Costo unitario (ej: por pie o unidad)" : "Unit cost (e.g. per foot or unit)"}>
+                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 font-mono text-[10px]">₡</span>
+                        <input
+                          type="number"
+                          min="0"
+                          value={partUnitPrice || ""}
+                          onChange={(e) => handleUpdateExtraPart(idx, "unitPriceCRC", e.target.value)}
+                          placeholder="0"
+                          className="w-full bg-white border border-slate-200 rounded-lg pl-5 pr-2 py-1.5 text-xs font-mono text-slate-800 text-right focus:outline-none focus:border-emerald-500 font-bold"
+                        />
+                      </div>
+
+                      <span className="text-slate-400 font-mono font-bold text-xs shrink-0">×</span>
+
+                      <div className="relative w-16 sm:w-20 shrink-0" title={lang === "es" ? "Multiplicador / Cantidad (ej: pies de cable)" : "Multiplier / Quantity (e.g. feet of cable)"}>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={partQty === 0 ? "0" : partQty || ""}
+                          onChange={(e) => handleUpdateExtraPart(idx, "quantity", e.target.value)}
+                          placeholder="1"
+                          className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-mono text-slate-900 text-center focus:outline-none focus:border-emerald-500 font-bold"
+                        />
+                      </div>
+
+                      <span
+                        className="font-mono font-extrabold text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-1 rounded-lg whitespace-nowrap shrink-0"
+                        title={lang === "es" ? "Total de este material (Unitario × Cantidad)" : "Line total (Unit × Qty)"}
+                      >
+                        = {formatCRC(partLineTotal)}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveExtraPart(idx)}
+                        className="w-7 h-7 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 flex items-center justify-center transition shrink-0 cursor-pointer"
+                        title={lang === "es" ? "Eliminar repuesto extra" : "Remove extra part"}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveExtraPart(idx)}
-                  className="w-7 h-7 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 flex items-center justify-center transition shrink-0 cursor-pointer"
-                  title="Eliminar repuesto extra"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 

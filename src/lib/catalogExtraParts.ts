@@ -1,6 +1,11 @@
 export interface InstallExtraPart {
   id?: string;
   name: string;
+  /** Cost per single unit (e.g. cost per foot of cable). Defaults to priceCRC for legacy records. */
+  unitPriceCRC?: number;
+  /** Multiplier / quantity (e.g. number of feet). Defaults to 1. Supports decimals like 2.5. */
+  quantity?: number;
+  /** Total line cost = Math.round(unitPriceCRC * quantity) so all downstream sums stay exact. */
   priceCRC: number;
 }
 
@@ -48,12 +53,32 @@ export function sanitizeExtraParts(raw: any): InstallExtraPart[] {
 
   const valid = list
     .filter((pt) => pt && typeof pt.name === "string" && pt.name.trim().length >= 3)
-    .map((pt) => ({
-      id: pt.id || `pt-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      name: pt.name.trim(),
-      priceCRC: Math.max(0, Math.round(Number(pt.priceCRC) || 0)),
-      _key: normalizePartKey(pt.name),
-    }));
+    .map((pt) => {
+      const rawQty = Number(pt.quantity);
+      const quantity =
+        Number.isFinite(rawQty) && rawQty > 0
+          ? Math.round(rawQty * 100) / 100
+          : 1;
+      const hasExplicitUnit =
+        pt.unitPriceCRC !== undefined &&
+        pt.unitPriceCRC !== null &&
+        Number.isFinite(Number(pt.unitPriceCRC));
+      const unitPriceCRC = hasExplicitUnit
+        ? Math.max(0, Math.round(Number(pt.unitPriceCRC) || 0))
+        : Math.max(0, Math.round((Number(pt.priceCRC) || 0) / quantity));
+      const priceCRC = hasExplicitUnit
+        ? Math.max(0, Math.round(unitPriceCRC * quantity))
+        : Math.max(0, Math.round(Number(pt.priceCRC) || 0));
+
+      return {
+        id: pt.id || `pt-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        name: pt.name.trim(),
+        unitPriceCRC,
+        quantity,
+        priceCRC,
+        _key: normalizePartKey(pt.name),
+      };
+    });
 
   // Discard any item whose key is a strict prefix of another item in the same list
   const cleaned = valid.filter((item) => {
@@ -106,12 +131,12 @@ export function aggregateSuggestedExtraParts(
   const extractParts = (source: any) => {
     if (!source) return;
     if (Array.isArray(source)) {
-      source.forEach((pt) => recordPart(pt?.name, pt?.priceCRC));
+      source.forEach((pt) => recordPart(pt?.name, pt?.unitPriceCRC ?? pt?.priceCRC));
     } else if (typeof source === "string") {
       try {
         const parsed = JSON.parse(source);
         if (Array.isArray(parsed)) {
-          parsed.forEach((pt) => recordPart(pt?.name, pt?.priceCRC));
+          parsed.forEach((pt) => recordPart(pt?.name, pt?.unitPriceCRC ?? pt?.priceCRC));
         }
       } catch {}
     }
