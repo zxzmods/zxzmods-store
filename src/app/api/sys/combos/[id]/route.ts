@@ -275,14 +275,8 @@ export async function PATCH(
       data: updateData,
     });
 
-    // Propagate updated combo price / parameter deltas to all unpaid COTIZACION orders (never paid or non-quotation orders)
-    if (
-      existingCombo.priceCRC !== updatedCombo.priceCRC ||
-      existingCombo.parametersJson !== updatedCombo.parametersJson ||
-      existingCombo.installationPriceCRC !== updatedCombo.installationPriceCRC
-    ) {
-      await syncAllUnpaidQuotationsInDb();
-    }
+    // Always propagate live combo price / parameter deltas to all unpaid COTIZACION orders (never paid or non-quotation orders)
+    await syncAllUnpaidQuotationsInDb();
 
     // Eliminate any replaced or removed media files from cloud/local storage
     try {

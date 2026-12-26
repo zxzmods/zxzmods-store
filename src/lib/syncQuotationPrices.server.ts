@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { computeItemDiscountLine } from "@/lib/itemDiscount";
+import { parseComboItemLine } from "@/lib/comboItems";
+import { resolveDualParameterConnection } from "@/lib/products";
 import {
   parseOrderDocs,
   extractSplitPayment,
@@ -9,7 +11,23 @@ import {
 } from "@/lib/splitPayment";
 
 function normalizeKey(val: unknown): string {
-  return typeof val === "string" ? val.trim().toLowerCase() : "";
+  if (typeof val !== "string") return "";
+  return val
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function normalizeNameLoose(val: unknown): string {
+  const base = normalizeKey(val);
+  if (!base) return "";
+  // Strip trailing parameter annotations like "[2 Personas]" or "(Color: Rojo)"
+  return base
+    .replace(/\s*\[[^\]]*\]\s*$/g, "")
+    .replace(/\s*\([^)]*\)\s*$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function stripVariantSuffix(rawId: unknown): string {
@@ -28,7 +46,7 @@ function stripVariantSuffix(rawId: unknown): string {
  */
 export function isUnpaidQuotationOrder(order: any): boolean {
   if (!order) return false;
-  if (String(order.status || "").toUpperCase() !== "COTIZACION") return false;
+  if (normalizeKey(order.status) !== "cotizacion") return false;
 
   const docs = parseOrderDocs(order);
   const split = extractSplitPayment(order);
@@ -66,6 +84,7 @@ interface CatalogComboRow {
   priceCRC: number;
   installationPriceCRC: number;
   parametersJson: string | null;
+  itemsJson: string | null;
 }
 
 interface CatalogPriceMaps {
@@ -76,12 +95,13 @@ interface CatalogPriceMaps {
   combosById: Map<string, CatalogComboRow>;
   combosBySlug: Map<string, CatalogComboRow>;
   combosByTitle: Map<string, CatalogComboRow>;
+  allProducts: CatalogProductRow[];
+  allCombos: CatalogComboRow[];
 }
 
 /**
  * Loads all Product & Combo pricing records in one lightweight query and indexes them
- * case-insensitively in JS. Avoids PostgreSQL case-sensitive `{ in: [...] }` misses
- * when cart/order SKUs or slugs were saved in uppercase or mixed case.
+ * case-insensitively (and accent-insensitively) in JS.
  */
 async function loadAllCatalogPriceMaps(): Promise<CatalogPriceMaps> {
   const maps: CatalogPriceMaps = {
@@ -92,6 +112,8 @@ async function loadAllCatalogPriceMaps(): Promise<CatalogPriceMaps> {
     combosById: new Map(),
     combosBySlug: new Map(),
     combosByTitle: new Map(),
+    allProducts: [],
+    allCombos: [],
   };
 
   const [products, combos] = await Promise.all([
@@ -117,81 +139,189 @@ async function loadAllCatalogPriceMaps(): Promise<CatalogPriceMaps> {
         priceCRC: true,
         installationPriceCRC: true,
         parametersJson: true,
+        itemsJson: true,
       },
     }),
   ]);
+
+  maps.allProducts = products;
+  maps.allCombos = combos;
 
   for (const p of products) {
     maps.productsById.set(normalizeKey(p.id), p);
     if (p.sku) maps.productsBySku.set(normalizeKey(p.sku), p);
     if (p.slug) maps.productsBySlug.set(normalizeKey(p.slug), p);
-    if (p.nameEs) maps.productsByName.set(normalizeKey(p.nameEs), p);
-    if (p.nameEn) maps.productsByName.set(normalizeKey(p.nameEn), p);
+    if (p.nameEs) {
+      maps.productsByName.set(normalizeKey(p.nameEs), p);
+      const loose = normalizeNameLoose(p.nameEs);
+      if (loose) maps.productsByName.set(loose, p);
+    }
+    if (p.nameEn) {
+      maps.productsByName.set(normalizeKey(p.nameEn), p);
+      const loose = normalizeNameLoose(p.nameEn);
+      if (loose) maps.productsByName.set(loose, p);
+    }
   }
 
   for (const c of combos) {
     maps.combosById.set(normalizeKey(c.id), c);
     if (c.slug) maps.combosBySlug.set(normalizeKey(c.slug), c);
-    if (c.titleEs) maps.combosByTitle.set(normalizeKey(c.titleEs), c);
-    if (c.titleEn) maps.combosByTitle.set(normalizeKey(c.titleEn), c);
+    if (c.titleEs) {
+      maps.combosByTitle.set(normalizeKey(c.titleEs), c);
+      const loose = normalizeNameLoose(c.titleEs);
+      if (loose) maps.combosByTitle.set(loose, c);
+    }
+    if (c.titleEn) {
+      maps.combosByTitle.set(normalizeKey(c.titleEn), c);
+      const loose = normalizeNameLoose(c.titleEn);
+      if (loose) maps.combosByTitle.set(loose, c);
+    }
   }
 
   return maps;
 }
 
 /**
+ * Collects all searchable parameter definitions for a product or combo,
+ * including nested `choiceProductParameters` and inherited parameters from combo included products.
+ */
+function collectLiveParametersForEntity(
+  matched:
+    | { kind: "PRODUCT"; entity: CatalogProductRow }
+    | { kind: "COMBO"; entity: CatalogComboRow },
+  maps: CatalogPriceMaps
+): { topLevelParams: any[]; allSearchableParams: any[] } {
+  const topLevelParams: any[] = [];
+  const allSearchableParams: any[] = [];
+
+  const pushParamWithNested = (param: any) => {
+    if (!param || typeof param !== "object") return;
+    allSearchableParams.push(param);
+    if (Array.isArray(param.options)) {
+      for (const opt of param.options) {
+        if (Array.isArray(opt?.choiceProductParameters)) {
+          for (const sub of opt.choiceProductParameters) {
+            if (sub && typeof sub === "object") {
+              allSearchableParams.push(sub);
+            }
+          }
+        }
+      }
+    }
+  };
+
+  if (typeof matched.entity.parametersJson === "string" && matched.entity.parametersJson.trim()) {
+    try {
+      const parsed = JSON.parse(matched.entity.parametersJson);
+      if (Array.isArray(parsed)) {
+        for (const p of parsed) {
+          topLevelParams.push(p);
+          pushParamWithNested(p);
+        }
+      }
+    } catch {}
+  }
+
+  // For combos, also include parameters from included catalog products in `itemsJson`
+  if (matched.kind === "COMBO" && matched.entity.itemsJson) {
+    try {
+      const compList = JSON.parse(matched.entity.itemsJson);
+      if (Array.isArray(compList)) {
+        for (const comp of compList) {
+          let cp: CatalogProductRow | undefined;
+          if (typeof comp === "object" && comp !== null) {
+            cp =
+              maps.productsById.get(normalizeKey(comp.id)) ||
+              maps.productsBySku.get(normalizeKey(comp.sku)) ||
+              maps.productsBySlug.get(normalizeKey(comp.slug));
+          } else if (typeof comp === "string") {
+            const parsedLine = parseComboItemLine(comp);
+            if (parsedLine.sku) {
+              cp = maps.productsBySku.get(normalizeKey(parsedLine.sku));
+            }
+          }
+          if (cp?.parametersJson) {
+            try {
+              const pParams = JSON.parse(cp.parametersJson);
+              if (Array.isArray(pParams)) {
+                for (const pp of pParams) pushParamWithNested(pp);
+              }
+            } catch {}
+          }
+        }
+      }
+    } catch {}
+  }
+
+  return { topLevelParams, allSearchableParams };
+}
+
+/**
  * Refreshes `priceDeltaCRC` on `selectedParameters` from the live catalog `parametersJson`
- * if a matching parameter/option exists.
+ * (supporting both Backdoor `parameterName`/`optionLabel` and storefront `name`/`value`,
+ * nested combo product choices, and dual-parameter `connections`).
  */
 function refreshSelectedParameters(
   selectedParameters: any[] | undefined,
-  catalogParametersJson: string | null | undefined
+  matched:
+    | { kind: "PRODUCT"; entity: CatalogProductRow }
+    | { kind: "COMBO"; entity: CatalogComboRow },
+  maps: CatalogPriceMaps
 ): { nextSelectedParameters: any[] | undefined; deltaSum: number; paramsChanged: boolean } {
   if (!Array.isArray(selectedParameters) || selectedParameters.length === 0) {
     return { nextSelectedParameters: selectedParameters, deltaSum: 0, paramsChanged: false };
   }
 
-  let liveParams: any[] = [];
-  if (typeof catalogParametersJson === "string" && catalogParametersJson.trim()) {
-    try {
-      const parsed = JSON.parse(catalogParametersJson);
-      if (Array.isArray(parsed)) liveParams = parsed;
-    } catch {}
-  }
+  const { topLevelParams, allSearchableParams } = collectLiveParametersForEntity(matched, maps);
 
   let paramsChanged = false;
   let deltaSum = 0;
+  const matchedSelectionMap: Record<string, string> = {};
 
   const nextSelected = selectedParameters.map((sp) => {
     const oldDelta = Number(sp?.priceDeltaCRC) || 0;
     let resolvedDelta = oldDelta;
 
-    if (liveParams.length > 0 && sp && typeof sp === "object") {
+    if (allSearchableParams.length > 0 && sp && typeof sp === "object") {
       const spParamId = normalizeKey(sp.parameterId);
-      const spParamName = normalizeKey(sp.parameterName);
+      const spParamName = normalizeKey(sp.parameterName || sp.name);
+      // Strip inherited product prefix like "Product Name — Param Name"
+      const spParamNameTail = spParamName.includes("—")
+        ? normalizeKey(spParamName.split("—").pop())
+        : spParamName;
       const spOptId = normalizeKey(sp.optionId);
-      const spOptLabel = normalizeKey(sp.optionLabel);
+      const spOptLabel = normalizeKey(sp.optionLabel || sp.value);
 
-      const matchedParam = liveParams.find(
-        (lp) =>
-          (spParamId && normalizeKey(lp?.id) === spParamId) ||
+      const matchedParam = allSearchableParams.find((lp) => {
+        const lpId = normalizeKey(lp?.id);
+        const lpEs = normalizeKey(lp?.nameEs);
+        const lpEn = normalizeKey(lp?.nameEn);
+        const lpName = normalizeKey(lp?.name);
+        return (
+          (spParamId && lpId === spParamId) ||
           (spParamName &&
-            (normalizeKey(lp?.nameEs) === spParamName ||
-              normalizeKey(lp?.nameEn) === spParamName ||
-              normalizeKey(lp?.name) === spParamName))
-      );
+            (lpEs === spParamName || lpEn === spParamName || lpName === spParamName)) ||
+          (spParamNameTail &&
+            (lpEs === spParamNameTail || lpEn === spParamNameTail || lpName === spParamNameTail))
+        );
+      });
 
       if (matchedParam && Array.isArray(matchedParam.options)) {
-        const matchedOpt = matchedParam.options.find(
-          (opt: any) =>
-            (spOptId && normalizeKey(opt?.id) === spOptId) ||
-            (spOptLabel &&
-              (normalizeKey(opt?.labelEs) === spOptLabel ||
-                normalizeKey(opt?.labelEn) === spOptLabel ||
-                normalizeKey(opt?.label) === spOptLabel))
-        );
+        const matchedOpt = matchedParam.options.find((opt: any) => {
+          const oId = normalizeKey(opt?.id);
+          const oEs = normalizeKey(opt?.labelEs);
+          const oEn = normalizeKey(opt?.labelEn);
+          const oLabel = normalizeKey(opt?.label);
+          return (
+            (spOptId && oId === spOptId) ||
+            (spOptLabel && (oEs === spOptLabel || oEn === spOptLabel || oLabel === spOptLabel))
+          );
+        });
         if (matchedOpt) {
           resolvedDelta = Math.round(Number(matchedOpt.priceDeltaCRC) || 0);
+          if (matchedParam.id && matchedOpt.id) {
+            matchedSelectionMap[matchedParam.id] = matchedOpt.id;
+          }
         }
       }
     }
@@ -203,6 +333,20 @@ function refreshSelectedParameters(
     return resolvedDelta !== oldDelta ? { ...sp, priceDeltaCRC: resolvedDelta } : sp;
   });
 
+  // Check dual-parameter connection pricing override if applicable
+  if (topLevelParams.length >= 2 && Object.keys(matchedSelectionMap).length >= 2) {
+    try {
+      const dualRes = resolveDualParameterConnection(topLevelParams, matchedSelectionMap);
+      if (dualRes.connection && typeof dualRes.effectivePriceDeltaCRC === "number") {
+        const dualDelta = Math.round(dualRes.effectivePriceDeltaCRC);
+        if (dualDelta !== deltaSum) {
+          deltaSum = dualDelta;
+          paramsChanged = true;
+        }
+      }
+    } catch {}
+  }
+
   return { nextSelectedParameters: nextSelected, deltaSum, paramsChanged };
 }
 
@@ -210,39 +354,64 @@ function matchCatalogEntity(
   it: any,
   maps: CatalogPriceMaps
 ): { kind: "PRODUCT"; entity: CatalogProductRow } | { kind: "COMBO"; entity: CatalogComboRow } | null {
-  const typeUpper = String(it.type || "").toUpperCase();
+  const typeUpper = String(it.type || "").trim().toUpperCase();
   if (typeUpper === "CUSTOM") return null;
 
   const baseIdKey = normalizeKey(stripVariantSuffix(it.id));
   const prodIdKey = normalizeKey(stripVariantSuffix(it.productId));
   const cmbIdKey = normalizeKey(stripVariantSuffix(it.comboId));
-  const skuKey = normalizeKey(it.sku);
+  const rawSku = typeof it.sku === "string" ? it.sku.replace(/^#/, "") : "";
+  const skuKey = normalizeKey(rawSku);
   const slugKey = normalizeKey(it.slug);
   const nameEsKey = normalizeKey(it.nameEs || it.titleEs);
   const nameEnKey = normalizeKey(it.nameEn || it.titleEn);
   const genericNameKey = normalizeKey(it.title || it.name);
+  const looseNameKey = normalizeNameLoose(it.nameEs || it.titleEs || it.title || it.name);
 
   const isExplicitCombo =
-    typeUpper === "COMBO" || typeUpper === "PACKAGE" || skuKey.startsWith("combo-") || baseIdKey.startsWith("combo-");
+    typeUpper === "COMBO" ||
+    typeUpper === "PACKAGE" ||
+    skuKey.startsWith("combo-") ||
+    skuKey.startsWith("combo_") ||
+    baseIdKey.startsWith("combo-") ||
+    baseIdKey.startsWith("combo_");
 
   const findCombo = (): CatalogComboRow | undefined => {
-    const cleanId = baseIdKey.replace(/^combo-/, "");
-    const cleanSku = skuKey.replace(/^combo-/, "");
-    return (
+    const cleanId = baseIdKey.replace(/^combo[-_]/, "");
+    const cleanSku = skuKey.replace(/^combo[-_]/, "");
+    const direct =
       (cmbIdKey ? maps.combosById.get(cmbIdKey) : undefined) ||
       (cleanId ? maps.combosById.get(cleanId) : undefined) ||
       (baseIdKey ? maps.combosById.get(baseIdKey) : undefined) ||
       (slugKey ? maps.combosBySlug.get(slugKey) : undefined) ||
+      (cleanId ? maps.combosBySlug.get(cleanId) : undefined) ||
       (skuKey ? maps.combosBySlug.get(skuKey) : undefined) ||
       (cleanSku ? maps.combosBySlug.get(cleanSku) : undefined) ||
       (nameEsKey ? maps.combosByTitle.get(nameEsKey) : undefined) ||
       (nameEnKey ? maps.combosByTitle.get(nameEnKey) : undefined) ||
-      (genericNameKey ? maps.combosByTitle.get(genericNameKey) : undefined)
-    );
+      (genericNameKey ? maps.combosByTitle.get(genericNameKey) : undefined) ||
+      (looseNameKey ? maps.combosByTitle.get(looseNameKey) : undefined);
+
+    if (direct) return direct;
+
+    // Prefix fallback for cart combo IDs with appended uniqueProductSummary: "combo-<cuid>-<summary>"
+    if (cleanId && cleanId.length >= 12) {
+      const byPrefix = maps.allCombos.find((c) => {
+        const cid = normalizeKey(c.id);
+        const cslug = normalizeKey(c.slug);
+        return (
+          (cid.length >= 10 && cleanId.startsWith(`${cid}-`)) ||
+          (cslug.length >= 4 && cleanId.startsWith(`${cslug}-`))
+        );
+      });
+      if (byPrefix) return byPrefix;
+    }
+
+    return undefined;
   };
 
   const findProduct = (): CatalogProductRow | undefined => {
-    return (
+    const direct =
       (prodIdKey ? maps.productsById.get(prodIdKey) : undefined) ||
       (baseIdKey ? maps.productsById.get(baseIdKey) : undefined) ||
       (skuKey ? maps.productsBySku.get(skuKey) : undefined) ||
@@ -252,8 +421,21 @@ function matchCatalogEntity(
       (skuKey ? maps.productsBySlug.get(skuKey) : undefined) ||
       (nameEsKey ? maps.productsByName.get(nameEsKey) : undefined) ||
       (nameEnKey ? maps.productsByName.get(nameEnKey) : undefined) ||
-      (genericNameKey ? maps.productsByName.get(genericNameKey) : undefined)
-    );
+      (genericNameKey ? maps.productsByName.get(genericNameKey) : undefined) ||
+      (looseNameKey ? maps.productsByName.get(looseNameKey) : undefined);
+
+    if (direct) return direct;
+
+    // Prefix fallback for product IDs with appended variant suffix using "-"
+    if (baseIdKey && baseIdKey.length >= 12) {
+      const byPrefix = maps.allProducts.find((p) => {
+        const pid = normalizeKey(p.id);
+        return pid.length >= 10 && baseIdKey.startsWith(`${pid}-`);
+      });
+      if (byPrefix) return byPrefix;
+    }
+
+    return undefined;
   };
 
   if (isExplicitCombo) {
@@ -313,7 +495,8 @@ function recomputeOrderIfChanged(order: any, maps: CatalogPriceMaps): {
     // Refresh any selected parameter price deltas against live catalog parametersJson
     const { nextSelectedParameters, deltaSum, paramsChanged } = refreshSelectedParameters(
       it.selectedParameters,
-      matched.entity.parametersJson
+      matched,
+      maps
     );
     if (paramsChanged) {
       anyItemChanged = true;
@@ -509,14 +692,16 @@ export async function syncUnpaidQuotationPricesForOrders<T extends Record<string
 }
 
 /**
- * Write-time sync: Called whenever a Product or Combo price or parameter delta is updated
- * in the Backdoor. Scans all unpaid COTIZACION orders in DB and updates any affected quotation.
+ * Write-time sync: Called whenever a Product or Combo is updated in the Backdoor.
+ * Scans all unpaid COTIZACION orders in DB and updates any affected quotation.
  */
 export async function syncAllUnpaidQuotationsInDb(): Promise<number> {
   try {
     const quotations = await prisma.order.findMany({
       where: {
-        status: { in: ["COTIZACION", "cotizacion"] },
+        status: {
+          in: ["COTIZACION", "cotizacion", "Cotizacion", "COTIZACIÓN", "Cotización"],
+        },
       },
     });
 

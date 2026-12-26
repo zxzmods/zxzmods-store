@@ -748,6 +748,8 @@ export default function ComboDetailPage() {
     addItem({
       type: "COMBO",
       id: `${computedVariantId || `combo-${combo.id}`}${uniqueProductSummary ? `-${encodeURIComponent(uniqueProductSummary).slice(0, 24)}` : ""}`,
+      slug: combo.slug,
+      sku: combo.slug,
       title: lang === "es" ? combo.titleEs : combo.titleEn,
       titleEs: combo.titleEs,
       titleEn: combo.titleEn || combo.titleEs,

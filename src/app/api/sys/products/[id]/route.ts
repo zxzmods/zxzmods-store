@@ -507,14 +507,8 @@ export async function PATCH(
       data: updateData,
     });
 
-    // Propagate updated product price / parameter deltas to all unpaid COTIZACION orders (never paid or non-quotation orders)
-    if (
-      existingProduct.priceCRC !== updatedProduct.priceCRC ||
-      existingProduct.parametersJson !== updatedProduct.parametersJson ||
-      existingProduct.installationPriceCRC !== updatedProduct.installationPriceCRC
-    ) {
-      await syncAllUnpaidQuotationsInDb();
-    }
+    // Always propagate live product price / parameter deltas to all unpaid COTIZACION orders (never paid or non-quotation orders)
+    await syncAllUnpaidQuotationsInDb();
 
     // Eliminate any replaced or removed media files from cloud/local storage
     try {

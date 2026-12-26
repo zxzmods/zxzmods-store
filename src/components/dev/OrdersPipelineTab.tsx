@@ -585,6 +585,27 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
           const newStr = JSON.stringify(standardOrders);
           return prevStr === newStr ? prev : standardOrders;
         });
+        setManagingOrder((prev) => {
+          if (!prev) return prev;
+          const fresh = standardOrders.find((o: any) => o.id === prev.id);
+          if (!fresh) return prev;
+          if (
+            String(fresh.status || "").toUpperCase() === "COTIZACION" &&
+            (fresh.totalCRC !== prev.totalCRC ||
+              fresh.partsSubtotalCRC !== prev.partsSubtotalCRC ||
+              fresh.itemsJson !== prev.itemsJson)
+          ) {
+            return {
+              ...prev,
+              totalCRC: fresh.totalCRC,
+              partsSubtotalCRC: fresh.partsSubtotalCRC,
+              discountCRC: fresh.discountCRC,
+              itemsJson: fresh.itemsJson,
+              serviceDocumentsJson: fresh.serviceDocumentsJson,
+            };
+          }
+          return prev;
+        });
       }
     } catch (err) {
       console.error("Failed to fetch orders:", err);
@@ -607,7 +628,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
   }, [fetchOrders]);
 
   useEffect(() => {
-    fetch("/api/sys/catalog")
+    fetch("/api/sys/catalog", { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
         if (data.success) {
