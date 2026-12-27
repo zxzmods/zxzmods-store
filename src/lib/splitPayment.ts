@@ -336,9 +336,9 @@ export function createInitialLastPaymentData(opts: {
     enabled: true,
     plan: "LAST_PAYMENT",
     ...calc,
-    initialConfirmed: calc.initialAmountCRC === 0,
-    initialConfirmedAt: calc.initialAmountCRC === 0 ? new Date().toISOString() : null,
-    initialConfirmedBy: calc.initialAmountCRC === 0 ? "ZERO_INITIAL" : null,
+    initialConfirmed: false,
+    initialConfirmedAt: null,
+    initialConfirmedBy: null,
     finalProofUrl: null,
     finalPaidAt: null,
     finalCurrency: null,
@@ -410,6 +410,33 @@ export function extractLastPayment(orderOrDocs: any): LastPaymentData | null {
     initialInputValue,
   });
 
+  const orderStatusUpper =
+    typeof orderOrDocs === "object" && orderOrDocs !== null && typeof orderOrDocs.status === "string"
+      ? orderOrDocs.status.trim().toUpperCase()
+      : "";
+  const isUnconfirmedStage = [
+    "COTIZACION",
+    "PENDING",
+    "PAYMENT_PENDING",
+    "PAYMENT_CONFIRMATION",
+    "PAYMENT_REJECTED",
+    "REJECTED",
+    "CANCELLED",
+  ].includes(orderStatusUpper);
+  const hasOrderObjProofField =
+    typeof orderOrDocs === "object" && orderOrDocs !== null && "paymentProofUrl" in orderOrDocs;
+  const orderHasInitialProof = hasOrderObjProofField
+    ? Boolean(orderOrDocs.paymentProofUrl && String(orderOrDocs.paymentProofUrl).trim().length > 0)
+    : true;
+  const rawInitialConfirmed = Boolean(rawLp?.initialConfirmed);
+  const safeInitialConfirmed =
+    !isUnconfirmedStage &&
+    rawInitialConfirmed &&
+    (computed.initialAmountCRC === 0 ||
+      (rawLp?.initialConfirmedBy !== "ZERO_INITIAL" && orderHasInitialProof));
+  const hasFinalProof = Boolean(rawLp?.finalProofUrl && String(rawLp.finalProofUrl).trim().length > 0);
+  const safeFinalConfirmed = !isUnconfirmedStage && Boolean(rawLp?.finalConfirmed) && hasFinalProof;
+
   return {
     enabled: true,
     plan: "LAST_PAYMENT",
@@ -427,19 +454,16 @@ export function extractLastPayment(orderOrDocs: any): LastPaymentData | null {
       typeof rawLp?.estimatedInstallHours === "number" && rawLp.estimatedInstallHours > 0
         ? rawLp.estimatedInstallHours
         : null,
-    initialConfirmed:
-      rawLp?.initialConfirmed !== undefined
-        ? Boolean(rawLp.initialConfirmed)
-        : computed.initialAmountCRC === 0,
-    initialConfirmedAt: rawLp?.initialConfirmedAt || null,
-    initialConfirmedBy: rawLp?.initialConfirmedBy || null,
+    initialConfirmed: safeInitialConfirmed,
+    initialConfirmedAt: safeInitialConfirmed ? (rawLp?.initialConfirmedAt || null) : null,
+    initialConfirmedBy: safeInitialConfirmed ? (rawLp?.initialConfirmedBy || null) : null,
     finalProofUrl: rawLp?.finalProofUrl || null,
     finalPaidAt: rawLp?.finalPaidAt || null,
     finalCurrency: rawLp?.finalCurrency || null,
     finalReference: rawLp?.finalReference || null,
-    finalConfirmed: Boolean(rawLp?.finalConfirmed),
-    finalConfirmedAt: rawLp?.finalConfirmedAt || null,
-    finalConfirmedBy: rawLp?.finalConfirmedBy || null,
+    finalConfirmed: safeFinalConfirmed,
+    finalConfirmedAt: safeFinalConfirmed ? (rawLp?.finalConfirmedAt || null) : null,
+    finalConfirmedBy: safeFinalConfirmed ? (rawLp?.finalConfirmedBy || null) : null,
     finalRejected: Boolean(rawLp?.finalRejected),
     finalRejectedAt: rawLp?.finalRejectedAt || null,
     finalRejectedBy: rawLp?.finalRejectedBy || null,

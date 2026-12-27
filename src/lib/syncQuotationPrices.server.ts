@@ -560,16 +560,39 @@ function recomputeOrderIfChanged(order: any, maps: CatalogPriceMaps): {
   const prevTotalCRC = Math.round(Number(order.totalCRC) || 0);
   const prevPartsSubCRC = Math.round(Number(order.partsSubtotalCRC) || 0);
 
-  if (!anyItemChanged && prevTotalCRC === newTotalCRC && prevPartsSubCRC === newPartsSubtotalCRC) {
+  // Self-heal any stale false payment-confirmed flags on unpaid COTIZACION orders (e.g. COT-877321)
+  const docs = parseOrderDocs(order);
+  const hasOrderProof = Boolean(order.paymentProofUrl && String(order.paymentProofUrl).trim().length > 0);
+  const hasStaleQuotePaymentFlag = Boolean(
+    !hasOrderProof &&
+      (docs?.lastPayment?.initialConfirmed === true ||
+        docs?.lastPayment?.finalConfirmed === true ||
+        docs?.splitPayment?.initial70Confirmed === true ||
+        docs?.splitPayment?.remaining30Confirmed === true ||
+        docs?.installationPaymentConfirmed === true)
+  );
+
+  if (
+    !anyItemChanged &&
+    !hasStaleQuotePaymentFlag &&
+    prevTotalCRC === newTotalCRC &&
+    prevPartsSubCRC === newPartsSubtotalCRC
+  ) {
     return { changed: false };
   }
 
   // Synchronize Split 70/30 or Last Payment amounts inside serviceDocumentsJson if configured
   let nextDocsJson: string | undefined = undefined;
-  const docs = parseOrderDocs(order);
   if (docs && typeof docs === "object" && Object.keys(docs).length > 0) {
     let docsMutated = false;
     const nextDocs = { ...docs };
+
+    if (!hasOrderProof && nextDocs.installationPaymentConfirmed === true) {
+      nextDocs.installationPaymentConfirmed = false;
+      nextDocs.installationPaymentConfirmedAt = null;
+      nextDocs.installationPaymentConfirmedBy = null;
+      docsMutated = true;
+    }
 
     if (nextDocs.splitPayment && nextDocs.paymentPlan === "SPLIT_70_30") {
       const splitCalc = computeSplitPaymentAmounts(newTotalCRC);
@@ -578,6 +601,16 @@ function recomputeOrderIfChanged(order: any, maps: CatalogPriceMaps): {
         totalOrderCRC: splitCalc.totalOrderCRC,
         initial70AmountCRC: splitCalc.initial70AmountCRC,
         remaining30AmountCRC: splitCalc.remaining30AmountCRC,
+        ...(!hasOrderProof
+          ? {
+              initial70Confirmed: false,
+              initial70ConfirmedAt: null,
+              initial70ConfirmedBy: null,
+              remaining30Confirmed: false,
+              remaining30ConfirmedAt: null,
+              remaining30ConfirmedBy: null,
+            }
+          : {}),
       };
       docsMutated = true;
     }
@@ -597,6 +630,16 @@ function recomputeOrderIfChanged(order: any, maps: CatalogPriceMaps): {
       nextDocs.lastPayment = {
         ...lp,
         ...lpCalc,
+        ...(!hasOrderProof
+          ? {
+              initialConfirmed: false,
+              initialConfirmedAt: null,
+              initialConfirmedBy: null,
+              finalConfirmed: false,
+              finalConfirmedAt: null,
+              finalConfirmedBy: null,
+            }
+          : {}),
       };
       docsMutated = true;
     }

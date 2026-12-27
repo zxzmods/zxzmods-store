@@ -33,7 +33,9 @@ import { extractProformaConfig } from "@/lib/orderReceipt";
 import { OrderProformaCard } from "@/components/dev/OrderProformaCard";
 import { LastPaymentControlCard } from "@/components/dev/LastPaymentControlCard";
 import { OrderStaffDisassemblyCard } from "@/components/dev/OrderStaffDisassemblyCard";
+import { OrderMultiVehicleScreen } from "@/components/dev/OrderMultiVehicleScreen";
 import { OrderElectronicInvoiceCard } from "@/components/orders/OrderElectronicInvoiceCard";
+import { extractMultiVehicleConfig, computeMultiVehicleStats } from "@/lib/multiVehicle";
 import {
   isOrderRegisteredWithHacienda,
   computeOrderInstallationSummary,
@@ -374,6 +376,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
 
   // Quotation Edit Screen state (ONLY for orders in status COTIZACION)
   const [editingQuoteOrder, setEditingQuoteOrder] = useState<OrderData | null>(null);
+  const [multiVehicleOrder, setMultiVehicleOrder] = useState<OrderData | null>(null);
   const [quoteForm, setQuoteForm] = useState<{
     customerName: string;
     customerPhone: string;
@@ -2576,6 +2579,45 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
 
 
   // =========================================================================
+  // SCREEN: MULTI-VEHICLE PER-VEHICLE ORGANIZATION (BACKDOOR STAFF ONLY)
+  // =========================================================================
+  if (multiVehicleOrder) {
+    return (
+      <OrderMultiVehicleScreen
+        order={multiVehicleOrder}
+        catalogProducts={catalogProducts}
+        catalogCombos={catalogCombos}
+        onClose={() => {
+          setMultiVehicleOrder(null);
+          fetchOrders(true);
+        }}
+        onOrderUpdated={(updatedOrder) => {
+          setMultiVehicleOrder((prev) =>
+            prev && prev.id === updatedOrder.id ? { ...prev, ...updatedOrder } : prev
+          );
+          setOrders((prev) =>
+            prev.map((o) => (o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o))
+          );
+          setEditingQuoteOrder((prev) => {
+            if (!prev || prev.id !== updatedOrder.id) return prev;
+            try {
+              const nextItems = JSON.parse(updatedOrder.itemsJson || "[]");
+              if (Array.isArray(nextItems)) {
+                setQuoteForm((qf) => ({ ...qf, items: nextItems }));
+              }
+            } catch {}
+            return { ...prev, ...updatedOrder };
+          });
+          setManagingOrder((prev) =>
+            prev && prev.id === updatedOrder.id ? { ...prev, ...updatedOrder } : prev
+          );
+          onOrderUpdated?.();
+        }}
+      />
+    );
+  }
+
+  // =========================================================================
   // SCREEN: QUOTATION EDIT VIEW (ONLY ORDERS IN STATUS 'COTIZACION')
   // =========================================================================
   if (editingQuoteOrder) {
@@ -2637,6 +2679,37 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Multi-Vehicle Workshop Organization Trigger (Backdoor Staff Only) */}
+            {(() => {
+              const mvCfg = extractMultiVehicleConfig(editingQuoteOrder);
+              const mvStats = mvCfg ? computeMultiVehicleStats(quoteForm.items, mvCfg) : null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => setMultiVehicleOrder(editingQuoteOrder)}
+                  className="px-3 py-1.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
+                  title={
+                    lang === "es"
+                      ? "Organizar productos por vehículo (Solo taller / staff)"
+                      : "Organize products per vehicle (Workshop staff only)"
+                  }
+                >
+                  <Car className="w-3.5 h-3.5 text-sky-400" />
+                  <span>{lang === "es" ? "Multi-Vehículo" : "Multi-Vehicle"}</span>
+                  {mvCfg && mvCfg.vehicles.length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded bg-white/15 font-mono text-[10px]">
+                      {mvCfg.vehicles.length}
+                    </span>
+                  )}
+                  {mvStats && mvStats.unassignedItemsCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded bg-[#C02030] text-white font-mono text-[10px]">
+                      +{mvStats.unassignedItemsCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })()}
+
             {/* Quotation-Only Live Currency Switcher (CRC / USD) */}
             <div className="inline-flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2 py-1 text-[11px] font-mono">
               <span className="text-[10px] font-semibold text-slate-500">
@@ -4418,6 +4491,37 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Multi-Vehicle Workshop Organization Trigger (Backdoor Staff Only) */}
+            {(() => {
+              const mvCfg = extractMultiVehicleConfig(managingOrder);
+              const mvStats = mvCfg ? computeMultiVehicleStats(parsedItems, mvCfg) : null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => setMultiVehicleOrder(managingOrder)}
+                  className="px-3 py-1.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
+                  title={
+                    lang === "es"
+                      ? "Organizar productos por vehículo (Solo taller / staff)"
+                      : "Organize products per vehicle (Workshop staff only)"
+                  }
+                >
+                  <Car className="w-3.5 h-3.5 text-sky-400" />
+                  <span>{lang === "es" ? "Multi-Vehículo" : "Multi-Vehicle"}</span>
+                  {mvCfg && mvCfg.vehicles.length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded bg-white/15 font-mono text-[10px]">
+                      {mvCfg.vehicles.length}
+                    </span>
+                  )}
+                  {mvStats && mvStats.unassignedItemsCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded bg-[#C02030] text-white font-mono text-[10px]">
+                      +{mvStats.unassignedItemsCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })()}
+
             {nextStageForManagingOrder && (
               <div className="relative">
                 <button
@@ -7171,6 +7275,29 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                       </button>
                     )}
 
+                    {/* MULTI-VEHICLE BADGE (BACKDOOR STAFF ONLY) */}
+                    {(() => {
+                      const mvCfg = extractMultiVehicleConfig(order);
+                      if (!mvCfg || mvCfg.vehicles.length === 0) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => setMultiVehicleOrder(order)}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#0F172A] text-white hover:bg-slate-800 transition shadow-2xs cursor-pointer"
+                          title={
+                            lang === "es"
+                              ? "Abrir organización Multi-Vehículo"
+                              : "Open Multi-Vehicle organization"
+                          }
+                        >
+                          <Car className="w-3 h-3 text-sky-400" />
+                          <span>
+                            {lang === "es" ? "Multi-Vehículo" : "Multi-Vehicle"} ({mvCfg.vehicles.length})
+                          </span>
+                        </button>
+                      );
+                    })()}
+
                     {/* RED URGENCY BADGE (24h for payment confirmation / 48h for need to get order) */}
                     {urgency.isUrgent && (
                       <span className="inline-flex items-center gap-1 text-[11px] font-black px-2.5 py-0.5 rounded-full bg-red-600 text-white animate-pulse shadow-xs">
@@ -7518,6 +7645,38 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                           : "Hacienda: No"}
                       </span>
                     </button>
+
+                    {/* Multi-Vehicle Workshop Organization Button (Backdoor Staff Only) */}
+                    {(() => {
+                      const mvCfg = extractMultiVehicleConfig(drawerOrder);
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const target = drawerOrder;
+                            setActionDrawerOrderId(null);
+                            setMultiVehicleOrder(target);
+                          }}
+                          className="w-full min-h-[42px] bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl flex items-center justify-between gap-2 transition cursor-pointer shadow-2xs"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Car className="w-4 h-4 text-sky-400 shrink-0" />
+                            <span>
+                              {lang === "es"
+                                ? "Multi-Vehículo (Organización Taller)"
+                                : "Multi-Vehicle (Workshop Organization)"}
+                            </span>
+                          </span>
+                          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white/15">
+                            {mvCfg && mvCfg.vehicles.length > 0
+                              ? `${mvCfg.vehicles.length} ${lang === "es" ? "veh." : "veh."}`
+                              : lang === "es"
+                              ? "Configurar"
+                              : "Setup"}
+                          </span>
+                        </button>
+                      );
+                    })()}
 
                     <a
                       href={`/pedidos/${drawerOrder.id}/comprobante?type=PROFORMA&lang=${lang}`}

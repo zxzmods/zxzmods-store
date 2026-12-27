@@ -154,12 +154,13 @@ export async function GET() {
           if (doc?.receiptUrl && !installationPaymentProofUrl) {
             installationPaymentProofUrl = doc.receiptUrl;
           }
-          // PRIVACY: purchase proofs are internal to staff only (*un)
+          // PRIVACY: purchase proofs and Multi-Vehicle workshop organization are internal to staff only
           delete doc.purchaseProofUrls;
           delete doc.purchaseProofs;
           delete doc.purchaseProofsCount;
           delete doc.purchaseProofsUpdatedAt;
           delete doc.purchaseProofsUpdatedBy;
+          delete doc.multiVehicle;
           userSafeServiceDocumentsJson = JSON.stringify(doc);
         } catch {}
       }

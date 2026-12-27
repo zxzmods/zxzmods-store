@@ -528,8 +528,7 @@ export async function GET() {
 
       if (lastPayment) {
         const lpInitialPaid =
-          lastPayment.initialAmountCRC > 0 &&
-          (isPartsConfirmed || lastPayment.initialConfirmed === true);
+          lastPayment.initialAmountCRC > 0 && isPartsConfirmed;
         if (lpInitialPaid) {
           const initialPartsGross = Math.min(orderGrossPartsCRC, lastPayment.initialAmountCRC);
           const ratioInit = orderGrossPartsCRC > 0 ? initialPartsGross / orderGrossPartsCRC : 0;
@@ -539,7 +538,7 @@ export async function GET() {
           slice1TaxCRC = Math.round(fullTaxCRC * ratioInit);
           slice1DiscountCRC = Math.round(discountCRC * ratioInit);
         }
-        if (isLpFinalConfirmed) {
+        if (isLpFinalConfirmed && statusUpper !== "COTIZACION") {
           slice2GrossPartsCRC = Math.max(0, orderGrossPartsCRC - slice1GrossPartsCRC);
           slice2ProfitCRC = Math.max(0, netOrderProfitCRC - slice1ProfitCRC);
           slice2PartsCostCRC = Math.max(0, orderItemsCostCRC - slice1PartsCostCRC);
@@ -601,6 +600,7 @@ export async function GET() {
       );
       const isServiceConfirmed =
         hasServiceProof &&
+        statusUpper !== "COTIZACION" &&
         statusUpper !== "PENDING" &&
         statusUpper !== "PAYMENT_PENDING" &&
         statusUpper !== "PAYMENT_CONFIRMATION" &&
@@ -626,6 +626,10 @@ export async function GET() {
 
       const isInstallConfirmed =
         hasInstallProof &&
+        statusUpper !== "COTIZACION" &&
+        statusUpper !== "PENDING" &&
+        statusUpper !== "PAYMENT_PENDING" &&
+        statusUpper !== "PAYMENT_CONFIRMATION" &&
         statusUpper !== "INSTALLING" &&
         statusUpper !== "INSTALLATION_PAYMENT" &&
         statusUpper !== "CONFIRM_INSTALLATION_PAYMENT" &&

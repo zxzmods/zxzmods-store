@@ -481,8 +481,7 @@ export async function computeMultiMonthFinancialReport(
     // A. Parts income slices on exact payment proof dates
     if (lastPayment) {
       const lpInitPaid =
-        lastPayment.initialAmountCRC > 0 &&
-        (isPartsConfirmed || lastPayment.initialConfirmed === true);
+        lastPayment.initialAmountCRC > 0 && isPartsConfirmed;
       let slice1Gross = 0;
       let slice1Cost = 0;
       let slice1Disc = 0;
@@ -495,7 +494,7 @@ export async function computeMultiMonthFinancialReport(
         const mk1 = dateToCrMonthKey(resolvePrimaryPaymentDate(order) || order.createdAt);
         creditPartsSlice(mk1, slice1Gross, slice1Cost, slice1Disc, true);
       }
-      if (isLpFinalConfirmed) {
+      if (isLpFinalConfirmed && statusUpper !== "COTIZACION") {
         const slice2Gross = Math.max(0, rawPartsTotalCRC - slice1Gross);
         const slice2Cost = Math.max(0, fullOrderProductCostCRC - slice1Cost);
         const slice2Disc = Math.max(0, discountCRC - slice1Disc);
@@ -603,6 +602,10 @@ export async function computeMultiMonthFinancialReport(
     const isInstallConfirmed =
       hasInstallProof &&
       ![
+        "COTIZACION",
+        "PENDING",
+        "PAYMENT_PENDING",
+        "PAYMENT_CONFIRMATION",
         "INSTALLING",
         "INSTALLATION_PAYMENT",
         "CONFIRM_INSTALLATION_PAYMENT",

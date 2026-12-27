@@ -432,6 +432,7 @@ export async function GET(
           delete parsedDoc.purchaseProofsCount;
           delete parsedDoc.purchaseProofsUpdatedAt;
           delete parsedDoc.purchaseProofsUpdatedBy;
+          delete parsedDoc.multiVehicle;
           finalServiceDocumentsJson = JSON.stringify(parsedDoc);
         }
       } catch {}

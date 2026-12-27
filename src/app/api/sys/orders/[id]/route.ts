@@ -457,6 +457,9 @@ export async function PATCH(
             initialMode: lpMode,
             initialInputValue: lpVal,
           });
+          const isStillQuoteOrNoProof =
+            String(updateData.status || existingOrder.status || "").toUpperCase() === "COTIZACION" ||
+            !(existingOrder.paymentProofUrl && existingOrder.paymentProofUrl.trim());
           currentDocs.lastPayment = {
             ...createInitialLastPaymentData({
               partsNetCRC: effectivePartsNetCRC,
@@ -469,6 +472,13 @@ export async function PATCH(
             enabled: true,
             plan: "LAST_PAYMENT",
             ...freshLp,
+            ...(isStillQuoteOrNoProof
+              ? {
+                  initialConfirmed: false,
+                  initialConfirmedAt: null,
+                  initialConfirmedBy: null,
+                }
+              : {}),
           };
           delete currentDocs.splitPayment;
         } else {
@@ -497,10 +507,20 @@ export async function PATCH(
             initialMode: lpMode,
             initialInputValue: lpVal,
           });
+          const isStillQuoteOrNoProof =
+            String(updateData.status || existingOrder.status || "").toUpperCase() === "COTIZACION" ||
+            !(existingOrder.paymentProofUrl && existingOrder.paymentProofUrl.trim());
           currentDocs.paymentPlan = "LAST_PAYMENT";
           currentDocs.lastPayment = {
             ...existingLp,
             ...freshLp,
+            ...(isStillQuoteOrNoProof
+              ? {
+                  initialConfirmed: false,
+                  initialConfirmedAt: null,
+                  initialConfirmedBy: null,
+                }
+              : {}),
           };
           updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
         } else if (existingSp && updateData.totalCRC !== undefined) {
