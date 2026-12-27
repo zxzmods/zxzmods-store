@@ -26,6 +26,7 @@ export interface MultiVehicleEntry {
   compatModelId?: string | null;
   compatModelName?: string | null;
   compatModelSlug?: string | null;
+  compatImageUrl?: string | null;
   compatYear?: number | null;
   notes?: string;
   createdAt: string;
@@ -108,6 +109,7 @@ export function extractMultiVehicleConfig(orderOrDocs: any): MultiVehicleConfig 
           compatModelId: v.compatModelId ? String(v.compatModelId) : null,
           compatModelName: v.compatModelName ? String(v.compatModelName) : null,
           compatModelSlug: v.compatModelSlug ? String(v.compatModelSlug) : null,
+          compatImageUrl: v.compatImageUrl ? String(v.compatImageUrl) : null,
           compatYear: Number.isFinite(Number(v.compatYear)) && Number(v.compatYear) > 1990 ? Math.round(Number(v.compatYear)) : null,
           notes: typeof v.notes === "string" ? v.notes : "",
           createdAt: typeof v.createdAt === "string" ? v.createdAt : new Date().toISOString(),

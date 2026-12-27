@@ -355,38 +355,49 @@ function MultiVehiclePdfInner() {
               {/* Header Strip */}
               <div className="px-6 py-5 border-b border-slate-200 bg-slate-50/70">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#C02030] text-white">
-                        {COMPANY_CONFIG.name || "ZxZ MODS"} ·{" "}
-                        {isEs ? "HOJA DE INSTALACIÓN" : "INSTALLATION SHEET"}
-                      </span>
-                      <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-900 text-white">
-                        {isEs
-                          ? `VEHÍCULO ${vehicleNumber} DE ${multiVehicle.vehicles.length}`
-                          : `VEHICLE ${vehicleNumber} OF ${multiVehicle.vehicles.length}`}
-                      </span>
-                    </div>
-
-                    <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2 pt-1">
-                      <Car className="w-5 h-5 text-[#C02030] shrink-0" />
-                      <span>{vehicle.name}</span>
-                    </h2>
-
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 pt-0.5">
-                      <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold text-slate-800">
-                        {getMultiVehicleTypeLabel(
-                          vehicle.vehicleType,
-                          lang,
-                          vehicle.vehicleTypeLabel
-                        )}
-                      </span>
-                      {compatModelDisplay && (
-                        <span className="px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 font-semibold text-blue-900">
-                          {isEs ? "Modelo Compatibilidad:" : "Fitment Model:"}{" "}
-                          {compatModelDisplay}
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    {vehicle.compatImageUrl && (
+                      <div className="w-24 h-16 rounded-xl bg-white border border-slate-200 p-1.5 flex items-center justify-center shrink-0">
+                        <img
+                          src={vehicle.compatImageUrl}
+                          alt={compatModelDisplay || vehicle.name}
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                    )}
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#C02030] text-white">
+                          {COMPANY_CONFIG.name || "ZxZ MODS"} ·{" "}
+                          {isEs ? "HOJA DE INSTALACIÓN" : "INSTALLATION SHEET"}
                         </span>
-                      )}
+                        <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-900 text-white">
+                          {isEs
+                            ? `VEHÍCULO ${vehicleNumber} DE ${multiVehicle.vehicles.length}`
+                            : `VEHICLE ${vehicleNumber} OF ${multiVehicle.vehicles.length}`}
+                        </span>
+                      </div>
+
+                      <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2 pt-1">
+                        <Car className="w-5 h-5 text-[#C02030] shrink-0" />
+                        <span>{vehicle.name}</span>
+                      </h2>
+
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 pt-0.5">
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold text-slate-800">
+                          {getMultiVehicleTypeLabel(
+                            vehicle.vehicleType,
+                            lang,
+                            vehicle.vehicleTypeLabel
+                          )}
+                        </span>
+                        {compatModelDisplay && (
+                          <span className="px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 font-semibold text-blue-900">
+                            {isEs ? "Modelo Compatibilidad:" : "Fitment Model:"}{" "}
+                            {compatModelDisplay}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
 

@@ -55,6 +55,7 @@ interface RegisteredVehicleModel {
   name: string;
   category?: string;
   years?: number[];
+  imageUrl?: string | null;
 }
 
 export interface OrderMultiVehicleScreenProps {
@@ -161,7 +162,18 @@ export function OrderMultiVehicleScreen({
       ]);
 
       if (vehRes.ok && vehData.success && Array.isArray(vehData.models)) {
-        setRegisteredModels(vehData.models);
+        const brandDefaultImgMap = new Map<string, string | null>();
+        if (Array.isArray(vehData.brands)) {
+          vehData.brands.forEach((b: any) => {
+            if (b?.id) brandDefaultImgMap.set(b.id, b.defaultVehicleImageUrl || null);
+          });
+        }
+        setRegisteredModels(
+          vehData.models.map((m: any) => ({
+            ...m,
+            imageUrl: m.imageUrl || brandDefaultImgMap.get(m.brandId) || null,
+          }))
+        );
       }
 
       if (mvRes.ok && mvData.success) {
@@ -410,6 +422,24 @@ export function OrderMultiVehicleScreen({
     );
   };
 
+  const resolveVehicleImageUrl = useCallback(
+    (veh: MultiVehicleEntry): string | null => {
+      if (veh.compatImageUrl) return veh.compatImageUrl;
+      if (veh.compatModelId) {
+        const byId = registeredModels.find((m) => m.id === veh.compatModelId);
+        if (byId?.imageUrl) return byId.imageUrl;
+      }
+      if (veh.compatModelSlug) {
+        const bySlug = registeredModels.find(
+          (m) => m.slug.toLowerCase() === veh.compatModelSlug!.toLowerCase()
+        );
+        if (bySlug?.imageUrl) return bySlug.imageUrl;
+      }
+      return null;
+    },
+    [registeredModels]
+  );
+
   const handleSelectCompatModel = (vehicleId: string, modelId: string) => {
     if (!modelId) {
       handleUpdateDraftVehicle(vehicleId, {
@@ -419,6 +449,7 @@ export function OrderMultiVehicleScreen({
         compatModelId: null,
         compatModelName: null,
         compatModelSlug: null,
+        compatImageUrl: null,
         compatYear: null,
       });
       return;
@@ -432,6 +463,7 @@ export function OrderMultiVehicleScreen({
       compatModelId: found.id,
       compatModelName: found.name,
       compatModelSlug: found.slug,
+      compatImageUrl: found.imageUrl || null,
       compatYear: found.years?.[found.years.length - 1] || null,
     });
   };
@@ -1054,6 +1086,43 @@ export function OrderMultiVehicleScreen({
                     </div>
                   </div>
 
+                  {veh.compatModelId && (() => {
+                    const resolvedImg = resolveVehicleImageUrl(veh);
+                    const matchedModel = registeredModels.find((m) => m.id === veh.compatModelId);
+                    const yearRange =
+                      matchedModel?.years && matchedModel.years.length > 0
+                        ? `${matchedModel.years[0]}–${matchedModel.years[matchedModel.years.length - 1]}`
+                        : null;
+                    return (
+                      <div className="p-2.5 rounded-xl bg-white border border-[#E2E8F0] flex items-center gap-3">
+                        <div className="w-20 h-14 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                          {resolvedImg ? (
+                            <img
+                              src={resolvedImg}
+                              alt={`${veh.compatBrandName || ""} ${veh.compatModelName || ""}`.trim()}
+                              className="max-h-full max-w-full object-contain"
+                            />
+                          ) : (
+                            <Car className="w-5 h-5 text-[#94A3B8]" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block">
+                            {isEs ? "Modelo Seleccionado" : "Selected Fitment Model"}
+                          </span>
+                          <span className="text-xs font-bold text-[#0F172A] block truncate">
+                            {veh.compatBrandName} {veh.compatModelName}
+                          </span>
+                          {yearRange && (
+                            <span className="text-[10px] font-mono text-[#64748B] block">
+                              {yearRange}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {veh.vehicleType === "OTHER" && (
                     <div>
                       <label className="block text-[11px] font-semibold text-[#334155] mb-1">
@@ -1478,6 +1547,19 @@ export function OrderMultiVehicleScreen({
                                 >
                                   {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
                                 </span>
+                                {(() => {
+                                  const vehImg = resolveVehicleImageUrl(veh);
+                                  if (!vehImg) return null;
+                                  return (
+                                    <div className="w-14 h-11 rounded-lg bg-white border border-[#E2E8F0] p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                                      <img
+                                        src={vehImg}
+                                        alt={veh.compatModelName || veh.name}
+                                        className="max-h-full max-w-full object-contain"
+                                      />
+                                    </div>
+                                  );
+                                })()}
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <span className="font-mono text-[10px] font-bold text-[#64748B]">
@@ -1782,7 +1864,21 @@ export function OrderMultiVehicleScreen({
                 >
                   {/* Vehicle Card Header */}
                   <div className="px-4 py-3.5 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      {(() => {
+                        const vehImg = resolveVehicleImageUrl(veh);
+                        if (!vehImg) return null;
+                        return (
+                          <div className="w-16 h-12 sm:w-20 sm:h-14 rounded-xl bg-white border border-[#E2E8F0] p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                            <img
+                              src={vehImg}
+                              alt={veh.compatModelName || veh.name}
+                              className="max-h-full max-w-full object-contain"
+                            />
+                          </div>
+                        );
+                      })()}
+                      <div className="min-w-0 space-y-1 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="w-6 h-6 rounded-lg bg-[#0F172A] text-white font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
                           {vIdx + 1}
@@ -1820,6 +1916,7 @@ export function OrderMultiVehicleScreen({
                       {veh.notes && (
                         <p className="text-[11px] text-[#64748B] pt-0.5">{veh.notes}</p>
                       )}
+                      </div>
                     </div>
 
                     {config.vehicles.length > 1 && (

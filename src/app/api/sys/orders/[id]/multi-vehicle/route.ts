@@ -53,6 +53,7 @@ function sanitizeMultiVehicleInput(
           compatModelId: v.compatModelId ? String(v.compatModelId) : null,
           compatModelName: v.compatModelName ? String(v.compatModelName) : null,
           compatModelSlug: v.compatModelSlug ? String(v.compatModelSlug) : null,
+          compatImageUrl: v.compatImageUrl ? String(v.compatImageUrl).trim() : null,
           compatYear:
             Number.isFinite(Number(v.compatYear)) && Number(v.compatYear) > 1990
               ? Math.round(Number(v.compatYear))
@@ -221,6 +222,28 @@ export async function GET(
     });
 
     const multiVehicle = extractMultiVehicleConfig(order);
+
+    // Hydrate missing compatImageUrl from registered VehicleModel / Brand default image
+    if (multiVehicle && multiVehicle.vehicles.some((v) => (v.compatModelId || v.compatModelSlug) && !v.compatImageUrl)) {
+      const vehicleModels = await prisma.vehicleModel.findMany({
+        select: {
+          id: true,
+          slug: true,
+          imageUrl: true,
+          brand: { select: { defaultVehicleImageUrl: true } },
+        },
+      });
+      const byId = new Map(vehicleModels.map((m) => [m.id, m.imageUrl || m.brand?.defaultVehicleImageUrl || null]));
+      const bySlug = new Map(vehicleModels.map((m) => [m.slug.toLowerCase(), m.imageUrl || m.brand?.defaultVehicleImageUrl || null]));
+      multiVehicle.vehicles = multiVehicle.vehicles.map((v) => {
+        if (v.compatImageUrl) return v;
+        const resolvedImg =
+          (v.compatModelId ? byId.get(v.compatModelId) : null) ||
+          (v.compatModelSlug ? bySlug.get(v.compatModelSlug.toLowerCase()) : null) ||
+          null;
+        return resolvedImg ? { ...v, compatImageUrl: resolvedImg } : v;
+      });
+    }
 
     return NextResponse.json({
       success: true,
