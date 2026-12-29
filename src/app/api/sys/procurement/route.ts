@@ -427,6 +427,7 @@ export async function GET(request: Request) {
         category: resolveCategorySlug(p),
         vehicleBrands: detectedVBrands,
         isUniversal,
+        parametersJson: p.parametersJson || "[]",
         imageUrl: p.imageUrl || "/images/logo.png",
         supplierUrl: p.supplierUrl || null,
         stockStatus: p.stockStatus,
@@ -532,6 +533,8 @@ export async function GET(request: Request) {
         brandName: brandSet.length === 1 ? brandSet[0] : brandSet.length > 1 ? "Multi-Marca" : "ZxZ Mods",
         vehicleBrands: Array.from(comboVehicleBrandSet),
         isUniversal: comboIsUniversal,
+        parametersJson: c.parametersJson || "[]",
+        itemsJson: c.itemsJson || "[]",
         components,
         costPPriceUSD: Number(sumPUSD.toFixed(2)),
         costSPriceUSD: Number(sumSUSD.toFixed(2)),
@@ -609,6 +612,18 @@ export async function POST(request: Request) {
       const entryType = String(entry?.type || "PRODUCT").toUpperCase();
       const qty = Math.max(1, Math.floor(Number(entry?.quantity) || 1));
       const notes = typeof entry?.notes === "string" ? entry.notes.trim() : null;
+      const parametersSummary =
+        typeof entry?.parametersSummary === "string" && entry.parametersSummary.trim()
+          ? entry.parametersSummary.trim()
+          : null;
+      const chosenSupplierUrl =
+        typeof entry?.supplierUrl === "string" && entry.supplierUrl.trim()
+          ? entry.supplierUrl.trim()
+          : null;
+      const chosenImageUrl =
+        typeof entry?.imageUrl === "string" && entry.imageUrl.trim()
+          ? entry.imageUrl.trim()
+          : null;
 
       if (entryType === "COMBO") {
         const combo = comboById.get(norm(entry?.id));
@@ -650,6 +665,7 @@ export async function POST(request: Request) {
             productNameEs: cp.nameEs,
             productNameEn: cp.nameEn || cp.nameEs,
             productImageUrl: cp.imageUrl || "/images/logo.png",
+            parametersSummary,
             supplierUrl: cp.supplierUrl || null,
             quantity: cQty * qty,
             unitPPriceUSD: Number(live.pPriceUSD.toFixed(2)),
@@ -683,8 +699,9 @@ export async function POST(request: Request) {
           productSlug: prod.slug || null,
           productNameEs: prod.nameEs,
           productNameEn: prod.nameEn || prod.nameEs,
-          productImageUrl: prod.imageUrl || "/images/logo.png",
-          supplierUrl: prod.supplierUrl || null,
+          productImageUrl: chosenImageUrl || prod.imageUrl || "/images/logo.png",
+          parametersSummary,
+          supplierUrl: chosenSupplierUrl || prod.supplierUrl || null,
           quantity: qty,
           unitPPriceUSD: Number(live.pPriceUSD.toFixed(2)),
           unitSPriceUSD: Number(live.sPriceUSD.toFixed(2)),

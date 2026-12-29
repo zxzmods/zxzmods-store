@@ -11,6 +11,13 @@ import {
   BackdoorSelectOption,
 } from "./BackdoorDesignPrimitives";
 import {
+  ToStockParameterModal,
+  ToStockParamModalItem,
+  ToStockConfiguredSelection,
+} from "./ToStockParameterModal";
+import { extractSelectableParametersForQuotation } from "./QuotationParameterSelectorModal";
+import { ConfigurableParameter } from "@/lib/products";
+import {
   ProcurementItemDTO,
   ProcurementStatus,
   ProcurementBrandBlock,
@@ -45,6 +52,7 @@ import {
   Sparkles,
   FileText,
   X,
+  Sliders,
 } from "lucide-react";
 
 interface CostCatalogProduct {
@@ -57,6 +65,7 @@ interface CostCatalogProduct {
   category: string;
   vehicleBrands?: string[];
   isUniversal?: boolean;
+  parametersJson?: string | null;
   imageUrl: string;
   supplierUrl: string | null;
   stockStatus: string;
@@ -94,6 +103,8 @@ interface CostCatalogCombo {
   brandName: string;
   vehicleBrands?: string[];
   isUniversal?: boolean;
+  parametersJson?: string | null;
+  itemsJson?: string | null;
   components: CostCatalogComboComponent[];
   costPPriceUSD: number;
   costSPriceUSD: number;
@@ -104,10 +115,13 @@ interface CostCatalogCombo {
 }
 
 interface StockCartEntry {
-  key: string; // "PRODUCT::id" or "COMBO::id"
+  key: string; // "PRODUCT::id" or "PRODUCT::id::paramSummary"
   type: "PRODUCT" | "COMBO";
   id: string;
   quantity: number;
+  parametersSummary?: string;
+  chosenImageUrl?: string;
+  chosenSupplierUrl?: string;
 }
 
 export interface ProductsOrganizationTabProps {
@@ -155,6 +169,10 @@ export function ProductsOrganizationTab({
   const [stockCart, setStockCart] = useState<StockCartEntry[]>([]);
   const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
   const [submittingCart, setSubmittingCart] = useState(false);
+  const [pendingParamModal, setPendingParamModal] = useState<{
+    item: ToStockParamModalItem;
+    parameters: ConfigurableParameter[];
+  } | null>(null);
 
   const [feedback, setFeedback] = useState<{
     type: "success" | "error" | "info";
@@ -571,9 +589,20 @@ export function ProductsOrganizationTab({
     });
   }, [catalogCombos, stockTypeFilter, stockBrandFilter, stockVehicleBrandFilter, stockSearch]);
 
-  const getCartQty = (type: "PRODUCT" | "COMBO", id: string): number => {
-    const key = `${type}::${id}`;
-    return stockCart.find((e) => e.key === key)?.quantity || 0;
+  const getCartEntriesForItem = (
+    type: "PRODUCT" | "COMBO",
+    id: string
+  ): StockCartEntry[] => stockCart.filter((e) => e.type === type && e.id === id);
+
+  const getCartQty = (type: "PRODUCT" | "COMBO", id: string): number =>
+    getCartEntriesForItem(type, id).reduce((sum, e) => sum + e.quantity, 0);
+
+  const setCartQtyByKey = (cartKey: string, nextQty: number) => {
+    const safeQty = Math.max(0, Math.min(999, Math.floor(Number(nextQty) || 0)));
+    setStockCart((prev) => {
+      if (safeQty <= 0) return prev.filter((e) => e.key !== cartKey);
+      return prev.map((e) => (e.key === cartKey ? { ...e, quantity: safeQty } : e));
+    });
   };
 
   const setCartQty = (type: "PRODUCT" | "COMBO", id: string, nextQty: number) => {
@@ -587,6 +616,135 @@ export function ProductsOrganizationTab({
       }
       return [...prev, { key, type, id, quantity: safeQty }];
     });
+  };
+
+  const getSelectableParamsForProduct = useCallback(
+    (prod: CostCatalogProduct): ConfigurableParameter[] =>
+      extractSelectableParametersForQuotation(
+        {
+          id: prod.id,
+          slug: prod.slug,
+          sku: prod.sku,
+          name: isEs ? prod.nameEs : prod.nameEn,
+          nameEs: prod.nameEs,
+          nameEn: prod.nameEn,
+          priceCRC: prod.costTotalCRC,
+          type: "PRODUCT",
+          parametersJson: prod.parametersJson,
+        },
+        catalogProducts,
+        catalogCombos
+      ),
+    [catalogProducts, catalogCombos, isEs]
+  );
+
+  const getSelectableParamsForCombo = useCallback(
+    (combo: CostCatalogCombo): ConfigurableParameter[] =>
+      extractSelectableParametersForQuotation(
+        {
+          id: combo.id,
+          slug: combo.slug,
+          sku: combo.sku,
+          name: isEs ? combo.titleEs : combo.titleEn,
+          nameEs: combo.titleEs,
+          nameEn: combo.titleEn,
+          priceCRC: combo.costTotalCRC,
+          type: "COMBO",
+          parametersJson: combo.parametersJson,
+          itemsJson: combo.itemsJson,
+        },
+        catalogProducts,
+        catalogCombos
+      ),
+    [catalogProducts, catalogCombos, isEs]
+  );
+
+  const handleOpenParamModalForProduct = (prod: CostCatalogProduct) => {
+    const params = getSelectableParamsForProduct(prod);
+    if (params.length === 0) {
+      setCartQty("PRODUCT", prod.id, getCartQty("PRODUCT", prod.id) + 1);
+      return;
+    }
+    setPendingParamModal({
+      item: {
+        type: "PRODUCT",
+        id: prod.id,
+        sku: prod.sku,
+        nameEs: prod.nameEs,
+        nameEn: prod.nameEn,
+        brandName: prod.brandName,
+        imageUrl: prod.imageUrl,
+        supplierUrl: prod.supplierUrl,
+        costPPriceUSD: prod.costPPriceUSD,
+        costSPriceUSD: prod.costSPriceUSD,
+        costTotalUSD: prod.costTotalUSD,
+        costTotalCRC: prod.costTotalCRC,
+      },
+      parameters: params,
+    });
+  };
+
+  const handleOpenParamModalForCombo = (combo: CostCatalogCombo) => {
+    const params = getSelectableParamsForCombo(combo);
+    if (params.length === 0) {
+      setCartQty("COMBO", combo.id, getCartQty("COMBO", combo.id) + 1);
+      return;
+    }
+    setPendingParamModal({
+      item: {
+        type: "COMBO",
+        id: combo.id,
+        sku: combo.sku,
+        nameEs: combo.titleEs,
+        nameEn: combo.titleEn,
+        brandName: combo.brandName,
+        imageUrl: combo.imageUrl,
+        supplierUrl: null,
+        costPPriceUSD: combo.costPPriceUSD,
+        costSPriceUSD: combo.costSPriceUSD,
+        costTotalUSD: combo.costTotalUSD,
+        costTotalCRC: combo.costTotalCRC,
+      },
+      parameters: params,
+    });
+  };
+
+  const handleConfirmParameterizedStockItem = (
+    configured: ToStockConfiguredSelection
+  ) => {
+    const cleanSummary = (configured.parametersSummary || "").trim();
+    const variantKey = cleanSummary
+      ? `${configured.type}::${configured.id}::${cleanSummary.toLowerCase()}`
+      : `${configured.type}::${configured.id}`;
+
+    setStockCart((prev) => {
+      const existingIdx = prev.findIndex((e) => e.key === variantKey);
+      if (existingIdx >= 0) {
+        return prev.map((e, i) =>
+          i === existingIdx
+            ? {
+                ...e,
+                quantity: Math.min(999, e.quantity + configured.quantity),
+                chosenImageUrl: configured.chosenImageUrl || e.chosenImageUrl,
+                chosenSupplierUrl: configured.chosenSupplierUrl || e.chosenSupplierUrl,
+              }
+            : e
+        );
+      }
+      return [
+        ...prev,
+        {
+          key: variantKey,
+          type: configured.type,
+          id: configured.id,
+          quantity: configured.quantity,
+          parametersSummary: cleanSummary || undefined,
+          chosenImageUrl: configured.chosenImageUrl,
+          chosenSupplierUrl: configured.chosenSupplierUrl,
+        },
+      ];
+    });
+    setPendingParamModal(null);
   };
 
   // Expand To Stock Cart into Brand Blocks so staff sees exact bulk quantities & cost per brand!
@@ -612,6 +770,7 @@ export function ProductsOrganizationTab({
       unitCostCRC: number;
       unitCostUSD: number;
       supplierUrl: string | null;
+      parametersSummary?: string;
       fromComboTitle?: string;
       fromComboQty?: number;
     };
@@ -666,7 +825,8 @@ export function ProductsOrganizationTab({
           quantity: entry.quantity,
           unitCostCRC: p.costTotalCRC,
           unitCostUSD: p.costTotalUSD,
-          supplierUrl: p.supplierUrl,
+          supplierUrl: entry.chosenSupplierUrl || p.supplierUrl,
+          parametersSummary: entry.parametersSummary,
         });
       } else {
         const c = comboMap.get(entry.id);
@@ -686,6 +846,7 @@ export function ProductsOrganizationTab({
             unitCostCRC: comp.unitCostCRC,
             unitCostUSD: comp.unitCostUSD,
             supplierUrl: comp.supplierUrl,
+            parametersSummary: entry.parametersSummary,
             fromComboTitle: isEs ? c.titleEs : c.titleEn,
             fromComboQty: entry.quantity,
           });
@@ -717,6 +878,9 @@ export function ProductsOrganizationTab({
             type: e.type,
             id: e.id,
             quantity: e.quantity,
+            parametersSummary: e.parametersSummary || undefined,
+            imageUrl: e.chosenImageUrl || undefined,
+            supplierUrl: e.chosenSupplierUrl || undefined,
           })),
         }),
       });
@@ -1613,7 +1777,9 @@ export function ProductsOrganizationTab({
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
                 {filteredStockCombos.map((combo) => {
+                  const comboVariantsInCart = getCartEntriesForItem("COMBO", combo.id);
                   const qtyInCart = getCartQty("COMBO", combo.id);
+                  const hasParams = getSelectableParamsForCombo(combo).length > 0;
                   return (
                     <div
                       key={combo.id}
@@ -1641,6 +1807,12 @@ export function ProductsOrganizationTab({
                                 {combo.components.length}{" "}
                                 {isEs ? "piezas" : "parts"}
                               </span>
+                              {hasParams && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#EFF6FF] border border-[#BFDBFE] text-[#1E40AF]">
+                                  <Sliders className="w-2.5 h-2.5" />
+                                  <span>{isEs ? "Parámetros" : "Options"}</span>
+                                </span>
+                              )}
                               {combo.localStockQuantity > 0 && (
                                 <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46]">
                                   Stock CR: {combo.localStockQuantity}
@@ -1676,6 +1848,41 @@ export function ProductsOrganizationTab({
                             </span>
                           </div>
                         </div>
+
+                        {/* Active Parameter Variants in Cart for this Combo */}
+                        {hasParams && comboVariantsInCart.length > 0 && (
+                          <div className="space-y-1.5">
+                            {comboVariantsInCart.map((vEntry) => (
+                              <div
+                                key={vEntry.key}
+                                className="px-2.5 py-1.5 rounded-xl bg-[#EFF6FF]/60 border border-[#BFDBFE] flex items-center justify-between gap-2 text-[11px]"
+                              >
+                                <span className="font-semibold text-[#1E40AF] break-words min-w-0 flex-1">
+                                  {vEntry.parametersSummary || (isEs ? "Estándar" : "Standard")}
+                                </span>
+                                <div className="inline-flex items-center bg-white border border-[#CBD5E1] rounded-lg overflow-hidden shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => setCartQtyByKey(vEntry.key, vEntry.quantity - 1)}
+                                    className="w-6 h-6 flex items-center justify-center text-[#0F172A] hover:bg-[#F1F5F9] cursor-pointer"
+                                  >
+                                    <Minus className="w-3 h-3" />
+                                  </button>
+                                  <span className="px-2 font-mono text-[11px] font-bold text-[#0F172A] tabular-nums">
+                                    {vEntry.quantity}×
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setCartQtyByKey(vEntry.key, vEntry.quantity + 1)}
+                                    className="w-6 h-6 flex items-center justify-center text-[#0F172A] hover:bg-[#F1F5F9] cursor-pointer"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       {/* Quantity Stepper / Add Button */}
@@ -1684,7 +1891,25 @@ export function ProductsOrganizationTab({
                           {combo.brands.join(", ") || "ZxZ Mods"}
                         </span>
 
-                        {qtyInCart === 0 ? (
+                        {hasParams ? (
+                          <button
+                            type="button"
+                            disabled={combo.components.length === 0}
+                            onClick={() => handleOpenParamModalForCombo(combo)}
+                            className="zxz-btn-primary text-xs px-3 py-1.5 flex items-center gap-1 disabled:opacity-40"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>
+                              {comboVariantsInCart.length > 0
+                                ? isEs
+                                  ? "Otra Variante"
+                                  : "Add Variant"
+                                : isEs
+                                ? "Elegir Parámetros"
+                                : "Select Options"}
+                            </span>
+                          </button>
+                        ) : qtyInCart === 0 ? (
                           <button
                             type="button"
                             disabled={combo.components.length === 0}
@@ -1747,7 +1972,9 @@ export function ProductsOrganizationTab({
 
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
                 {filteredStockProducts.slice(0, 120).map((prod) => {
+                  const prodVariantsInCart = getCartEntriesForItem("PRODUCT", prod.id);
                   const qtyInCart = getCartQty("PRODUCT", prod.id);
+                  const hasParams = getSelectableParamsForProduct(prod).length > 0;
                   return (
                     <div
                       key={prod.id}
@@ -1771,6 +1998,12 @@ export function ProductsOrganizationTab({
                               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[#334155] border border-[#E2E8F0]">
                                 {prod.brandName}
                               </span>
+                              {hasParams && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#EFF6FF] border border-[#BFDBFE] text-[#1E40AF]">
+                                  <Sliders className="w-2.5 h-2.5" />
+                                  <span>{isEs ? "Parámetros" : "Options"}</span>
+                                </span>
+                              )}
                               {prod.localStockQuantity > 0 && (
                                 <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46]">
                                   Stock CR: {prod.localStockQuantity}
@@ -1806,6 +2039,41 @@ export function ProductsOrganizationTab({
                             </span>
                           </div>
                         </div>
+
+                        {/* Active Parameter Variants in Cart for this Product (supports multiple variants!) */}
+                        {hasParams && prodVariantsInCart.length > 0 && (
+                          <div className="space-y-1.5">
+                            {prodVariantsInCart.map((vEntry) => (
+                              <div
+                                key={vEntry.key}
+                                className="px-2.5 py-1.5 rounded-xl bg-[#EFF6FF]/60 border border-[#BFDBFE] flex items-center justify-between gap-2 text-[11px]"
+                              >
+                                <span className="font-semibold text-[#1E40AF] break-words min-w-0 flex-1">
+                                  {vEntry.parametersSummary || (isEs ? "Estándar" : "Standard")}
+                                </span>
+                                <div className="inline-flex items-center bg-white border border-[#CBD5E1] rounded-lg overflow-hidden shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => setCartQtyByKey(vEntry.key, vEntry.quantity - 1)}
+                                    className="w-6 h-6 flex items-center justify-center text-[#0F172A] hover:bg-[#F1F5F9] cursor-pointer"
+                                  >
+                                    <Minus className="w-3 h-3" />
+                                  </button>
+                                  <span className="px-2 font-mono text-[11px] font-bold text-[#0F172A] tabular-nums">
+                                    {vEntry.quantity}×
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setCartQtyByKey(vEntry.key, vEntry.quantity + 1)}
+                                    className="w-6 h-6 flex items-center justify-center text-[#0F172A] hover:bg-[#F1F5F9] cursor-pointer"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex items-center justify-between gap-2 pt-1">
@@ -1823,7 +2091,28 @@ export function ProductsOrganizationTab({
                           <span className="text-[10px] text-[#94A3B8]">—</span>
                         )}
 
-                        {qtyInCart === 0 ? (
+                        {hasParams ? (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenParamModalForProduct(prod)}
+                            className={`text-xs px-3 py-1.5 flex items-center gap-1 ${
+                              prodVariantsInCart.length > 0
+                                ? "zxz-btn-primary"
+                                : "zxz-btn-secondary hover:border-[#0F172A]"
+                            }`}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>
+                              {prodVariantsInCart.length > 0
+                                ? isEs
+                                  ? "Otra Variante"
+                                  : "Add Variant"
+                                : isEs
+                                ? "Elegir Parámetros"
+                                : "Select Options"}
+                            </span>
+                          </button>
+                        ) : qtyInCart === 0 ? (
                           <button
                             type="button"
                             onClick={() => setCartQty("PRODUCT", prod.id, 1)}
@@ -1992,6 +2281,11 @@ export function ProductsOrganizationTab({
                         </div>
                         <div className="flex items-center gap-2 flex-wrap mt-0.5 text-[10px] font-mono text-[#64748B]">
                           <span>SKU: {line.sku}</span>
+                          {line.parametersSummary && (
+                            <span className="font-sans font-semibold text-[#1E40AF] bg-[#EFF6FF] border border-[#BFDBFE] px-1.5 py-0.2 rounded">
+                              {line.parametersSummary}
+                            </span>
+                          )}
                           {line.fromComboTitle && (
                             <span className="font-sans font-semibold text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] px-1.5 py-0.2 rounded">
                               Combo: {line.fromComboTitle} ({line.fromComboQty}×)
@@ -2025,6 +2319,14 @@ export function ProductsOrganizationTab({
           )}
         </div>
       </BackdoorDrawer>
+
+      {/* Two-Step Parameter -> Quantity Modal for To Stock Products */}
+      <ToStockParameterModal
+        item={pendingParamModal?.item || null}
+        parameters={pendingParamModal?.parameters || []}
+        onClose={() => setPendingParamModal(null)}
+        onConfirm={handleConfirmParameterizedStockItem}
+      />
 
       {/* Proof Lightbox Preview */}
       {proofPreviewUrl && (
