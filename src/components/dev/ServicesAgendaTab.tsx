@@ -6,6 +6,14 @@ import { useLanguage } from "@/context/LanguageContext";
 import { formatCRC } from "@/lib/i18n";
 import { BackdoorConfirmDialog } from "./BackdoorDesignPrimitives";
 import {
+  DEFAULT_LOGISTICS_RATES,
+  LogisticsRateVariables,
+  parseCoordinatesFromInput,
+  formatCoordinates,
+  computeServiceTransportCost,
+  computeServiceTotalWithInvoice,
+} from "@/lib/geoCoordinates";
+import {
   Calendar as CalendarIcon,
   Clock,
   MapPin,
@@ -40,6 +48,7 @@ import {
   Tag,
   AlertTriangle,
   Fuel,
+  Receipt,
 } from "lucide-react";
 import {
   WarrantyLegalDocumentModal,
@@ -217,6 +226,7 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
   const [schedules, setSchedules] = useState<ServiceItem[]>([]);
   const [ordersReady, setOrdersReady] = useState<OrderReady[]>([]);
   const [maxConcurrentInstallations, setMaxConcurrentInstallations] = useState<number>(1);
+  const [logisticsConfig, setLogisticsConfig] = useState<LogisticsRateVariables>(DEFAULT_LOGISTICS_RATES);
   const [savingCapacity, setSavingCapacity] = useState(false);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
@@ -308,9 +318,11 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
   const [programClientName, setProgramClientName] = useState("");
   const [programClientPhone, setProgramClientPhone] = useState("");
   const [programPaymentProofUrl, setProgramPaymentProofUrl] = useState("");
+  const [programRequestFactura, setProgramRequestFactura] = useState(false);
   const [programSubmitting, setProgramSubmitting] = useState(false);
   const [isCalculatingRoute, setIsCalculatingRoute] = useState(false);
   const [calculatedRoute, setCalculatedRoute] = useState<any>(null);
+  const [routeCalcError, setRouteCalcError] = useState<string | null>(null);
 
   // -------------------------------------------------------------
   // BLOCKED DAYS & HOURS MANAGEMENT STATE
@@ -339,42 +351,73 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
   const [editTime, setEditTime] = useState("10:00");
   const [editServiceType, setEditServiceType] = useState("installation");
   const [editDestination, setEditDestination] = useState("");
+  const [editDestCoords, setEditDestCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [editDistanceKm, setEditDistanceKm] = useState(0);
   const [editCostCRC, setEditCostCRC] = useState(0);
+  const [editRequestFactura, setEditRequestFactura] = useState(false);
+  const [isCalculatingEditRoute, setIsCalculatingEditRoute] = useState(false);
   const [editClientName, setEditClientName] = useState("");
   const [editClientPhone, setEditClientPhone] = useState("");
   const [editStatus, setEditStatus] = useState("CONFIRMED");
   const [editPaymentStatus, setEditPaymentStatus] = useState("PENDING");
   const [editSubmitting, setEditSubmitting] = useState(false);
 
-  // Computed Transport Cost for Program view
-  const computedTransportCost = useMemo(() => {
-    if (programServiceType === "shop_installation") return 0;
-    if (calculatedRoute && calculatedRoute.costs) {
-      if (programServiceType === "installation") return calculatedRoute.costs.homeInstallationCostCRC || 0;
-      if (programServiceType === "pickup") return calculatedRoute.costs.pickupCostCRC || 0;
-      if (programServiceType === "delivery") return calculatedRoute.costs.deliveryCostCRC || 0;
+  // Live pricing breakdown for Program view (always uses updated Backdoor Logistics Variables; +13% IVA ONLY if Factura Electrónica is selected)
+  const computedPricing = useMemo(() => {
+    const transport = computeServiceTransportCost(
+      programServiceType,
+      programServiceType === "shop_installation" ? 0 : programDistanceKm,
+      logisticsConfig
+    );
+    const totals = computeServiceTotalWithInvoice({
+      transportSubtotalCRC: transport.transportSubtotalCRC,
+      includeElectronicInvoice: programRequestFactura,
+    });
+    return {
+      ...transport,
+      ...totals,
+    };
+  }, [programServiceType, programDistanceKm, logisticsConfig, programRequestFactura]);
+
+  const computedTransportCost = computedPricing.totalCRC;
+
+  const detectedProgramCoords = useMemo(
+    () => parseCoordinatesFromInput(programDestination),
+    [programDestination]
+  );
+
+  // Fetch live logistics rates directly with cache: no-store
+  const fetchLiveLogisticsRates = useCallback(async () => {
+    try {
+      const res = await fetch("/api/logistics/config", { cache: "no-store" });
+      const json = await res.json();
+      if (res.ok && json.success && json.data) {
+        setLogisticsConfig({
+          pickupRatePerKmCRC: json.data.pickupRatePerKmCRC ?? DEFAULT_LOGISTICS_RATES.pickupRatePerKmCRC,
+          deliveryRatePerKmCRC: json.data.deliveryRatePerKmCRC ?? DEFAULT_LOGISTICS_RATES.deliveryRatePerKmCRC,
+          homeInstallationRatePerKmCRC:
+            json.data.homeInstallationRatePerKmCRC ?? DEFAULT_LOGISTICS_RATES.homeInstallationRatePerKmCRC,
+          pickupBaseFeeCRC: json.data.pickupBaseFeeCRC ?? DEFAULT_LOGISTICS_RATES.pickupBaseFeeCRC,
+          deliveryBaseFeeCRC: json.data.deliveryBaseFeeCRC ?? DEFAULT_LOGISTICS_RATES.deliveryBaseFeeCRC,
+          homeInstallationBaseFeeCRC:
+            json.data.homeInstallationBaseFeeCRC ?? DEFAULT_LOGISTICS_RATES.homeInstallationBaseFeeCRC,
+          pickupServiceEnabled: json.data.pickupServiceEnabled !== false,
+          maxConcurrentInstallations: json.data.maxConcurrentInstallations || 1,
+          garageAddress: json.data.garageAddress || DEFAULT_LOGISTICS_RATES.garageAddress,
+          garageLatitude: json.data.garageLatitude ?? DEFAULT_LOGISTICS_RATES.garageLatitude,
+          garageLongitude: json.data.garageLongitude ?? DEFAULT_LOGISTICS_RATES.garageLongitude,
+        });
+      }
+    } catch (err) {
+      console.warn("Could not refresh logistics config in ServicesAgendaTab:", err);
     }
-    const ratePerKm =
-      programServiceType === "installation"
-        ? 2000
-        : programServiceType === "pickup"
-        ? 1500
-        : 800;
-    const baseFee =
-      programServiceType === "installation"
-        ? 15000
-        : programServiceType === "pickup"
-        ? 10000
-        : 3000;
-    return baseFee + Math.round((programDistanceKm || 0) * ratePerKm);
-  }, [programServiceType, programDistanceKm, calculatedRoute]);
+  }, []);
 
   // Fetch Services & Ready Orders
   const fetchServices = useCallback(async (isSilent = false) => {
     try {
       if (!isSilent) setLoading(true);
-      const res = await fetch("/api/sys/services");
+      const res = await fetch("/api/sys/services", { cache: "no-store" });
       const data = await res.json();
       if (res.ok && data.success) {
         setSchedules((prev) => {
@@ -395,6 +438,13 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
         if (typeof data.maxConcurrentInstallations === "number") {
           setMaxConcurrentInstallations(data.maxConcurrentInstallations);
         }
+        if (data.logisticsConfig) {
+          setLogisticsConfig((prev) => {
+            const prevStr = JSON.stringify(prev);
+            const nextStr = JSON.stringify(data.logisticsConfig);
+            return prevStr === nextStr ? prev : data.logisticsConfig;
+          });
+        }
         setLastUpdated(new Date());
       }
     } catch (err) {
@@ -407,7 +457,15 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
   // Initial fetch
   useEffect(() => {
     fetchServices(false);
-  }, [fetchServices]);
+    fetchLiveLogisticsRates();
+  }, [fetchServices, fetchLiveLogisticsRates]);
+
+  // Refresh live Backdoor rates whenever switching to Program Service view
+  useEffect(() => {
+    if (viewMode === "program") {
+      fetchLiveLogisticsRates();
+    }
+  }, [viewMode, fetchLiveLogisticsRates]);
 
   // Background Polling every 4 seconds
   useEffect(() => {
@@ -429,17 +487,21 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
     }
   }, [programSelectedOrder]);
 
-  // Calculate route using identical pipeline as /servicios
+  // Calculate route using identical pipeline as /servicios (with direct GPS coordinate / Maps / Waze URL detection)
   const calculateRoute = async (dest: string, coords?: { lat: number; lng: number }) => {
     if (!dest.trim() && !coords) return;
     setIsCalculatingRoute(true);
+    setRouteCalcError(null);
     try {
+      const parsedFromText = !coords ? parseCoordinatesFromInput(dest) : null;
+      const effectiveCoords = coords || (parsedFromText ? { lat: parsedFromText.lat, lng: parsedFromText.lng } : undefined);
+
       const body: any = {
-        destination: dest.trim() || `${coords?.lat}, ${coords?.lng}`,
+        destination: dest.trim() || (effectiveCoords ? formatCoordinates(effectiveCoords.lat, effectiveCoords.lng, 5) : ""),
       };
-      if (coords) {
-        body.destLat = coords.lat;
-        body.destLng = coords.lng;
+      if (effectiveCoords) {
+        body.destLat = effectiveCoords.lat;
+        body.destLng = effectiveCoords.lng;
       }
 
       const res = await fetch("/api/logistics/calculate", {
@@ -452,6 +514,15 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
       if (res.ok && json.success && json.data) {
         setCalculatedRoute(json.data);
         setProgramDistanceKm(json.data.distanceKm || 0);
+        if (json.data.rates) {
+          setLogisticsConfig((prev) => ({
+            ...prev,
+            ...json.data.rates,
+            garageAddress: json.data.origin?.address || prev.garageAddress,
+            garageLatitude: json.data.origin?.lat ?? prev.garageLatitude,
+            garageLongitude: json.data.origin?.lng ?? prev.garageLongitude,
+          }));
+        }
         if (json.data.destination) {
           setProgramDestCoords({
             lat: json.data.destination.lat,
@@ -461,9 +532,21 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
             setProgramDestination(json.data.destination.address);
           }
         }
+      } else {
+        setRouteCalcError(
+          json.error ||
+            (lang === "es"
+              ? "No se pudo calcular la ruta. Puedes pegar coordenadas (ej. 9.9326, -84.1825)."
+              : "Could not calculate route. You can paste coordinates (e.g. 9.9326, -84.1825).")
+        );
       }
     } catch (err) {
       console.error("Route calculation error:", err);
+      setRouteCalcError(
+        lang === "es"
+          ? "Error de conexión al calcular la ruta."
+          : "Network error while calculating route."
+      );
     } finally {
       setIsCalculatingRoute(false);
     }
@@ -573,10 +656,13 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
         timeSlot: programTimeSlot,
         destinationAddress:
           programServiceType === "shop_installation"
-            ? "Calle 34, Pozos, Santa Ana, Costa Rica"
+            ? logisticsConfig.garageAddress || DEFAULT_LOGISTICS_RATES.garageAddress
             : programDestination,
-        distanceKm: programDistanceKm,
+        destinationLat: programServiceType === "shop_installation" ? null : (programDestCoords?.lat ?? null),
+        destinationLng: programServiceType === "shop_installation" ? null : (programDestCoords?.lng ?? null),
+        distanceKm: programServiceType === "shop_installation" ? 0 : programDistanceKm,
         costCRC: computedTransportCost,
+        requiresElectronicInvoice: programRequestFactura,
         paymentProofUrl: programPaymentProofUrl || null,
         paymentStatus: computedTransportCost === 0 ? "PAID" : programPaymentProofUrl ? "PAID" : "PENDING",
         clientName: programClientName || programSelectedOrder?.customerName || null,
@@ -600,8 +686,11 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
         // Reset form
         setProgramSelectedOrder(null);
         setProgramDestination("");
+        setProgramDestCoords(null);
         setProgramDistanceKm(0);
         setCalculatedRoute(null);
+        setRouteCalcError(null);
+        setProgramRequestFactura(false);
         setProgramClientName("");
         setProgramClientPhone("");
         setProgramPaymentProofUrl("");
@@ -789,12 +878,83 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
     setEditTime(sch.time);
     setEditServiceType(sch.serviceType);
     setEditDestination(sch.destinationAddress || "");
+    setEditDestCoords(
+      typeof sch.destinationLat === "number" && typeof sch.destinationLng === "number"
+        ? { lat: sch.destinationLat, lng: sch.destinationLng }
+        : parseCoordinatesFromInput(sch.destinationAddress)
+    );
     setEditDistanceKm(sch.distanceKm || 0);
     setEditCostCRC(sch.costCRC || 0);
+    setEditRequestFactura(false);
     setEditClientName(sch.clientName || "");
     setEditClientPhone(sch.clientPhone || "");
     setEditStatus(sch.status || "CONFIRMED");
     setEditPaymentStatus(sch.paymentStatus || "PENDING");
+    fetchLiveLogisticsRates();
+  };
+
+  const recomputeEditPrice = (
+    svcType: string,
+    distKm: number,
+    includeFactura: boolean,
+    ratesOverride?: Partial<LogisticsRateVariables>
+  ) => {
+    if (["shop_installation", "ruta_barrial", "blocked_day", "blocked_hours"].includes(svcType)) {
+      setEditCostCRC(0);
+      return;
+    }
+    const transport = computeServiceTransportCost(svcType, distKm, ratesOverride || logisticsConfig);
+    const totals = computeServiceTotalWithInvoice({
+      transportSubtotalCRC: transport.transportSubtotalCRC,
+      includeElectronicInvoice: includeFactura,
+    });
+    setEditCostCRC(totals.totalCRC);
+  };
+
+  const handleCalculateEditRoute = async () => {
+    if (!editDestination.trim()) return;
+    setIsCalculatingEditRoute(true);
+    setFeedback(null);
+    try {
+      const parsed = parseCoordinatesFromInput(editDestination);
+      const body: any = {
+        destination: editDestination.trim(),
+      };
+      if (parsed) {
+        body.destLat = parsed.lat;
+        body.destLng = parsed.lng;
+      }
+      const res = await fetch("/api/logistics/calculate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json();
+      if (res.ok && json.success && json.data) {
+        const km = Number(json.data.distanceKm) || 0;
+        setEditDistanceKm(km);
+        if (json.data.destination) {
+          setEditDestCoords({ lat: json.data.destination.lat, lng: json.data.destination.lng });
+          if (json.data.destination.address) {
+            setEditDestination(json.data.destination.address);
+          }
+        }
+        const freshRates = json.data.rates ? { ...logisticsConfig, ...json.data.rates } : logisticsConfig;
+        if (json.data.rates) {
+          setLogisticsConfig(freshRates);
+        }
+        recomputeEditPrice(editServiceType, km, editRequestFactura, freshRates);
+      } else {
+        setFeedback({
+          type: "error",
+          msg: json.error || "No se pudo calcular la ruta para esa dirección/coordenadas.",
+        });
+      }
+    } catch {
+      setFeedback({ type: "error", msg: "Error de red al calcular ruta." });
+    } finally {
+      setIsCalculatingEditRoute(false);
+    }
   };
 
   const handleSaveEditAppointment = async (e: React.FormEvent) => {
@@ -819,6 +979,7 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
     setEditSubmitting(true);
     setFeedback(null);
     try {
+      const parsedEditCoords = editDestCoords || parseCoordinatesFromInput(editDestination);
       const res = await fetch("/api/sys/services", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -828,6 +989,8 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
           time: editTime,
           serviceType: editServiceType,
           destinationAddress: editDestination,
+          destinationLat: parsedEditCoords ? parsedEditCoords.lat : undefined,
+          destinationLng: parsedEditCoords ? parsedEditCoords.lng : undefined,
           distanceKm: editDistanceKm,
           costCRC: editCostCRC,
           clientName: editClientName,
@@ -1351,9 +1514,11 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
     ].filter((g) => g.items.length > 0);
   }, [sortedChronological]);
 
-  // Filtered orders ready for search in Program Service view (with support for GAR warranty orders filter)
+  // Filtered orders ready for search in Program Service view (strictly excluding COMPLETED & CANCELLED orders)
   const filteredOrdersReady = useMemo(() => {
-    let list = ordersReady;
+    let list = ordersReady.filter(
+      (o) => !["COMPLETED", "CANCELLED"].includes((o.status || "").toUpperCase())
+    );
     if (programOrderFilter === "STANDARD") {
       list = list.filter((o) => !o.orderNumber.startsWith("GAR-"));
     } else if (programOrderFilter === "WARRANTY") {
@@ -2706,8 +2871,15 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
               </div>
 
               <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-[10px]">
-                <span className="text-slate-400 font-medium">Tarifa por km:</span>
-                <span className="font-mono font-bold text-slate-900">₡2 000/km</span>
+                <span className="text-slate-400 font-medium">
+                  {lang === "es" ? "Tarifa:" : "Rate:"}
+                </span>
+                <span className="font-mono font-bold text-slate-900 tabular-nums">
+                  {formatCRC(logisticsConfig.homeInstallationRatePerKmCRC)}/km
+                  {logisticsConfig.homeInstallationBaseFeeCRC > 0
+                    ? ` + ${formatCRC(logisticsConfig.homeInstallationBaseFeeCRC)}`
+                    : ""}
+                </span>
               </div>
             </button>
 
@@ -2736,8 +2908,15 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
               </div>
 
               <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-[10px]">
-                <span className="text-slate-400 font-medium">Tarifa por km:</span>
-                <span className="font-mono font-bold text-slate-900">₡800/km</span>
+                <span className="text-slate-400 font-medium">
+                  {lang === "es" ? "Tarifa:" : "Rate:"}
+                </span>
+                <span className="font-mono font-bold text-slate-900 tabular-nums">
+                  {formatCRC(logisticsConfig.deliveryRatePerKmCRC)}/km
+                  {logisticsConfig.deliveryBaseFeeCRC > 0
+                    ? ` + ${formatCRC(logisticsConfig.deliveryBaseFeeCRC)}`
+                    : ""}
+                </span>
               </div>
             </button>
 
@@ -2766,8 +2945,15 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
               </div>
 
               <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-[10px]">
-                <span className="text-slate-400 font-medium">Tarifa por km:</span>
-                <span className="font-mono font-bold text-slate-900">₡1 500/km</span>
+                <span className="text-slate-400 font-medium">
+                  {lang === "es" ? "Tarifa:" : "Rate:"}
+                </span>
+                <span className="font-mono font-bold text-slate-900 tabular-nums">
+                  {formatCRC(logisticsConfig.pickupRatePerKmCRC)}/km
+                  {logisticsConfig.pickupBaseFeeCRC > 0
+                    ? ` + ${formatCRC(logisticsConfig.pickupBaseFeeCRC)}`
+                    : ""}
+                </span>
               </div>
             </button>
           </div>
@@ -2788,16 +2974,18 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
                   </span>
                 </div>
                 <p className="text-xs font-extrabold text-slate-900">
-                  Calle 34, Pozos, Santa Ana, Costa Rica
+                  {logisticsConfig.garageAddress || DEFAULT_LOGISTICS_RATES.garageAddress}
                 </p>
               </div>
 
-              {/* Destination Input & Shortcuts (Identical to /servicios) */}
+              {/* Destination Input & Shortcuts (Identical to /servicios, supports GPS coordinates & Maps/Waze links) */}
               {programServiceType !== "shop_installation" && (
                 <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-3">
                   <div className="flex items-center justify-between">
                     <label className="text-[10px] uppercase font-bold text-slate-700">
-                      DIRECCIÓN O LUGAR DE DESTINO
+                      {lang === "es"
+                        ? "DIRECCIÓN, COORDENADAS GPS O ENLACE MAPS / WAZE"
+                        : "ADDRESS, GPS COORDINATES OR MAPS / WAZE LINK"}
                     </label>
                     <button
                       type="button"
@@ -2813,19 +3001,51 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
                     <input
                       type="text"
                       value={programDestination}
-                      onChange={(e) => setProgramDestination(e.target.value)}
-                      placeholder="Ingresa cantón, distrito o punto exacto (ej. Escazú, Lindora...)"
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 pr-20 text-xs text-slate-900 focus:outline-none focus:border-slate-900"
+                      onChange={(e) => {
+                        setProgramDestination(e.target.value);
+                        if (routeCalcError) setRouteCalcError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          calculateRoute(programDestination);
+                        }
+                      }}
+                      placeholder={
+                        lang === "es"
+                          ? "Ej. Escazú, Lindora o coordenadas 9.9326, -84.1825 / enlace Maps"
+                          : "E.g. Escazú, Lindora or coordinates 9.9326, -84.1825 / Maps link"
+                      }
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 pr-24 text-xs text-slate-900 focus:outline-none focus:border-slate-900"
                     />
                     <button
                       type="button"
                       disabled={isCalculatingRoute || !programDestination.trim()}
                       onClick={() => calculateRoute(programDestination)}
-                      className="absolute right-1.5 top-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800 transition disabled:opacity-40"
+                      className="absolute right-1.5 top-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800 transition disabled:opacity-40 cursor-pointer"
                     >
-                      {isCalculatingRoute ? "..." : "Calcular"}
+                      {isCalculatingRoute ? "..." : lang === "es" ? "Calcular" : "Calculate"}
                     </button>
                   </div>
+
+                  {detectedProgramCoords && (
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px] text-sky-900">
+                      <span className="font-semibold flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                        {lang === "es" ? "Coordenadas GPS detectadas:" : "GPS coordinates detected:"}
+                      </span>
+                      <span className="font-mono font-bold tabular-nums">
+                        {formatCoordinates(detectedProgramCoords.lat, detectedProgramCoords.lng, 5)}
+                      </span>
+                    </div>
+                  )}
+
+                  {routeCalcError && (
+                    <div className="px-3 py-2 rounded-xl bg-red-50 border border-red-200 text-[11px] text-red-800 font-semibold flex items-center gap-2">
+                      <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                      <span>{routeCalcError}</span>
+                    </div>
+                  )}
 
                   {/* Shortcuts */}
                   <div className="space-y-1">
@@ -2849,12 +3069,37 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
                     </div>
                   </div>
 
-                  {/* Distance calculation feedback */}
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
-                    <span className="font-bold text-slate-600">Distancia calculada:</span>
-                    <span className="font-mono font-extrabold text-slate-900">
-                      {programDistanceKm} km
-                    </span>
+                  {/* Distance & Live Rate Breakdown */}
+                  <div className="pt-2.5 border-t border-slate-100 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-600">
+                        {lang === "es" ? "Distancia calculada:" : "Calculated distance:"}
+                      </span>
+                      <span className="font-mono font-extrabold text-slate-900 tabular-nums">
+                        {programDistanceKm} km
+                        {programDestCoords && (
+                          <span className="text-[10px] font-normal text-slate-400 ml-1.5">
+                            ({formatCoordinates(programDestCoords.lat, programDestCoords.lng, 4)})
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span>{lang === "es" ? "Tarifa base:" : "Base fee:"}</span>
+                      <span className="font-mono font-semibold text-slate-800 tabular-nums">
+                        {formatCRC(computedPricing.baseFeeCRC)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span>
+                        {lang === "es"
+                          ? `Distancia (${programDistanceKm} km × ${formatCRC(computedPricing.ratePerKmCRC)}/km):`
+                          : `Distance (${programDistanceKm} km × ${formatCRC(computedPricing.ratePerKmCRC)}/km):`}
+                      </span>
+                      <span className="font-mono font-semibold text-slate-800 tabular-nums">
+                        {formatCRC(computedPricing.variableKmCostCRC)}
+                      </span>
+                    </div>
                   </div>
                 </div>
               )}
@@ -2929,12 +3174,77 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
               <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <span className="text-[10px] uppercase font-bold text-slate-700">
-                    CONTACTO & PAGO DE TRANSPORTE
+                    {lang === "es" ? "CONTACTO & PAGO DE TRANSPORTE" : "CONTACT & TRANSPORT PAYMENT"}
                   </span>
-                  <span className="text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
+                  <span className="text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full tabular-nums">
                     Total: {formatCRC(computedTransportCost)}
                   </span>
                 </div>
+
+                {/* Factura Electrónica (+13% IVA) Toggle */}
+                {programServiceType !== "shop_installation" && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => setProgramRequestFactura((v) => !v)}
+                      className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Receipt className="w-4 h-4 text-[#0284C7] shrink-0" />
+                        <div>
+                          <span className="text-xs font-bold text-slate-900 block">
+                            {lang === "es"
+                              ? "+ Factura Electrónica (+13% IVA)"
+                              : "+ Electronic Invoice (+13% VAT)"}
+                          </span>
+                          <span className="text-[10px] text-slate-500 block">
+                            {programRequestFactura
+                              ? lang === "es"
+                                ? "Activada: se suma 13% de IVA al monto del servicio."
+                                : "Enabled: +13% VAT added to the service total."
+                              : lang === "es"
+                              ? "Desactivada: sin recargo del 13% de IVA."
+                              : "Disabled: no 13% VAT charge added."}
+                          </span>
+                        </div>
+                      </div>
+                      <div
+                        className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition ${
+                          programRequestFactura
+                            ? "bg-[#0284C7] border-[#0284C7] text-white"
+                            : "bg-white border-slate-300"
+                        }`}
+                      >
+                        {programRequestFactura && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                      </div>
+                    </button>
+
+                    <div className="pt-2 border-t border-slate-200/80 space-y-1 text-[11px] font-mono tabular-nums">
+                      <div className="flex items-center justify-between text-slate-600">
+                        <span className="font-sans">
+                          {lang === "es" ? "Subtotal Transporte:" : "Transport Subtotal:"}
+                        </span>
+                        <span className="font-bold text-slate-900">
+                          {formatCRC(computedPricing.subtotalCRC)}
+                        </span>
+                      </div>
+                      {programRequestFactura && (
+                        <div className="flex items-center justify-between text-[#0284C7] font-bold">
+                          <span className="font-sans">
+                            {lang === "es" ? "IVA (13% Factura Electrónica):" : "VAT (13% Electronic Invoice):"}
+                          </span>
+                          <span>+{formatCRC(computedPricing.ivaCRC)}</span>
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between text-xs font-black text-slate-900 pt-1 border-t border-slate-200/60">
+                        <span className="font-sans uppercase">
+                          {lang === "es" ? "Total a Cobrar:" : "Grand Total:"}
+                        </span>
+                        <span>{formatCRC(computedPricing.totalCRC)}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div>
@@ -3021,14 +3331,14 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
 
               <div className="rounded-2xl overflow-hidden border border-slate-200">
                 <LeafletInteractiveMap
-                  originLat={9.9482}
-                  originLng={-84.1967}
-                  originAddress="Calle 34, Pozos, Santa Ana, Costa Rica"
+                  originLat={logisticsConfig.garageLatitude ?? DEFAULT_LOGISTICS_RATES.garageLatitude}
+                  originLng={logisticsConfig.garageLongitude ?? DEFAULT_LOGISTICS_RATES.garageLongitude}
+                  originAddress={logisticsConfig.garageAddress || DEFAULT_LOGISTICS_RATES.garageAddress}
                   destinationLat={programDestCoords?.lat}
                   destinationLng={programDestCoords?.lng}
                   destinationName={
                     programServiceType === "shop_installation"
-                      ? "Calle 34, Pozos, Santa Ana, Costa Rica"
+                      ? logisticsConfig.garageAddress || DEFAULT_LOGISTICS_RATES.garageAddress
                       : programDestination || "Santa Ana, San José"
                   }
                   distanceKm={programDistanceKm}
@@ -3956,7 +4266,11 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
                 </label>
                 <select
                   value={editServiceType}
-                  onChange={(e) => setEditServiceType(e.target.value)}
+                  onChange={(e) => {
+                    const nextType = e.target.value;
+                    setEditServiceType(nextType);
+                    recomputeEditPrice(nextType, editDistanceKm, editRequestFactura);
+                  }}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 text-slate-900 font-bold focus:outline-none focus:border-slate-900"
                 >
                   <option value="shop_installation">Solo Instalación (En Taller)</option>
@@ -3968,18 +4282,65 @@ export function ServicesAgendaTab({ userRole = "STAFF" }: ServicesAgendaTabProps
                 </select>
               </div>
 
-              {/* Destination Address */}
-              <div>
-                <label className="text-[11px] font-bold text-slate-700 block mb-1">
-                  Dirección de Destino:
+              {/* Destination Address or Coordinates + Recalculate */}
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-700 block">
+                  {lang === "es"
+                    ? "Dirección o Coordenadas GPS (Lat, Lng / Enlace Maps):"
+                    : "Destination Address or GPS Coordinates (Lat, Lng / Maps Link):"}
                 </label>
-                <input
-                  type="text"
-                  value={editDestination}
-                  onChange={(e) => setEditDestination(e.target.value)}
-                  placeholder="Dirección completa"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 text-slate-900 focus:outline-none focus:border-slate-900"
-                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={editDestination}
+                    onChange={(e) => setEditDestination(e.target.value)}
+                    placeholder="Ej. Escazú o 9.9326, -84.1825"
+                    className="flex-1 bg-slate-50 border border-slate-200 rounded-xl p-2 text-slate-900 focus:outline-none focus:border-slate-900"
+                  />
+                  <button
+                    type="button"
+                    disabled={isCalculatingEditRoute || !editDestination.trim()}
+                    onClick={handleCalculateEditRoute}
+                    className="px-3 py-2 rounded-xl bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800 transition disabled:opacity-40 shrink-0 cursor-pointer"
+                  >
+                    {isCalculatingEditRoute ? "..." : lang === "es" ? "Calcular" : "Calc"}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <span>
+                    {lang === "es" ? "Distancia:" : "Distance:"}{" "}
+                    <strong className="font-mono text-slate-800">{editDistanceKm} km</strong>
+                    {editDestCoords && (
+                      <span className="font-mono text-[10px] text-slate-400 ml-1">
+                        ({formatCoordinates(editDestCoords.lat, editDestCoords.lng, 4)})
+                      </span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !editRequestFactura;
+                      setEditRequestFactura(next);
+                      recomputeEditPrice(editServiceType, editDistanceKm, next);
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-bold transition cursor-pointer ${
+                      editRequestFactura
+                        ? "bg-sky-50 border-sky-300 text-sky-900"
+                        : "bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-400"
+                    }`}
+                  >
+                    <Receipt className="w-3 h-3" />
+                    <span>
+                      {editRequestFactura
+                        ? lang === "es"
+                          ? "+ Factura Electrónica (+13% IVA) ✓"
+                          : "+ Electronic Invoice (+13% VAT) ✓"
+                        : lang === "es"
+                        ? "+ Factura Electrónica (+13% IVA)"
+                        : "+ Electronic Invoice (+13% VAT)"}
+                    </span>
+                  </button>
+                </div>
               </div>
 
               {/* Client Info */}

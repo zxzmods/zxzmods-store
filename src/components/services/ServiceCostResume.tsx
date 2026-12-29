@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Route, Clock, Banknote, ShieldCheck, Warehouse, ArrowRight, Truck, Info } from "lucide-react";
+import { Route, Clock, Banknote, ShieldCheck, Warehouse, ArrowRight, Truck, Info, Receipt, Check } from "lucide-react";
 import { useLanguage } from "@/context/LanguageContext";
 
 interface ServiceCostResumeProps {
@@ -14,6 +14,8 @@ interface ServiceCostResumeProps {
   installationCostCRC?: number;
   pendingPickupInstallCostCRC?: number;
   ivaCRC?: number;
+  requestFactura?: boolean;
+  onToggleFactura?: () => void;
   hasCalculation: boolean;
   destinationAddress?: string;
   scheduledTime?: string;
@@ -30,6 +32,8 @@ export function ServiceCostResume({
   installationCostCRC,
   pendingPickupInstallCostCRC,
   ivaCRC,
+  requestFactura = false,
+  onToggleFactura,
   hasCalculation,
   destinationAddress,
   scheduledTime,
@@ -156,10 +160,14 @@ export function ServiceCostResume({
               </div>
 
               {!isShop && hasCalculation && (
-                <div className="flex items-center justify-between text-[11px] text-gray-400">
-                  <span>{lang === "es" ? "Tarifa variable por km:" : "Variable per-km fee:"}</span>
-                  <span className="font-mono">
-                    ₡{(Math.max(0, distanceKm) * ratePerKm).toLocaleString("es-CR")}
+                <div className="flex items-center justify-between text-[11px] text-gray-500">
+                  <span>
+                    {lang === "es"
+                      ? `Tarifa variable (${distanceKm} km × ₡${ratePerKm.toLocaleString("es-CR")}):`
+                      : `Variable fee (${distanceKm} km × ₡${ratePerKm.toLocaleString("es-CR")}):`}
+                  </span>
+                  <span className="font-mono font-semibold text-gray-800">
+                    ₡{Math.round(Math.max(0, distanceKm) * ratePerKm).toLocaleString("es-CR")}
                   </span>
                 </div>
               )}
@@ -173,7 +181,50 @@ export function ServiceCostResume({
                 </div>
               ) : null}
 
-              {!isShop && ivaCRC !== undefined && ivaCRC > 0 ? (
+              {!isShop && onToggleFactura && (
+                <div className="pt-2 border-t border-gray-200/70">
+                  <button
+                    type="button"
+                    onClick={onToggleFactura}
+                    className={`w-full p-2.5 rounded-xl border text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                      requestFactura
+                        ? "bg-blue-50/90 border-blue-300 text-blue-950"
+                        : "bg-white border-gray-200 text-gray-700 hover:border-gray-300"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Receipt className={`w-3.5 h-3.5 shrink-0 ${requestFactura ? "text-[#0052CC]" : "text-gray-400"}`} />
+                      <div className="min-w-0">
+                        <span className="text-[11px] font-bold block leading-tight">
+                          {lang === "es"
+                            ? "+ Factura Electrónica (+13% IVA)"
+                            : "+ Electronic Invoice (+13% VAT)"}
+                        </span>
+                        <span className="text-[10px] text-gray-500 block leading-tight">
+                          {requestFactura
+                            ? lang === "es"
+                              ? "Se agrega 13% de IVA"
+                              : "+13% VAT applied"
+                            : lang === "es"
+                            ? "Opcional: sin 13% IVA si no se selecciona"
+                            : "Optional: no 13% VAT unless selected"}
+                        </span>
+                      </div>
+                    </div>
+                    <div
+                      className={`w-4.5 h-4.5 rounded-md border flex items-center justify-center shrink-0 transition ${
+                        requestFactura
+                          ? "bg-[#0052CC] border-[#0052CC] text-white"
+                          : "bg-white border-gray-300"
+                      }`}
+                    >
+                      {requestFactura && <Check className="w-3 h-3 stroke-[3]" />}
+                    </div>
+                  </button>
+                </div>
+              )}
+
+              {!isShop && requestFactura && ivaCRC !== undefined && ivaCRC > 0 ? (
                 <div className="flex items-center justify-between pt-1.5 border-t border-gray-200/60 text-[#0052CC] font-bold">
                   <span>{t.serviceIvaTaxLabel}:</span>
                   <span className="font-mono">
@@ -222,7 +273,11 @@ export function ServiceCostResume({
                 ₡{totalCostCRC.toLocaleString("es-CR")}
               </p>
               <span className="text-[10px] font-mono text-gray-400">
-                CRC (IVA inc.)
+                {requestFactura && ivaCRC && ivaCRC > 0
+                  ? lang === "es"
+                    ? "CRC (+13% IVA)"
+                    : "CRC (+13% VAT)"
+                  : "CRC"}
               </span>
             </div>
           </div>

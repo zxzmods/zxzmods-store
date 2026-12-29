@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { requireStealthSession } from "@/lib/stealthAuth";
 import { prisma } from "@/lib/prisma";
 import { parseTimeToMinutes, formatMinutesToTime } from "@/lib/serviceSchedules";
+import { parseCoordinatesFromInput, DEFAULT_LOGISTICS_RATES } from "@/lib/geoCoordinates";
+
+export const dynamic = "force-dynamic";
 
 function generateAppointmentCode(isBlocked = false): string {
   const prefix = isBlocked ? "BLK" : "SRV";
@@ -149,7 +152,7 @@ export async function GET(request: Request) {
       });
     }
 
-    // Orders eligible for scheduling (Rule: ONLY after payment confirmation)
+    // Orders eligible for scheduling (Rule: ONLY after payment confirmation, NEVER completed or cancelled)
     const rawOrdersReady = await prisma.order.findMany({
       where: {
         status: {
@@ -168,7 +171,6 @@ export async function GET(request: Request) {
             "READY_FOR_PICKUP",
             "READY_TO_PICK_UP",
             "READY_FOR_INSTALL",
-            "COMPLETED",
             "PAID",
             "CONFIRMED",
           ],
@@ -220,15 +222,36 @@ export async function GET(request: Request) {
       guestEmail: o.guestEmail || o.user?.email || null,
     }));
 
-    // Fetch workshop capacity
+    // Fetch workshop capacity & live logistics rates config
     let maxConcurrentInstallations = 1;
+    let logisticsConfig = {
+      ...DEFAULT_LOGISTICS_RATES,
+      pickupServiceEnabled: true,
+      maxConcurrentInstallations: 1,
+    };
     try {
       const cfg = await prisma.logisticsRateConfig.findUnique({
         where: { id: "rates-config" },
-        select: { maxConcurrentInstallations: true },
       });
-      if (cfg?.maxConcurrentInstallations) {
-        maxConcurrentInstallations = cfg.maxConcurrentInstallations;
+      if (cfg) {
+        if (cfg.maxConcurrentInstallations) {
+          maxConcurrentInstallations = cfg.maxConcurrentInstallations;
+        }
+        logisticsConfig = {
+          pickupRatePerKmCRC: cfg.pickupRatePerKmCRC ?? DEFAULT_LOGISTICS_RATES.pickupRatePerKmCRC,
+          deliveryRatePerKmCRC: cfg.deliveryRatePerKmCRC ?? DEFAULT_LOGISTICS_RATES.deliveryRatePerKmCRC,
+          homeInstallationRatePerKmCRC:
+            cfg.homeInstallationRatePerKmCRC ?? DEFAULT_LOGISTICS_RATES.homeInstallationRatePerKmCRC,
+          pickupBaseFeeCRC: cfg.pickupBaseFeeCRC ?? DEFAULT_LOGISTICS_RATES.pickupBaseFeeCRC,
+          deliveryBaseFeeCRC: cfg.deliveryBaseFeeCRC ?? DEFAULT_LOGISTICS_RATES.deliveryBaseFeeCRC,
+          homeInstallationBaseFeeCRC:
+            cfg.homeInstallationBaseFeeCRC ?? DEFAULT_LOGISTICS_RATES.homeInstallationBaseFeeCRC,
+          pickupServiceEnabled: cfg.pickupServiceEnabled !== false,
+          maxConcurrentInstallations: cfg.maxConcurrentInstallations || 1,
+          garageAddress: cfg.garageAddress || DEFAULT_LOGISTICS_RATES.garageAddress,
+          garageLatitude: cfg.garageLatitude ?? DEFAULT_LOGISTICS_RATES.garageLatitude,
+          garageLongitude: cfg.garageLongitude ?? DEFAULT_LOGISTICS_RATES.garageLongitude,
+        };
       }
     } catch {}
 
@@ -238,6 +261,7 @@ export async function GET(request: Request) {
       ordersReady,
       warrantyOrders,
       maxConcurrentInstallations,
+      logisticsConfig,
     });
   } catch (error) {
     console.error("[SYS_SERVICES_GET_ERROR]:", error);
@@ -263,6 +287,8 @@ export async function PATCH(request: Request) {
       time,
       serviceType,
       destinationAddress,
+      destinationLat,
+      destinationLng,
       distanceKm,
       costCRC,
       clientName,
@@ -297,6 +323,24 @@ export async function PATCH(request: Request) {
     if (date) updateData.date = date;
     if (serviceType) updateData.serviceType = serviceType;
     if (destinationAddress !== undefined) updateData.destinationAddress = destinationAddress;
+    if (typeof destinationLat === "number" && Number.isFinite(destinationLat)) {
+      updateData.destinationLat = destinationLat;
+    }
+    if (typeof destinationLng === "number" && Number.isFinite(destinationLng)) {
+      updateData.destinationLng = destinationLng;
+    }
+    if (
+      updateData.destinationLat === undefined &&
+      updateData.destinationLng === undefined &&
+      typeof destinationAddress === "string" &&
+      destinationAddress.trim()
+    ) {
+      const parsed = parseCoordinatesFromInput(destinationAddress);
+      if (parsed) {
+        updateData.destinationLat = parsed.lat;
+        updateData.destinationLng = parsed.lng;
+      }
+    }
     if (distanceKm !== undefined) updateData.distanceKm = Number(distanceKm) || 0;
     if (costCRC !== undefined) updateData.costCRC = Number(costCRC) || 0;
     if (clientName !== undefined) updateData.clientName = clientName;
@@ -418,8 +462,11 @@ export async function POST(request: Request) {
       scheduledDate,
       timeSlot = "10:00",
       destinationAddress = "",
+      destinationLat = null,
+      destinationLng = null,
       distanceKm = 0,
       costCRC = 0,
+      requiresElectronicInvoice = false,
       paymentProofUrl = null,
       paymentStatus = "PENDING",
       clientName = "",
@@ -478,6 +525,31 @@ export async function POST(request: Request) {
         : "Bloqueo Interno Taller"
       : null;
 
+    // Reject scheduling a COMPLETED or CANCELLED order
+    if (orderId) {
+      const targetOrd = await prisma.order.findUnique({
+        where: { id: orderId },
+        select: { id: true, orderNumber: true, status: true },
+      });
+      if (targetOrd && ["COMPLETED", "CANCELLED"].includes((targetOrd.status || "").toUpperCase())) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `La orden #${targetOrd.orderNumber} está ${targetOrd.status === "COMPLETED" ? "completada" : "cancelada"} y no puede ser programada para un nuevo servicio.`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    const parsedCoords =
+      typeof destinationLat === "number" &&
+      Number.isFinite(destinationLat) &&
+      typeof destinationLng === "number" &&
+      Number.isFinite(destinationLng)
+        ? { lat: destinationLat, lng: destinationLng }
+        : parseCoordinatesFromInput(destinationAddress);
+
     const newSchedule = await prisma.serviceSchedule.create({
       data: {
         appointmentCode: code,
@@ -493,6 +565,8 @@ export async function POST(request: Request) {
         blockedEndMin,
         isFullDay,
         destinationAddress: destinationAddress || defaultAddress,
+        destinationLat: parsedCoords ? parsedCoords.lat : null,
+        destinationLng: parsedCoords ? parsedCoords.lng : null,
         distanceKm: Number(distanceKm) || 0,
         clientName: clientName || defaultClient,
         clientPhone: clientPhone || null,
@@ -521,6 +595,7 @@ export async function POST(request: Request) {
         data: {
           serviceType: mappedType,
           shippingAddress: destinationAddress || undefined,
+          ...(requiresElectronicInvoice ? { requiresElectronicInvoice: true } : {}),
         },
       });
     }

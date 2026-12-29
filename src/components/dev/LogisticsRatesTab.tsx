@@ -15,6 +15,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { useLanguage } from "@/context/LanguageContext";
+import { parseCoordinatesFromInput } from "@/lib/geoCoordinates";
 
 interface LogisticsConfigData {
   id: string;
@@ -58,6 +59,9 @@ export function LogisticsRatesTab({ userRole }: LogisticsRatesTabProps) {
   const [garageAddress, setGarageAddress] = useState<string>(
     "Calle 34, Pozos, Santa Ana, San José, Costa Rica"
   );
+  const [garageCoordsInput, setGarageCoordsInput] = useState<string>("9.9482, -84.1967");
+  const [garageLatitude, setGarageLatitude] = useState<number>(9.9482);
+  const [garageLongitude, setGarageLongitude] = useState<number>(-84.1967);
 
   // Test simulator state
   const [testKm, setTestKm] = useState<number>(15);
@@ -82,6 +86,11 @@ export function LogisticsRatesTab({ userRole }: LogisticsRatesTabProps) {
         setGarageAddress(
           json.data.garageAddress || "Calle 34, Pozos, Santa Ana, San José, Costa Rica"
         );
+        const lat = typeof json.data.garageLatitude === "number" ? json.data.garageLatitude : 9.9482;
+        const lng = typeof json.data.garageLongitude === "number" ? json.data.garageLongitude : -84.1967;
+        setGarageLatitude(lat);
+        setGarageLongitude(lng);
+        setGarageCoordsInput(`${lat}, ${lng}`);
       } else {
         setErrorMessage(json.error || "Error al cargar configuración");
       }
@@ -147,6 +156,10 @@ export function LogisticsRatesTab({ userRole }: LogisticsRatesTabProps) {
     setErrorMessage(null);
 
     try {
+      const parsedCoords = parseCoordinatesFromInput(garageCoordsInput);
+      const effectiveLat = parsedCoords ? parsedCoords.lat : garageLatitude;
+      const effectiveLng = parsedCoords ? parsedCoords.lng : garageLongitude;
+
       const res = await fetch("/api/logistics/config", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -159,6 +172,8 @@ export function LogisticsRatesTab({ userRole }: LogisticsRatesTabProps) {
           homeInstallationBaseFeeCRC: Number(installationBase),
           ...(userRole === "MASTER" ? { pickupServiceEnabled } : {}),
           garageAddress: garageAddress.trim(),
+          garageLatitude: effectiveLat,
+          garageLongitude: effectiveLng,
         }),
       });
 
@@ -166,6 +181,11 @@ export function LogisticsRatesTab({ userRole }: LogisticsRatesTabProps) {
       if (res.ok && json.success) {
         setSuccessMessage(t.backdoorRatesSavedSuccess || "Tarifas actualizadas correctamente en la base de datos");
         setConfig(json.data);
+        if (parsedCoords) {
+          setGarageLatitude(parsedCoords.lat);
+          setGarageLongitude(parsedCoords.lng);
+          setGarageCoordsInput(`${parsedCoords.lat}, ${parsedCoords.lng}`);
+        }
         setTimeout(() => setSuccessMessage(null), 4000);
       } else {
         setErrorMessage(json.error || "Error al guardar las tarifas");
@@ -325,11 +345,23 @@ export function LogisticsRatesTab({ userRole }: LogisticsRatesTabProps) {
             </div>
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-700">
-                {lang === "es" ? "Coordenadas fijas" : "Fixed Coordinates"}
+                {lang === "es" ? "Coordenadas GPS (Lat, Lng)" : "GPS Coordinates (Lat, Lng)"}
               </label>
-              <div className="px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-600">
-                9.9482° N, -84.1967° W
-              </div>
+              <input
+                type="text"
+                value={garageCoordsInput}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setGarageCoordsInput(val);
+                  const parsed = parseCoordinatesFromInput(val);
+                  if (parsed) {
+                    setGarageLatitude(parsed.lat);
+                    setGarageLongitude(parsed.lng);
+                  }
+                }}
+                placeholder="9.9482, -84.1967"
+                className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#C02030]/20 focus:border-[#C02030]"
+              />
             </div>
           </div>
         </div>

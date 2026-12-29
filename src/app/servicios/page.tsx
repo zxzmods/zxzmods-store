@@ -40,6 +40,12 @@ import { ServiceCostResume } from "@/components/services/ServiceCostResume";
 import { DjiPaymentAnimationOverlay } from "@/components/ui/DjiPaymentAnimationOverlay";
 import { getTotalOrdersInstallationCost, getOrdersPendingInstallationTotal } from "@/lib/orderServices";
 import { getServiceParamFromOrder } from "@/lib/orderWorkflow";
+import {
+  parseCoordinatesFromInput,
+  formatCoordinates,
+  computeServiceTransportCost,
+  computeServiceTotalWithInvoice,
+} from "@/lib/geoCoordinates";
 
 // Client-only dynamic import for Leaflet map to prevent SSR window issues
 const LeafletInteractiveMap = dynamic(
@@ -149,6 +155,12 @@ function TransportServiceContent() {
   // State: Destination (Left empty initially per user requirement)
   const [destinationInput, setDestinationInput] = useState<string>("");
   const [destCoordinates, setDestCoordinates] = useState<{ lat: number; lng: number } | null>(null);
+  const [requestFactura, setRequestFactura] = useState<boolean>(false);
+
+  const detectedInputCoords = useMemo(
+    () => parseCoordinatesFromInput(destinationInput),
+    [destinationInput]
+  );
 
   // Handle collision redirect alert if another customer reserved the slot first
   useEffect(() => {
@@ -590,10 +602,10 @@ function TransportServiceContent() {
     }
   };
 
-  // Fetch initial logistics rates config
+  // Fetch initial logistics rates config (cache: no-store to always reflect latest Backdoor variables)
   useEffect(() => {
     let isMounted = true;
-    fetch("/api/logistics/config")
+    fetch("/api/logistics/config", { cache: "no-store" })
       .then((res) => res.json())
       .then((res) => {
         if (isMounted && res.success && res.data) {
@@ -696,11 +708,15 @@ function TransportServiceContent() {
     };
   }, [serviceDate, calculation?.durationMinutes, selectedService, selectedOrders]);
 
-  // Route calculation handler
+  // Route calculation handler (supports text address, GPS coordinates, Google Maps / Waze URLs)
   const calculateRoute = useCallback(
     async (dest: string, coords?: { lat: number; lng: number }) => {
       if (!dest.trim() && !coords) return;
-      if (!coords && dest.trim().length < 3) {
+      const parsedFromText = !coords ? parseCoordinatesFromInput(dest) : null;
+      const effectiveCoords =
+        coords || (parsedFromText ? { lat: parsedFromText.lat, lng: parsedFromText.lng } : undefined);
+
+      if (!effectiveCoords && dest.trim().length < 3) {
         setErrorMessage(t.serviceLocationPrecisionError);
         return;
       }
@@ -709,11 +725,13 @@ function TransportServiceContent() {
 
       try {
         const body: Record<string, unknown> = {
-          destination: dest.trim() || `${coords?.lat}, ${coords?.lng}`,
+          destination:
+            dest.trim() ||
+            (effectiveCoords ? formatCoordinates(effectiveCoords.lat, effectiveCoords.lng, 5) : ""),
         };
-        if (coords) {
-          body.destLat = coords.lat;
-          body.destLng = coords.lng;
+        if (effectiveCoords) {
+          body.destLat = effectiveCoords.lat;
+          body.destLng = effectiveCoords.lng;
         }
 
         const res = await fetch("/api/logistics/calculate", {
@@ -725,6 +743,19 @@ function TransportServiceContent() {
         const json = await res.json();
         if (res.ok && json.success && json.data) {
           setCalculation(json.data);
+          if (json.data.rates) {
+            setConfig((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    ...json.data.rates,
+                    garageAddress: json.data.origin?.address || prev.garageAddress,
+                    garageLatitude: json.data.origin?.lat ?? prev.garageLatitude,
+                    garageLongitude: json.data.origin?.lng ?? prev.garageLongitude,
+                  }
+                : prev
+            );
+          }
           if (json.data.destination) {
             setDestCoordinates({
               lat: json.data.destination.lat,
@@ -790,36 +821,25 @@ function TransportServiceContent() {
     calculateRoute(destinationInput);
   };
 
-  // Cost calculation according to selected service
-  const currentRatePerKm =
-    selectedService === "shop_installation"
-      ? 0
-      : selectedService === "installation"
-      ? calculation?.rates.homeInstallationRatePerKmCRC ?? config?.homeInstallationRatePerKmCRC ?? 2000
-      : selectedService === "delivery"
-      ? calculation?.rates.deliveryRatePerKmCRC ?? config?.deliveryRatePerKmCRC ?? 800
-      : calculation?.rates.pickupRatePerKmCRC ?? config?.pickupRatePerKmCRC ?? 1500;
-
-  const currentBaseFee =
-    selectedService === "shop_installation"
-      ? 0
-      : selectedService === "installation"
-      ? calculation?.rates.homeInstallationBaseFeeCRC ?? config?.homeInstallationBaseFeeCRC ?? 15000
-      : selectedService === "delivery"
-      ? calculation?.rates.deliveryBaseFeeCRC ?? config?.deliveryBaseFeeCRC ?? 3000
-      : calculation?.rates.pickupBaseFeeCRC ?? config?.pickupBaseFeeCRC ?? 10000;
-
+  // Cost calculation according to selected service using live Backdoor Logistics Variables
+  const activeRatesSource = calculation?.rates || config || undefined;
   const hasDistance = Boolean(calculation && calculation.distanceKm > 0);
+  const transportCalc = useMemo(
+    () =>
+      computeServiceTransportCost(
+        selectedService,
+        hasDistance ? calculation!.distanceKm : 0,
+        activeRatesSource
+      ),
+    [selectedService, hasDistance, calculation, activeRatesSource]
+  );
+
+  const currentRatePerKm = transportCalc.ratePerKmCRC;
+  const currentBaseFee = transportCalc.baseFeeCRC;
   const currentTransportCostCRC =
     selectedService === "shop_installation" || isReturnBooking
       ? 0
-      : hasDistance
-      ? selectedService === "installation"
-        ? calculation!.costs.homeInstallationCostCRC
-        : selectedService === "delivery"
-        ? calculation!.costs.deliveryCostCRC
-        : calculation!.costs.pickupCostCRC
-      : currentBaseFee;
+      : transportCalc.transportSubtotalCRC;
 
   // Pending installation cost from the order(s) for installation services (home, shop, pickup)
   const totalOrdersInstallationCostCRC = useMemo(() => {
@@ -829,18 +849,28 @@ function TransportServiceContent() {
   // For pickup: clients only pay once for transport initially; installation gets paid after installation completes.
   // For shop_installation: date reservation is ₡0 upfront; installation labor is paid in INSTALLATION_PAYMENT state.
   // When programming return date, return is already paid (0 CRC).
-  const currentSubtotalCRC =
-    isReturnBooking || selectedService === "shop_installation"
-      ? 0
-      : selectedService === "pickup"
-      ? currentTransportCostCRC
-      : currentTransportCostCRC + totalOrdersInstallationCostCRC;
+  // +13% IVA is added ONLY when Factura Electrónica is selected!
+  const serviceTotals = useMemo(() => {
+    if (isReturnBooking || selectedService === "shop_installation") {
+      return { subtotalCRC: 0, ivaCRC: 0, totalCRC: 0 };
+    }
+    return computeServiceTotalWithInvoice({
+      transportSubtotalCRC: currentTransportCostCRC,
+      installationCostCRC:
+        selectedService === "pickup" ? 0 : totalOrdersInstallationCostCRC,
+      includeElectronicInvoice: requestFactura,
+    });
+  }, [
+    isReturnBooking,
+    selectedService,
+    currentTransportCostCRC,
+    totalOrdersInstallationCostCRC,
+    requestFactura,
+  ]);
 
-  // 13% IVA added to final price on service payments
-  const currentIvaCRC = currentSubtotalCRC > 0 ? Math.round(currentSubtotalCRC * 0.13) : 0;
-
-  // Final price including 13% IVA
-  const currentCostCRC = currentSubtotalCRC + currentIvaCRC;
+  const currentSubtotalCRC = serviceTotals.subtotalCRC;
+  const currentIvaCRC = serviceTotals.ivaCRC;
+  const currentCostCRC = serviceTotals.totalCRC;
 
   // Proceed to dedicated Payment screen handler
   const handleProceedToPayment = () => {
@@ -988,6 +1018,8 @@ function TransportServiceContent() {
       timeSlot: timeSlotLabel,
       timeSlot24: serviceTimeSlot,
       destinationAddress: scheduleAddress,
+      destinationLat: selectedService === "shop_installation" ? null : (destCoordinates?.lat ?? null),
+      destinationLng: selectedService === "shop_installation" ? null : (destCoordinates?.lng ?? null),
       distanceKm: selectedService === "shop_installation" ? 0 : (calculation?.distanceKm || 0),
       travelMinutes: selectedService === "shop_installation" ? 0 : (calculation?.durationMinutes || 0),
       serviceCostCRC: currentCostCRC,
@@ -995,6 +1027,7 @@ function TransportServiceContent() {
       transportCostCRC: currentTransportCostCRC,
       installationCostCRC: totalOrdersInstallationCostCRC,
       ivaCostCRC: currentIvaCRC,
+      requestFactura,
       customerPhone: phone.trim(),
       isReturnBooking,
       vehicleModel: effectiveGarageVehicle?.modelSlug || "",
@@ -1013,6 +1046,12 @@ function TransportServiceContent() {
       date: serviceDate,
       time: timeSlotLabel,
       dest: scheduleAddress,
+      ...(selectedService !== "shop_installation" && destCoordinates
+        ? {
+            destLat: String(destCoordinates.lat),
+            destLng: String(destCoordinates.lng),
+          }
+        : {}),
       dist: String(selectedService === "shop_installation" ? 0 : (calculation?.distanceKm || 0)),
       dur: String(selectedService === "shop_installation" ? 0 : (calculation?.durationMinutes || 0)),
       cost: String(currentCostCRC),
@@ -1020,6 +1059,7 @@ function TransportServiceContent() {
       transCost: String(currentTransportCostCRC),
       instCost: String(totalOrdersInstallationCostCRC),
       ivaCost: String(currentIvaCRC),
+      factura: requestFactura ? "true" : "false",
       phone: phone.trim(),
       return: isReturnBooking ? "true" : "false",
       vehicleModel: effectiveGarageVehicle?.modelSlug || "",
@@ -1952,7 +1992,11 @@ function TransportServiceContent() {
                           type="text"
                           value={destinationInput}
                           onChange={(e) => setDestinationInput(e.target.value)}
-                          placeholder={t.destinationInputPlaceholder}
+                          placeholder={
+                            lang === "es"
+                              ? "Dirección, coordenadas (9.9326, -84.1825) o enlace Maps/Waze"
+                              : "Address, GPS coordinates (9.9326, -84.1825) or Maps/Waze link"
+                          }
                           className="w-full pl-4 pr-11 py-3 rounded-2xl border border-gray-200 text-xs sm:text-sm font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#C02030]/20 focus:border-[#C02030] transition"
                         />
                         <button
@@ -1964,6 +2008,18 @@ function TransportServiceContent() {
                           <Search className="w-4 h-4" />
                         </button>
                       </div>
+
+                      {detectedInputCoords && (
+                        <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-sky-50 border border-sky-200 text-[11px] text-sky-900">
+                          <span className="font-semibold flex items-center gap-1.5">
+                            <MapPin className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                            {lang === "es" ? "Coordenadas GPS detectadas:" : "GPS coordinates detected:"}
+                          </span>
+                          <span className="font-mono font-bold tabular-nums">
+                            {formatCoordinates(detectedInputCoords.lat, detectedInputCoords.lng, 5)}
+                          </span>
+                        </div>
+                      )}
                     </form>
                   )}
 
@@ -2165,6 +2221,8 @@ function TransportServiceContent() {
                       : 0
                   }
                   ivaCRC={currentIvaCRC}
+                  requestFactura={requestFactura}
+                  onToggleFactura={() => setRequestFactura((v) => !v)}
                   hasCalculation={hasDistance}
                   destinationAddress={destinationInput}
                   scheduledTime={availableSlots.find((s) => s.time === serviceTimeSlot)?.time12 || serviceTimeSlot}

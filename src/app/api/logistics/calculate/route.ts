@@ -1,5 +1,13 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import {
+  parseCoordinatesFromInput,
+  formatCoordinates,
+  computeServiceTransportCost,
+  DEFAULT_LOGISTICS_RATES,
+} from "@/lib/geoCoordinates";
+
+export const dynamic = "force-dynamic";
 
 // Known Costa Rica reference locations for instant, resilient offline/fast geocoding
 const CR_PRESETS: Record<string, { lat: number; lng: number; name: string }> = {
@@ -77,75 +85,89 @@ export async function POST(request: Request) {
     const originAddress = (config && config.garageAddress) || "Calle 34, Pozos, Santa Ana, San José, Costa Rica";
 
     let targetLat =
-      typeof destLat === "number"
+      typeof destLat === "number" && Number.isFinite(destLat)
         ? destLat
-        : typeof body.lat === "number"
+        : typeof body.lat === "number" && Number.isFinite(body.lat)
         ? body.lat
         : null;
     let targetLng =
-      typeof destLng === "number"
+      typeof destLng === "number" && Number.isFinite(destLng)
         ? destLng
-        : typeof body.lng === "number"
+        : typeof body.lng === "number" && Number.isFinite(body.lng)
         ? body.lng
         : null;
     let resolvedDestinationName = typeof destination === "string" ? destination.trim() : "";
+    let cameFromDirectCoords = targetLat !== null && targetLng !== null;
 
     // 1. Resolve coordinates if not provided directly
     if (targetLat === null || targetLng === null) {
-      if (!resolvedDestinationName || resolvedDestinationName.length < 3) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: "Ingresa una ubicación más precisa (al menos 3 caracteres)",
-          },
-          { status: 400 }
-        );
-      }
-
-      const normalizedQuery = normalizeString(resolvedDestinationName);
-
-      // Check presets with strict word boundary or exact match
-      let matchedPreset = Object.entries(CR_PRESETS).find(([key]) => {
-        if (normalizedQuery === key) return true;
-        const regex = new RegExp(`(^|\\s)${key}(\\s|$)`, "i");
-        return regex.test(normalizedQuery);
-      });
-
-      if (matchedPreset) {
-        targetLat = matchedPreset[1].lat;
-        targetLng = matchedPreset[1].lng;
-        if (!resolvedDestinationName || resolvedDestinationName.length < 4) {
-          resolvedDestinationName = matchedPreset[1].name;
-        }
+      // First check if user pasted GPS coordinates or a Google Maps / Waze URL directly in the location input
+      const parsedCoords = parseCoordinatesFromInput(resolvedDestinationName);
+      if (parsedCoords) {
+        targetLat = parsedCoords.lat;
+        targetLng = parsedCoords.lng;
+        cameFromDirectCoords = true;
+        resolvedDestinationName = formatCoordinates(parsedCoords.lat, parsedCoords.lng, 5);
       } else {
-        // Fallback: Query Nominatim with Costa Rica country code constraint
-        try {
-          const geoRes = await fetch(
-            `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
-              resolvedDestinationName + ", Costa Rica"
-            )}&countrycodes=cr&limit=1&accept-language=es,en`,
+        if (!resolvedDestinationName || resolvedDestinationName.length < 3) {
+          return NextResponse.json(
             {
-              headers: { "User-Agent": "ZxZMods-Logistics-Platform/1.0" },
-              signal: AbortSignal.timeout(2500),
-            }
+              success: false,
+              error: "Ingresa una ubicación más precisa o coordenadas GPS (ej. 9.9326, -84.1825)",
+            },
+            { status: 400 }
           );
-          if (geoRes.ok) {
-            const geoData = await geoRes.json();
-            if (geoData && geoData.length > 0) {
-              targetLat = parseFloat(geoData[0].lat);
-              targetLng = parseFloat(geoData[0].lon);
-              resolvedDestinationName = geoData[0].display_name.split(",")[0] || resolvedDestinationName;
-            }
+        }
+
+        const normalizedQuery = normalizeString(resolvedDestinationName);
+
+        // Check presets with strict word boundary or exact match
+        let matchedPreset = Object.entries(CR_PRESETS).find(([key]) => {
+          if (normalizedQuery === key) return true;
+          const regex = new RegExp(`(^|\\s)${key}(\\s|$)`, "i");
+          return regex.test(normalizedQuery);
+        });
+
+        if (matchedPreset) {
+          targetLat = matchedPreset[1].lat;
+          targetLng = matchedPreset[1].lng;
+          if (!resolvedDestinationName || resolvedDestinationName.length < 4) {
+            resolvedDestinationName = matchedPreset[1].name;
           }
-        } catch (geoErr) {
-          console.warn("Geocoding lookup timed out or failed:", geoErr);
+        } else {
+          // Fallback: Query Nominatim with Costa Rica country code constraint
+          try {
+            const geoRes = await fetch(
+              `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
+                resolvedDestinationName + ", Costa Rica"
+              )}&countrycodes=cr&limit=1&accept-language=es,en`,
+              {
+                headers: { "User-Agent": "ZxZMods-Logistics-Platform/1.0" },
+                signal: AbortSignal.timeout(3000),
+              }
+            );
+            if (geoRes.ok) {
+              const geoData = await geoRes.json();
+              if (geoData && geoData.length > 0) {
+                targetLat = parseFloat(geoData[0].lat);
+                targetLng = parseFloat(geoData[0].lon);
+                resolvedDestinationName = geoData[0].display_name.split(",")[0] || resolvedDestinationName;
+              }
+            }
+          } catch (geoErr) {
+            console.warn("Geocoding lookup timed out or failed:", geoErr);
+          }
         }
       }
     }
 
     if (targetLat === null || targetLng === null) {
       return NextResponse.json(
-        { success: false, error: "No se pudieron determinar las coordenadas de destino" },
+        {
+          success: false,
+          error:
+            "No se pudieron determinar las coordenadas de destino. Puedes pegar coordenadas (ej. 9.9326, -84.1825) o un enlace de Google Maps / Waze.",
+        },
         { status: 400 }
       );
     }
@@ -160,7 +182,7 @@ export async function POST(request: Request) {
     let routeGeometry: [number, number][] = [];
 
     const shouldReverseGeocode =
-      !resolvedDestinationName || resolvedDestinationName.includes(",");
+      cameFromDirectCoords || !resolvedDestinationName || resolvedDestinationName.includes(",");
 
     const revGeocodePromise = shouldReverseGeocode
       ? fetch(
@@ -222,18 +244,33 @@ export async function POST(request: Request) {
       ];
     }
 
-    // 3. Calculate service prices according to current DB rates
-    const pickupRate = config?.pickupRatePerKmCRC || 1500;
-    const deliveryRate = config?.deliveryRatePerKmCRC || 800;
-    const homeInstallRate = config?.homeInstallationRatePerKmCRC || 2000;
+    // 3. Calculate service prices according to current DB rates (strictly respecting 0 values via ??)
+    const activeRates = {
+      pickupRatePerKmCRC: config?.pickupRatePerKmCRC ?? DEFAULT_LOGISTICS_RATES.pickupRatePerKmCRC,
+      deliveryRatePerKmCRC: config?.deliveryRatePerKmCRC ?? DEFAULT_LOGISTICS_RATES.deliveryRatePerKmCRC,
+      homeInstallationRatePerKmCRC:
+        config?.homeInstallationRatePerKmCRC ?? DEFAULT_LOGISTICS_RATES.homeInstallationRatePerKmCRC,
+      pickupBaseFeeCRC: config?.pickupBaseFeeCRC ?? DEFAULT_LOGISTICS_RATES.pickupBaseFeeCRC,
+      deliveryBaseFeeCRC: config?.deliveryBaseFeeCRC ?? DEFAULT_LOGISTICS_RATES.deliveryBaseFeeCRC,
+      homeInstallationBaseFeeCRC:
+        config?.homeInstallationBaseFeeCRC ?? DEFAULT_LOGISTICS_RATES.homeInstallationBaseFeeCRC,
+    };
 
-    const pickupBase = config?.pickupBaseFeeCRC || 10000;
-    const deliveryBase = config?.deliveryBaseFeeCRC || 3000;
-    const homeInstallBase = config?.homeInstallationBaseFeeCRC || 15000;
+    const pickupRate = activeRates.pickupRatePerKmCRC;
+    const deliveryRate = activeRates.deliveryRatePerKmCRC;
+    const homeInstallRate = activeRates.homeInstallationRatePerKmCRC;
 
-    const pickupCostCRC = pickupBase + Math.round(roadDistanceKm * pickupRate);
-    const deliveryCostCRC = deliveryBase + Math.round(roadDistanceKm * deliveryRate);
-    const homeInstallationCostCRC = homeInstallBase + Math.round(roadDistanceKm * homeInstallRate);
+    const pickupBase = activeRates.pickupBaseFeeCRC;
+    const deliveryBase = activeRates.deliveryBaseFeeCRC;
+    const homeInstallBase = activeRates.homeInstallationBaseFeeCRC;
+
+    const pickupCostCRC = computeServiceTransportCost("pickup", roadDistanceKm, activeRates).transportSubtotalCRC;
+    const deliveryCostCRC = computeServiceTransportCost("delivery", roadDistanceKm, activeRates).transportSubtotalCRC;
+    const homeInstallationCostCRC = computeServiceTransportCost(
+      "installation",
+      roadDistanceKm,
+      activeRates
+    ).transportSubtotalCRC;
 
     // Google Maps & Waze links (forced Spanish & Costa Rica locale to prevent Chinese character fallbacks)
     const googleMapsEmbedUrl = `https://maps.google.com/maps?saddr=${encodeURIComponent(

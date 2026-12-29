@@ -56,9 +56,19 @@ export function ServiceOrderSelector({
   const isMultiOrderAllowed =
     selectedService === "delivery" || selectedService === "shop_installation";
 
-  // Helper to determine if an order cannot be selected due to pending installation, in-progress installation, already programmed, or in service payment confirmation
+  // Helper to determine if an order cannot be selected due to pending installation, in-progress installation, already programmed, completed, or in service payment confirmation
   const getOrderServiceBlockReason = (ord: UserOrder): string | null => {
     const s = (ord.status || "").toUpperCase();
+    if (s === "COMPLETED") {
+      return lang === "es"
+        ? "Esta orden ya fue completada y no puede agendar nuevos servicios."
+        : "This order is already completed and cannot schedule new services.";
+    }
+    if (s === "CANCELLED") {
+      return lang === "es"
+        ? "Esta orden fue cancelada y no puede agendar servicios."
+        : "This order was cancelled and cannot schedule services.";
+    }
     if (s === "CONFIRM_SERVICE_PAYMENT") {
       return (
         t.serviceOrderAlreadyInConfirmation ||
@@ -124,7 +134,7 @@ export function ServiceOrderSelector({
     }
   };
 
-  // User Rule: Transport service can ONLY be selected AFTER payment confirmation
+  // User Rule: Transport service can ONLY be selected AFTER payment confirmation (and NEVER for COMPLETED orders)
   const isAfterPaymentConfirmation = (status: string) => {
     const s = (status || "").toUpperCase();
     return [
@@ -142,19 +152,21 @@ export function ServiceOrderSelector({
       "READY_FOR_PICKUP",
       "READY_TO_PICK_UP",
       "READY_FOR_INSTALL",
-      "COMPLETED",
       "PAID",
       "CONFIRMED",
     ].includes(s);
   };
 
-  // Filter qualifying orders (must be after payment confirmation and not cancelled)
-  const qualifyingOrders = orders.filter(
-    (o) =>
-      o.status !== "CANCELLED" &&
-      o.status !== "cancelado" &&
+  // Filter qualifying orders (must be after payment confirmation, not completed, and not cancelled)
+  const qualifyingOrders = orders.filter((o) => {
+    const s = (o.status || "").toUpperCase();
+    return (
+      s !== "CANCELLED" &&
+      s !== "CANCELADO" &&
+      s !== "COMPLETED" &&
       isAfterPaymentConfirmation(o.status)
-  );
+    );
+  });
 
   // Handle guest / direct order search
   const handleSearchOrder = async (e: React.FormEvent) => {

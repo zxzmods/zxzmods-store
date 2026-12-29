@@ -118,7 +118,29 @@ export async function PUT(request: Request) {
       pickupServiceEnabled,
       maxConcurrentInstallations,
       garageAddress,
+      garageLatitude,
+      garageLongitude,
     } = body;
+
+    const parseNonNegativeInt = (val: unknown): number | undefined => {
+      if (val === undefined || val === null || val === "") return undefined;
+      const n = Number(val);
+      return Number.isFinite(n) ? Math.max(0, Math.round(n)) : undefined;
+    };
+    const parseValidCoord = (val: unknown, min: number, max: number): number | undefined => {
+      if (val === undefined || val === null || val === "") return undefined;
+      const n = Number(val);
+      return Number.isFinite(n) && n >= min && n <= max ? n : undefined;
+    };
+
+    const nextPickupRate = parseNonNegativeInt(pickupRatePerKmCRC);
+    const nextDeliveryRate = parseNonNegativeInt(deliveryRatePerKmCRC);
+    const nextHomeInstallRate = parseNonNegativeInt(homeInstallationRatePerKmCRC);
+    const nextPickupBase = parseNonNegativeInt(pickupBaseFeeCRC);
+    const nextDeliveryBase = parseNonNegativeInt(deliveryBaseFeeCRC);
+    const nextHomeInstallBase = parseNonNegativeInt(homeInstallationBaseFeeCRC);
+    const nextGarageLat = parseValidCoord(garageLatitude, -90, 90);
+    const nextGarageLng = parseValidCoord(garageLongitude, -180, 180);
 
     const oldConfig = await prisma.logisticsRateConfig.findUnique({
       where: { id: "rates-config" },
@@ -155,29 +177,29 @@ export async function PUT(request: Request) {
       where: { id: "rates-config" },
       create: {
         id: "rates-config",
-        pickupRatePerKmCRC: Number(pickupRatePerKmCRC) || DEFAULT_CONFIG.pickupRatePerKmCRC,
-        deliveryRatePerKmCRC: Number(deliveryRatePerKmCRC) || DEFAULT_CONFIG.deliveryRatePerKmCRC,
-        homeInstallationRatePerKmCRC: Number(homeInstallationRatePerKmCRC) || DEFAULT_CONFIG.homeInstallationRatePerKmCRC,
-        pickupBaseFeeCRC: Number(pickupBaseFeeCRC) ?? DEFAULT_CONFIG.pickupBaseFeeCRC,
-        deliveryBaseFeeCRC: Number(deliveryBaseFeeCRC) ?? DEFAULT_CONFIG.deliveryBaseFeeCRC,
-        homeInstallationBaseFeeCRC: Number(homeInstallationBaseFeeCRC) ?? DEFAULT_CONFIG.homeInstallationBaseFeeCRC,
+        pickupRatePerKmCRC: nextPickupRate ?? DEFAULT_CONFIG.pickupRatePerKmCRC,
+        deliveryRatePerKmCRC: nextDeliveryRate ?? DEFAULT_CONFIG.deliveryRatePerKmCRC,
+        homeInstallationRatePerKmCRC: nextHomeInstallRate ?? DEFAULT_CONFIG.homeInstallationRatePerKmCRC,
+        pickupBaseFeeCRC: nextPickupBase ?? DEFAULT_CONFIG.pickupBaseFeeCRC,
+        deliveryBaseFeeCRC: nextDeliveryBase ?? DEFAULT_CONFIG.deliveryBaseFeeCRC,
+        homeInstallationBaseFeeCRC: nextHomeInstallBase ?? DEFAULT_CONFIG.homeInstallationBaseFeeCRC,
         maxConcurrentInstallations: Math.max(1, Math.min(20, Number(maxConcurrentInstallations) || DEFAULT_CONFIG.maxConcurrentInstallations)),
         garageAddress: (garageAddress && String(garageAddress).trim()) || DEFAULT_CONFIG.garageAddress,
-        garageLatitude: DEFAULT_CONFIG.garageLatitude,
-        garageLongitude: DEFAULT_CONFIG.garageLongitude,
+        garageLatitude: nextGarageLat ?? DEFAULT_CONFIG.garageLatitude,
+        garageLongitude: nextGarageLng ?? DEFAULT_CONFIG.garageLongitude,
       },
       update: {
-        pickupRatePerKmCRC: pickupRatePerKmCRC !== undefined ? Number(pickupRatePerKmCRC) || undefined : undefined,
-        deliveryRatePerKmCRC: deliveryRatePerKmCRC !== undefined ? Number(deliveryRatePerKmCRC) || undefined : undefined,
-        homeInstallationRatePerKmCRC:
-          homeInstallationRatePerKmCRC !== undefined ? Number(homeInstallationRatePerKmCRC) || undefined : undefined,
-        pickupBaseFeeCRC: pickupBaseFeeCRC !== undefined ? Number(pickupBaseFeeCRC) : undefined,
-        deliveryBaseFeeCRC: deliveryBaseFeeCRC !== undefined ? Number(deliveryBaseFeeCRC) : undefined,
-        homeInstallationBaseFeeCRC:
-          homeInstallationBaseFeeCRC !== undefined ? Number(homeInstallationBaseFeeCRC) : undefined,
+        pickupRatePerKmCRC: nextPickupRate,
+        deliveryRatePerKmCRC: nextDeliveryRate,
+        homeInstallationRatePerKmCRC: nextHomeInstallRate,
+        pickupBaseFeeCRC: nextPickupBase,
+        deliveryBaseFeeCRC: nextDeliveryBase,
+        homeInstallationBaseFeeCRC: nextHomeInstallBase,
         maxConcurrentInstallations:
           maxConcurrentInstallations !== undefined ? Math.max(1, Math.min(20, Number(maxConcurrentInstallations) || 1)) : undefined,
         garageAddress: (garageAddress && String(garageAddress).trim()) || undefined,
+        garageLatitude: nextGarageLat,
+        garageLongitude: nextGarageLng,
       },
     });
 

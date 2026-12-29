@@ -58,11 +58,15 @@ interface BookingState {
   scheduledDate: string;
   timeSlot: string;
   destinationAddress: string;
+  destinationLat?: number | null;
+  destinationLng?: number | null;
   distanceKm: number;
   travelMinutes: number;
   serviceCostCRC: number;
+  subtotalCostCRC?: number;
   transportCostCRC?: number;
   installationCostCRC?: number;
+  requestFactura?: boolean;
   customerPhone: string;
 }
 
@@ -118,25 +122,35 @@ function ServicePaymentContent() {
     const qDate = searchParams.get("date");
     const qTime = searchParams.get("time");
     const qDest = searchParams.get("dest");
+    const qDestLat = searchParams.get("destLat");
+    const qDestLng = searchParams.get("destLng");
     const qDist = searchParams.get("dist");
     const qDur = searchParams.get("dur");
     const qCost = searchParams.get("cost");
+    const qSubtotalCost = searchParams.get("subtotalCost");
     const qTransCost = searchParams.get("transCost");
     const qInstCost = searchParams.get("instCost");
+    const qFactura = searchParams.get("factura");
     const qPhone = searchParams.get("phone");
 
     if (qOrderIds && qDate) {
+      const parsedLat = qDestLat !== null && qDestLat !== "" ? Number(qDestLat) : null;
+      const parsedLng = qDestLng !== null && qDestLng !== "" ? Number(qDestLng) : null;
       resolvedBooking = {
         orderIds: qOrderIds.split(",").filter(Boolean),
         serviceType: qService || "shop_installation",
         scheduledDate: qDate,
         timeSlot: qTime || "10:00 AM",
         destinationAddress: qDest || "",
+        destinationLat: parsedLat !== null && Number.isFinite(parsedLat) ? parsedLat : null,
+        destinationLng: parsedLng !== null && Number.isFinite(parsedLng) ? parsedLng : null,
         distanceKm: Number(qDist) || 0,
         travelMinutes: Number(qDur) || 0,
         serviceCostCRC: Number(qCost) || 0,
+        subtotalCostCRC: qSubtotalCost !== null ? Number(qSubtotalCost) : undefined,
         transportCostCRC: qTransCost !== null ? Number(qTransCost) : undefined,
         installationCostCRC: qInstCost !== null ? Number(qInstCost) : undefined,
+        requestFactura: qFactura === "true",
         customerPhone: qPhone || "",
       };
     } else if (typeof window !== "undefined") {
@@ -155,6 +169,9 @@ function ServicePaymentContent() {
       setBooking(resolvedBooking);
       if (resolvedBooking.customerPhone) {
         setPhone(resolvedBooking.customerPhone);
+      }
+      if (resolvedBooking.requestFactura === true) {
+        setRequestFactura(true);
       }
     }
 
@@ -321,7 +338,7 @@ function ServicePaymentContent() {
     if (!booking) return 0;
     if (booking.serviceType === "shop_installation") return 0;
     if (booking.transportCostCRC !== undefined) {
-      const trans = booking.transportCostCRC;
+      const trans = Math.max(0, Number(booking.transportCostCRC) || 0);
       const inst = isInstallationService(booking.serviceType)
         ? (booking.installationCostCRC !== undefined && booking.installationCostCRC > 0
             ? booking.installationCostCRC
@@ -329,10 +346,10 @@ function ServicePaymentContent() {
         : 0;
       return trans + inst;
     }
-    if (dynamicInstallCostCRC > 0 && isInstallationService(booking.serviceType)) {
-      return booking.serviceCostCRC + dynamicInstallCostCRC;
+    if (booking.subtotalCostCRC !== undefined && Number.isFinite(booking.subtotalCostCRC)) {
+      return Math.max(0, Math.round(booking.subtotalCostCRC));
     }
-    return booking.serviceCostCRC;
+    return Math.max(0, Math.round(booking.serviceCostCRC || 0));
   }, [booking, dynamicInstallCostCRC]);
 
   const effectiveTotalCostCRC = effectiveSubtotalCRC;
@@ -350,10 +367,12 @@ function ServicePaymentContent() {
     return getOrdersPendingInstallationTotal(matchedOrders);
   }, [booking, matchedOrders]);
 
-  // 13% IVA added to final price for services (if subtotal > 0)
+  // +13% IVA is added ONLY when Factura Electrónica is selected
   const ivaTaxCRC = useMemo(() => {
-    return effectiveSubtotalCRC > 0 ? Math.round(effectiveSubtotalCRC * 0.13) : 0;
-  }, [effectiveSubtotalCRC]);
+    return requestFactura && effectiveSubtotalCRC > 0
+      ? Math.round(effectiveSubtotalCRC * 0.13)
+      : 0;
+  }, [requestFactura, effectiveSubtotalCRC]);
 
   const facturaTaxCRC = ivaTaxCRC;
 
@@ -536,6 +555,8 @@ function ServicePaymentContent() {
           scheduledDate: booking.scheduledDate,
           timeSlot: booking.timeSlot,
           destinationAddress: booking.destinationAddress,
+          destinationLat: booking.destinationLat ?? null,
+          destinationLng: booking.destinationLng ?? null,
           distanceKm: booking.distanceKm,
           travelMinutes: booking.travelMinutes,
           serviceCostCRC: finalPayableCRC,
@@ -663,6 +684,8 @@ function ServicePaymentContent() {
           scheduledDate: booking.scheduledDate,
           timeSlot: booking.timeSlot,
           destinationAddress: booking.destinationAddress,
+          destinationLat: booking.destinationLat ?? null,
+          destinationLng: booking.destinationLng ?? null,
           distanceKm: booking.distanceKm,
           travelMinutes: booking.travelMinutes,
           serviceCostCRC: finalPayableCRC,
@@ -725,7 +748,11 @@ function ServicePaymentContent() {
         msg += `*Vehículo:* ${vName}\n`;
       }
       msg += `\n*TOTAL A PAGAR:* ₡${finalPayableCRC.toLocaleString("es-CR")} ($${totalCostUSD.toFixed(2)} USD)\n`;
-      msg += `_(13% IVA incluido)_\n\n`;
+      if (requestFactura && ivaTaxCRC > 0) {
+        msg += `_(Incluye 13% IVA — Factura Electrónica)_\n\n`;
+      } else {
+        msg += `\n`;
+      }
       msg += `Favor enviar el enlace seguro de pago BAC Compra-Click para este servicio.`;
 
       const waUrl = getWhatsAppUrl(msg);
@@ -1042,17 +1069,19 @@ function ServicePaymentContent() {
                       </span>
                     </div>
                   )}
-                  <div className="flex items-center justify-between text-[#0052CC] font-bold pt-1.5 border-t border-slate-200">
-                    <span className="flex items-center gap-1.5">
-                      <Receipt className="w-3.5 h-3.5" />
-                      <span>{t.serviceIvaTaxLabel}:</span>
-                    </span>
-                    <span className="font-mono">
-                      +{currency === "USD"
-                        ? formatUSD(ivaTaxUSD)
-                        : `₡${ivaTaxCRC.toLocaleString("es-CR")}`}
-                    </span>
-                  </div>
+                  {requestFactura && ivaTaxCRC > 0 && (
+                    <div className="flex items-center justify-between text-[#0052CC] font-bold pt-1.5 border-t border-slate-200">
+                      <span className="flex items-center gap-1.5">
+                        <Receipt className="w-3.5 h-3.5" />
+                        <span>{t.serviceIvaTaxLabel}:</span>
+                      </span>
+                      <span className="font-mono">
+                        +{currency === "USD"
+                          ? formatUSD(ivaTaxUSD)
+                          : `₡${ivaTaxCRC.toLocaleString("es-CR")}`}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1451,13 +1480,17 @@ function ServicePaymentContent() {
                     <div>
                       <span className="text-xs font-bold text-slate-900 block">
                         {lang === "es"
-                          ? "Solicitar Factura Electrónica (IVA 13% ya incluido)"
-                          : "Request Electronic Invoice (13% VAT already included)"}
+                          ? "+ Factura Electrónica (+13% IVA)"
+                          : "+ Electronic Invoice (+13% VAT)"}
                       </span>
                       <span className="text-[10px] text-slate-500">
-                        {lang === "es"
-                          ? "Emisión oficial con Hacienda Costa Rica desglosando el 13% de IVA"
-                          : "Official Costa Rica Tax Invoice itemizing 13% VAT"}
+                        {requestFactura
+                          ? lang === "es"
+                            ? "Emisión oficial con Hacienda Costa Rica (+13% IVA aplicado al total)"
+                            : "Official Costa Rica Tax Invoice (+13% VAT added to total)"
+                          : lang === "es"
+                          ? "Opcional: si no la seleccionas, no se suma el 13% de IVA"
+                          : "Optional: if unchecked, no 13% VAT is added"}
                       </span>
                     </div>
                   </div>

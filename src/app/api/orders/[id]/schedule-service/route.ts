@@ -7,6 +7,7 @@ import {
   checkServiceSlotCollision,
   parseTimeToMinutes,
 } from "@/lib/serviceSchedules";
+import { parseCoordinatesFromInput } from "@/lib/geoCoordinates";
 
 export async function POST(
   request: Request,
@@ -22,6 +23,8 @@ export async function POST(
       scheduledDate,
       timeSlot,
       destinationAddress,
+      destinationLat = null,
+      destinationLng = null,
       distanceKm = 0,
       serviceCostCRC = 0,
       paymentProofUrl = null,
@@ -106,15 +109,23 @@ export async function POST(
         "READY_FOR_PICKUP",
         "READY_TO_PICK_UP",
         "READY_FOR_INSTALL",
-        "COMPLETED",
         "PAID",
         "CONFIRMED",
       ].includes(s);
     };
 
-    // Check all orders qualify and are NOT already in service payment confirmation or already scheduled
+    // Check all orders qualify and are NOT completed, in confirmation, or already scheduled
     for (const ord of allOrders) {
       const s = (ord.status || "").toUpperCase();
+      if (s === "COMPLETED" || s === "CANCELLED") {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `La orden #${ord.orderNumber} ya fue ${s === "COMPLETED" ? "completada" : "cancelada"} y no puede ser seleccionada para programar servicios.`,
+          },
+          { status: 400 }
+        );
+      }
       if (s === "CONFIRM_SERVICE_PAYMENT") {
         return NextResponse.json(
           {
@@ -628,6 +639,14 @@ export async function POST(
       }
 
       // 5. Query N+1: Create ServiceSchedule to immediately reserve the slot
+      const resolvedDestCoords =
+        typeof destinationLat === "number" &&
+        Number.isFinite(destinationLat) &&
+        typeof destinationLng === "number" &&
+        Number.isFinite(destinationLng)
+          ? { lat: destinationLat, lng: destinationLng }
+          : parseCoordinatesFromInput(destinationAddress);
+
       const newSchedule = await tx.serviceSchedule.create({
         data: {
           appointmentCode: `SRV-${Math.floor(100000 + Math.random() * 900000)}`,
@@ -649,6 +668,8 @@ export async function POST(
           carryoverDate: schedCarryoverDate,
           isFullDay,
           destinationAddress: targetAddress,
+          destinationLat: resolvedDestCoords ? resolvedDestCoords.lat : null,
+          destinationLng: resolvedDestCoords ? resolvedDestCoords.lng : null,
           distanceKm: Number(distanceKm) || 0,
           clientName: clientDisplay,
           clientPhone: effectivePhone,
