@@ -63,6 +63,8 @@ interface ComboItem {
   homeInstallationAvailable?: boolean;
   availability?: any;
   stockStatus?: string;
+  localStockQuantity?: number;
+  inStockCR?: boolean;
   isAvailable?: boolean;
   leadDaysMin?: number;
   leadDaysMax?: number;
@@ -83,6 +85,7 @@ export default function CombosPage() {
   const [selectedModelCategory, setSelectedModelCategory] = useState<string>("all");
   const [selectedDistributorBrand, setSelectedDistributorBrand] = useState<string>("all");
   const [inStockOnly, setInStockOnly] = useState<boolean>(false);
+  const [inStockCROnly, setInStockCROnly] = useState<boolean>(false);
   const [discountedOnly, setDiscountedOnly] = useState<boolean>(false);
   const [onlyCompatibleWithGarage, setOnlyCompatibleWithGarage] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -276,11 +279,20 @@ export default function CombosPage() {
     [vehicle]
   );
 
-  // Filter combos based on active category, search query, and garage vehicle
+  const hasInStockCR = useMemo(
+    () => combos.some((c) => c.inStockCR || (c.localStockQuantity || 0) > 0),
+    [combos]
+  );
+
+  // Filter combos based on active category, search query, CR immediate stock, and garage vehicle
   const filteredCombos = useMemo(() => {
-    if (!onlyCompatibleWithGarage || !vehicle) return combos;
-    return combos.filter(checkComboCompatibility);
-  }, [combos, onlyCompatibleWithGarage, vehicle, checkComboCompatibility]);
+    let base = combos;
+    if (inStockCROnly) {
+      base = base.filter((c) => c.inStockCR || (c.localStockQuantity || 0) > 0);
+    }
+    if (!onlyCompatibleWithGarage || !vehicle) return base;
+    return base.filter(checkComboCompatibility);
+  }, [combos, inStockCROnly, onlyCompatibleWithGarage, vehicle, checkComboCompatibility]);
 
   // Reset pagination to page 1 when filters or search query change
   useEffect(() => {
@@ -586,6 +598,26 @@ export default function CombosPage() {
                 >
                   <Check className="w-3.5 h-3.5" />
                   <span>{t.productsFilterInStock}</span>
+                </button>
+              )}
+
+              {/* 3B. Immediate CR Stock Filter Toggle */}
+              {(hasInStockCR || inStockCROnly) && (
+                <button
+                  type="button"
+                  onClick={() => setInStockCROnly((prev) => !prev)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all shadow-xs cursor-pointer ${
+                    inStockCROnly
+                      ? "bg-[#065F46] text-white border-[#065F46] shadow-sm"
+                      : "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
+                  }`}
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>
+                    {lang === "es"
+                      ? "Entrega Inmediata (CR)"
+                      : "Immediate Stock (CR)"}
+                  </span>
                 </button>
               )}
 
@@ -944,6 +976,15 @@ export default function CombosPage() {
                               <span className="bg-amber-600/90 backdrop-blur-md text-white text-[10px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-full flex items-center gap-1 shadow-xs">
                                 <AlertTriangle className="w-2.5 h-2.5" />
                                 <span>{t.devComboStockLowStock}</span>
+                              </span>
+                            ) : combo.inStockCR || (combo.localStockQuantity || 0) > 0 ? (
+                              <span className="bg-emerald-700/95 backdrop-blur-md text-white text-[10px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-full flex items-center gap-1 shadow-xs">
+                                <CheckCircle2 className="w-2.5 h-2.5" />
+                                <span>
+                                  {lang === "es"
+                                    ? "En Stock CR · Inmediato"
+                                    : "In Stock CR · Immediate"}
+                                </span>
                               </span>
                             ) : (
                               <span className="bg-emerald-600/90 backdrop-blur-md text-white text-[10px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-full flex items-center gap-1 shadow-xs">

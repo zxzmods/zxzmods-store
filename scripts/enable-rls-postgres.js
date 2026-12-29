@@ -17,7 +17,7 @@ async function main() {
   }
 
   const prisma = new PrismaClient();
-  const protectedTables = ["SupplierPriceDecrease", "OrderRealCostEntry"];
+  const protectedTables = ["SupplierPriceDecrease", "OrderRealCostEntry", "ProcurementItem"];
   try {
     for (const tbl of protectedTables) {
       await prisma.$executeRawUnsafe(`

@@ -362,6 +362,8 @@ export async function GET(
           suggestedCombos: explicitCombos,
           relatedCombos,
           availability,
+          localStockQuantity: Number((combo as any).localStockQuantity) || 0,
+          inStockCR: (Number((combo as any).localStockQuantity) || 0) > 0,
           stockStatus: effectiveStockStatus,
           isAvailable: effectiveIsAvailable,
           leadDaysMin: availability.leadDaysMin,

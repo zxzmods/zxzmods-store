@@ -278,6 +278,14 @@ function ProductCatalogCard({
               -{product.discountPercent}% OFF
             </span>
           )}
+          {Boolean(product.inStockCR || (product.localStockQuantity || 0) > 0 || product.stockStatus === "IN_STOCK_CR") && (
+            <span className="absolute top-2.5 right-2.5 z-10 bg-emerald-600/95 backdrop-blur-xs text-white text-[10px] font-bold px-2.5 py-1 rounded-full shadow-sm flex items-center gap-1">
+              <Check className="w-3 h-3" />
+              <span>
+                {lang === "es" ? "En Stock CR · Inmediato" : "In Stock CR · Immediate"}
+              </span>
+            </span>
+          )}
           {Boolean(product.audios && product.audios.length > 0) && (
             <span className="absolute bottom-2.5 right-2.5 z-10 bg-white/95 backdrop-blur-xs text-slate-800 text-[10px] font-bold px-2.5 py-1 rounded-full shadow-xs flex items-center gap-1.5 border border-gray-200/90">
               <Volume2 className="w-3 h-3 text-[#C02030]" />
@@ -474,6 +482,7 @@ function ProductsContent() {
   const [selectedVehicleBrand, setSelectedVehicleBrand] = useState(initialVehicleBrand);
   const [selectedDistributorBrand, setSelectedDistributorBrand] = useState(initialDistributorBrand);
   const [inStockOnly, setInStockOnly] = useState(initialInStock);
+  const [inStockCROnly, setInStockCROnly] = useState(false);
   const [discountedOnly, setDiscountedOnly] = useState(initialDiscounted);
   const [onlyCompatibleWithGarage, setOnlyCompatibleWithGarage] = useState(false);
   const [selectedModelSlug, setSelectedModelSlug] = useState<string>(
@@ -1018,6 +1027,7 @@ function ProductsContent() {
     setSelectedDistributorBrand("all");
     setSelectedModelSlug("");
     setInStockOnly(false);
+    setInStockCROnly(false);
     setDiscountedOnly(false);
     setOnlyCompatibleWithGarage(false);
     setSortBy("relevant");
@@ -1190,11 +1200,30 @@ function ProductsContent() {
     vehicle,
   ]);
 
-  // Filter products by vehicle compatibility when onlyCompatibleWithGarage is active
-  // (and always enforce Universal-last + Brand A->Z order)
+  const hasInStockCR = useMemo(
+    () =>
+      products.some(
+        (p) =>
+          p.inStockCR ||
+          (p.localStockQuantity || 0) > 0 ||
+          p.stockStatus === "IN_STOCK_CR"
+      ),
+    [products]
+  );
+
+  // Filter products by vehicle compatibility & CR immediate stock
   const displayedProducts = useMemo(() => {
-    if (!onlyCompatibleWithGarage || !vehicle) return products;
-    const filtered = products.filter((p) => {
+    let base = products;
+    if (inStockCROnly) {
+      base = base.filter(
+        (p) =>
+          p.inStockCR ||
+          (p.localStockQuantity || 0) > 0 ||
+          p.stockStatus === "IN_STOCK_CR"
+      );
+    }
+    if (!onlyCompatibleWithGarage || !vehicle) return base;
+    const filtered = base.filter((p) => {
       const { isCompatible, isUniversal } = checkVehicleCompatibility(p);
       return isCompatible || isUniversal;
     });
@@ -1202,7 +1231,7 @@ function ProductsContent() {
       sort: sortBy,
       hasCompatibilityFilter: true,
     });
-  }, [products, onlyCompatibleWithGarage, vehicle, sortBy]);
+  }, [products, inStockCROnly, onlyCompatibleWithGarage, vehicle, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(displayedProducts.length / ITEMS_PER_PAGE));
   const safeCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
@@ -1851,6 +1880,26 @@ function ProductsContent() {
                 </button>
               )}
 
+              {/* 3B. Immediate CR Stock Filter Toggle (Strictly only shown if local CR stock exists or active) */}
+              {(hasInStockCR || inStockCROnly) && (
+                <button
+                  type="button"
+                  onClick={() => setInStockCROnly((prev) => !prev)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all shadow-xs cursor-pointer ${
+                    inStockCROnly
+                      ? "bg-[#065F46] text-white border-[#065F46] shadow-sm"
+                      : "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
+                  }`}
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>
+                    {lang === "es"
+                      ? "Entrega Inmediata (CR)"
+                      : "Immediate Stock (CR)"}
+                  </span>
+                </button>
+              )}
+
               {/* 4. Discounted Filter Toggle Button (Strictly only shown if discounted products exist or filter active) */}
               {(hasDiscounted || discountedOnly) && (
                 <button
@@ -2079,6 +2128,7 @@ function ProductsContent() {
                       type="button"
                       onClick={() => {
                         setInStockOnly(false);
+    setInStockCROnly(false);
                         updateUrlParams({ inStock: null });
                       }}
                       className="p-0.5 hover:bg-white/20 rounded-full transition cursor-pointer"

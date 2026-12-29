@@ -26,6 +26,8 @@ import { WorkshopSettingsTab } from "@/components/dev/WorkshopSettingsTab";
 import { UserBanManagerTab } from "@/components/dev/UserBanManagerTab";
 import { FinancialDashboardTab } from "@/components/dev/FinancialDashboardTab";
 import { ProductsAnalysisTab } from "@/components/dev/ProductsAnalysisTab";
+import { ProductsOrganizationTab } from "@/components/dev/ProductsOrganizationTab";
+import { StockOrganizingTab } from "@/components/dev/StockOrganizingTab";
 import {
   BackdoorDrawer,
   BackdoorConfirmDialog,
@@ -57,6 +59,8 @@ import {
   Search,
   Plus,
   X,
+  ClipboardList,
+  Boxes,
 } from "lucide-react";
 
 const ibmSans = IBM_Plex_Sans({
@@ -87,10 +91,12 @@ export type BackdoorTabId =
   | "analytics"
   | "financial_dashboard"
   | "orders"
+  | "products_organization"
   | "orders_real_cost"
   | "services_agenda"
   | "create_order"
   | "catalog"
+  | "stock_organizing"
   | "products_analysis"
   | "homepage"
   | "vehicles"
@@ -349,6 +355,15 @@ export default function StealthConsolePage() {
         badgeCount: analytics?.kpis.ordersInProgressCount || 0,
       },
       {
+        id: "products_organization",
+        section: "operations",
+        icon: ClipboardList,
+        labelEs: "Organización de Productos",
+        labelEn: "Products Organization",
+        keywords: "compras ordenar productos marcas stock proveedor lotes shipping usa cr",
+        masterOnly: false,
+      },
+      {
         id: "orders_real_cost",
         section: "operations",
         icon: Receipt,
@@ -382,6 +397,15 @@ export default function StealthConsolePage() {
         labelEs: "Catálogo y Combos",
         labelEn: "Catalog & Combos",
         keywords: "catalogo productos combos precios inventario",
+      },
+      {
+        id: "stock_organizing",
+        section: "catalog",
+        icon: Boxes,
+        labelEs: "Organización de Stock",
+        labelEn: "Stock Organizing",
+        keywords: "stock inventario disponible entrega inmediata cr sku combos cliente",
+        masterOnly: false,
       },
       {
         id: "products_analysis",
@@ -1010,6 +1034,12 @@ export default function StealthConsolePage() {
               />
             )}
 
+            {activeTab === "products_organization" && (
+              <ProductsOrganizationTab
+                onDataMutated={() => fetchAnalytics()}
+              />
+            )}
+
             {activeTab === "orders_real_cost" && (
               <OrdersRealCostTab
                 currency={currency}
@@ -1032,6 +1062,12 @@ export default function StealthConsolePage() {
             )}
 
             {activeTab === "catalog" && <CatalogManagerTab userRole={user.role} />}
+
+            {activeTab === "stock_organizing" && (
+              <StockOrganizingTab
+                onDataMutated={() => fetchAnalytics()}
+              />
+            )}
 
             {activeTab === "products_analysis" && (
               <ProductsAnalysisTab

@@ -94,6 +94,8 @@ export interface ProductItem {
   supplierUrl?: string | null;
   supplierPlatform?: string | null;
   stockStatus?: string;
+  localStockQuantity?: number;
+  inStockCR?: boolean;
   supplierStockStatus?: string; // IN_STOCK, PRE_ORDER, LOW_STOCK, OUT_OF_STOCK, UNAVAILABLE
   supplierStockCount?: number | null;
   supplierStockMessageEs?: string | null;

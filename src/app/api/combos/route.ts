@@ -469,6 +469,8 @@ export async function GET(request: NextRequest) {
               return null;
             })(),
             availability,
+            localStockQuantity: Number((combo as any).localStockQuantity) || 0,
+            inStockCR: (Number((combo as any).localStockQuantity) || 0) > 0,
             stockStatus: singleHydrated.allChoicesOutOfStock ? "OUT_OF_STOCK" : availability.status,
             isAvailable: singleHydrated.allChoicesOutOfStock ? false : availability.available,
             leadDaysMin: availability.leadDaysMin,
@@ -603,6 +605,8 @@ export async function GET(request: NextRequest) {
           return null;
         })(),
         availability,
+        localStockQuantity: Number((c as any).localStockQuantity) || 0,
+        inStockCR: (Number((c as any).localStockQuantity) || 0) > 0,
         stockStatus: choiceInfo.allChoicesOutOfStock ? "OUT_OF_STOCK" : availability.status,
         isAvailable: choiceInfo.allChoicesOutOfStock ? false : availability.available,
         leadDaysMin: availability.leadDaysMin,
