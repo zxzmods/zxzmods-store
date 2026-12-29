@@ -55,6 +55,8 @@ interface CostCatalogProduct {
   nameEn: string;
   brandName: string;
   category: string;
+  vehicleBrands?: string[];
+  isUniversal?: boolean;
   imageUrl: string;
   supplierUrl: string | null;
   stockStatus: string;
@@ -90,6 +92,8 @@ interface CostCatalogCombo {
   localStockQuantity: number;
   brands: string[];
   brandName: string;
+  vehicleBrands?: string[];
+  isUniversal?: boolean;
   components: CostCatalogComboComponent[];
   costPPriceUSD: number;
   costSPriceUSD: number;
@@ -127,6 +131,7 @@ export function ProductsOrganizationTab({
   const [catalogProducts, setCatalogProducts] = useState<CostCatalogProduct[]>([]);
   const [catalogCombos, setCatalogCombos] = useState<CostCatalogCombo[]>([]);
   const [brands, setBrands] = useState<string[]>([]);
+  const [vehicleBrands, setVehicleBrands] = useState<Array<{ slug: string; name: string }>>([]);
 
   // Buy Products Filters
   const [buyBrandFilter, setBuyBrandFilter] = useState<string>("ALL");
@@ -145,6 +150,7 @@ export function ProductsOrganizationTab({
   // To Stock Products Filters & Cart
   const [stockSearch, setStockSearch] = useState<string>("");
   const [stockBrandFilter, setStockBrandFilter] = useState<string>("ALL");
+  const [stockVehicleBrandFilter, setStockVehicleBrandFilter] = useState<string>("ALL");
   const [stockTypeFilter, setStockTypeFilter] = useState<"ALL" | "PRODUCT" | "COMBO">("ALL");
   const [stockCart, setStockCart] = useState<StockCartEntry[]>([]);
   const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
@@ -186,6 +192,7 @@ export function ProductsOrganizationTab({
         setCatalogProducts(Array.isArray(data.catalogProducts) ? data.catalogProducts : []);
         setCatalogCombos(Array.isArray(data.catalogCombos) ? data.catalogCombos : []);
         setBrands(Array.isArray(data.brands) ? data.brands : []);
+        setVehicleBrands(Array.isArray(data.vehicleBrands) ? data.vehicleBrands : []);
         if (Number(data.sellRate) > 300) setSellRate(Number(data.sellRate));
       } else {
         setFeedback({
@@ -497,25 +504,52 @@ export function ProductsOrganizationTab({
     const opts: BackdoorSelectOption[] = [
       {
         value: "ALL",
-        label: isEs ? `Todas las Marcas (${brands.length})` : `All Brands (${brands.length})`,
+        label: isEs ? `Todas las Marcas (${brands.length})` : `All Part Brands (${brands.length})`,
       },
     ];
     brands.forEach((b) => opts.push({ value: b, label: b }));
     return opts;
   }, [brands, isEs]);
 
+  const stockVehicleBrandOptions: BackdoorSelectOption[] = useMemo(() => {
+    const opts: BackdoorSelectOption[] = [
+      {
+        value: "ALL",
+        label: isEs ? "Todas las Marcas de Vehículo" : "All Vehicle Brands",
+      },
+    ];
+    vehicleBrands.forEach((vb) => {
+      opts.push({ value: vb.slug, label: vb.name });
+    });
+    opts.push({
+      value: "UNIVERSAL",
+      label: isEs ? "Universal (Todos los vehículos)" : "Universal Fit",
+    });
+    return opts;
+  }, [vehicleBrands, isEs]);
+
+  const matchesVehicleBrand = (
+    item: { vehicleBrands?: string[]; isUniversal?: boolean },
+    filterVal: string
+  ): boolean => {
+    if (filterVal === "ALL") return true;
+    if (filterVal === "UNIVERSAL") return Boolean(item.isUniversal);
+    return Boolean(item.vehicleBrands?.includes(filterVal));
+  };
+
   const filteredStockProducts = useMemo(() => {
     if (stockTypeFilter === "COMBO") return [];
     const q = stockSearch.trim().toLowerCase();
     return catalogProducts.filter((p) => {
       if (stockBrandFilter !== "ALL" && p.brandName !== stockBrandFilter) return false;
+      if (!matchesVehicleBrand(p, stockVehicleBrandFilter)) return false;
       if (q) {
         const hay = `${p.sku} ${p.nameEs} ${p.nameEn} ${p.brandName} ${p.category}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [catalogProducts, stockTypeFilter, stockBrandFilter, stockSearch]);
+  }, [catalogProducts, stockTypeFilter, stockBrandFilter, stockVehicleBrandFilter, stockSearch]);
 
   const filteredStockCombos = useMemo(() => {
     if (stockTypeFilter === "PRODUCT") return [];
@@ -528,13 +562,14 @@ export function ProductsOrganizationTab({
       ) {
         return false;
       }
+      if (!matchesVehicleBrand(c, stockVehicleBrandFilter)) return false;
       if (q) {
         const hay = `${c.sku} ${c.titleEs} ${c.titleEn} ${c.brands.join(" ")} ${c.category}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [catalogCombos, stockTypeFilter, stockBrandFilter, stockSearch]);
+  }, [catalogCombos, stockTypeFilter, stockBrandFilter, stockVehicleBrandFilter, stockSearch]);
 
   const getCartQty = (type: "PRODUCT" | "COMBO", id: string): number => {
     const key = `${type}::${id}`;
@@ -1507,7 +1542,7 @@ export function ProductsOrganizationTab({
 
           {/* Search & Filter Controls */}
           <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 grid grid-cols-1 md:grid-cols-12 gap-3">
-            <div className="md:col-span-5 relative">
+            <div className="md:col-span-4 relative">
               <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -1522,7 +1557,17 @@ export function ProductsOrganizationTab({
               />
             </div>
 
-            <div className="md:col-span-4">
+            <div className="md:col-span-3">
+              <BackdoorSelect
+                value={stockVehicleBrandFilter}
+                onChange={setStockVehicleBrandFilter}
+                options={stockVehicleBrandOptions}
+                placeholder={isEs ? "Marca de Vehículo..." : "Vehicle Brand..."}
+                size="sm"
+              />
+            </div>
+
+            <div className="md:col-span-3">
               <BackdoorSelect
                 value={stockBrandFilter}
                 onChange={setStockBrandFilter}
@@ -1531,7 +1576,7 @@ export function ProductsOrganizationTab({
               />
             </div>
 
-            <div className="md:col-span-3 flex items-center gap-1 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-1">
+            <div className="md:col-span-2 flex items-center gap-1 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-1">
               {(
                 [
                   { id: "ALL", es: "Todos", en: "All" },

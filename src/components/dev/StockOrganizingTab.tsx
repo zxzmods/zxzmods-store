@@ -37,6 +37,8 @@ interface StockCatalogItem {
   nameEn: string;
   brandName: string;
   category: string;
+  vehicleBrands?: string[];
+  isUniversal?: boolean;
   imageUrl: string;
   priceCRC: number;
   originalPriceCRC: number;
@@ -74,6 +76,7 @@ export function StockOrganizingTab({ onDataMutated }: StockOrganizingTabProps) {
   const [combos, setCombos] = useState<StockCatalogItem[]>([]);
   const [brands, setBrands] = useState<string[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
+  const [vehicleBrands, setVehicleBrands] = useState<Array<{ slug: string; name: string }>>([]);
   const [kpis, setKpis] = useState<StockKpis>({
     productsInStockCount: 0,
     combosInStockCount: 0,
@@ -89,6 +92,7 @@ export function StockOrganizingTab({ onDataMutated }: StockOrganizingTabProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<"ALL" | "PRODUCT" | "COMBO">("ALL");
   const [brandFilter, setBrandFilter] = useState("ALL");
+  const [vehicleBrandFilter, setVehicleBrandFilter] = useState("ALL");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
   const [scopeFilter, setScopeFilter] = useState<"IN_STOCK_ONLY" | "ALL_CATALOG">("IN_STOCK_ONLY");
 
@@ -110,6 +114,7 @@ export function StockOrganizingTab({ onDataMutated }: StockOrganizingTabProps) {
         setCombos(Array.isArray(data.combos) ? data.combos : []);
         setBrands(Array.isArray(data.brands) ? data.brands : []);
         setCategories(Array.isArray(data.categories) ? data.categories : []);
+        setVehicleBrands(Array.isArray(data.vehicleBrands) ? data.vehicleBrands : []);
         if (data.kpis) setKpis(data.kpis);
       } else {
         setFeedback({
@@ -144,12 +149,29 @@ export function StockOrganizingTab({ onDataMutated }: StockOrganizingTabProps) {
     const opts: BackdoorSelectOption[] = [
       {
         value: "ALL",
-        label: isEs ? `Todas las Marcas (${brands.length})` : `All Brands (${brands.length})`,
+        label: isEs ? `Todas las Marcas (${brands.length})` : `All Part Brands (${brands.length})`,
       },
     ];
     brands.forEach((b) => opts.push({ value: b, label: b }));
     return opts;
   }, [brands, isEs]);
+
+  const vehicleBrandOptions: BackdoorSelectOption[] = useMemo(() => {
+    const opts: BackdoorSelectOption[] = [
+      {
+        value: "ALL",
+        label: isEs ? "Marca de Vehículo (Todas)" : "Vehicle Brand (All)",
+      },
+    ];
+    vehicleBrands.forEach((vb) => {
+      opts.push({ value: vb.slug, label: vb.name });
+    });
+    opts.push({
+      value: "UNIVERSAL",
+      label: isEs ? "Universal (Todos los vehículos)" : "Universal Fit",
+    });
+    return opts;
+  }, [vehicleBrands, isEs]);
 
   const categoryOptions: BackdoorSelectOption[] = useMemo(() => {
     const opts: BackdoorSelectOption[] = [
@@ -173,6 +195,13 @@ export function StockOrganizingTab({ onDataMutated }: StockOrganizingTabProps) {
       if (effectiveScope === "IN_STOCK_ONLY" && !item.isInLocalStock) return false;
       if (typeFilter !== "ALL" && item.type !== typeFilter) return false;
       if (brandFilter !== "ALL" && item.brandName !== brandFilter) return false;
+      if (vehicleBrandFilter !== "ALL") {
+        if (vehicleBrandFilter === "UNIVERSAL") {
+          if (!item.isUniversal) return false;
+        } else if (!item.vehicleBrands?.includes(vehicleBrandFilter)) {
+          return false;
+        }
+      }
       if (categoryFilter !== "ALL" && item.category !== categoryFilter) return false;
       if (q) {
         const hay = [
@@ -191,7 +220,7 @@ export function StockOrganizingTab({ onDataMutated }: StockOrganizingTabProps) {
       }
       return true;
     });
-  }, [allItems, customerMode, scopeFilter, typeFilter, brandFilter, categoryFilter, searchQuery]);
+  }, [allItems, customerMode, scopeFilter, typeFilter, brandFilter, vehicleBrandFilter, categoryFilter, searchQuery]);
 
   const handleUpdateLocalStock = async (
     item: StockCatalogItem,
@@ -426,9 +455,9 @@ export function StockOrganizingTab({ onDataMutated }: StockOrganizingTabProps) {
 
       {/* Search Bar (SKU + Name + Brand) & Filters */}
       <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 space-y-3">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
           {/* SKU / Name Search */}
-          <div className="md:col-span-5 relative">
+          <div className="sm:col-span-2 lg:col-span-4 relative">
             <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -452,7 +481,16 @@ export function StockOrganizingTab({ onDataMutated }: StockOrganizingTabProps) {
             )}
           </div>
 
-          <div className="md:col-span-3">
+          <div className="lg:col-span-2">
+            <BackdoorSelect
+              value={vehicleBrandFilter}
+              onChange={setVehicleBrandFilter}
+              options={vehicleBrandOptions}
+              size="sm"
+            />
+          </div>
+
+          <div className="lg:col-span-2">
             <BackdoorSelect
               value={brandFilter}
               onChange={setBrandFilter}
@@ -461,7 +499,7 @@ export function StockOrganizingTab({ onDataMutated }: StockOrganizingTabProps) {
             />
           </div>
 
-          <div className="md:col-span-2">
+          <div className="lg:col-span-2">
             <BackdoorSelect
               value={categoryFilter}
               onChange={setCategoryFilter}
@@ -471,7 +509,7 @@ export function StockOrganizingTab({ onDataMutated }: StockOrganizingTabProps) {
           </div>
 
           {/* Type Filter */}
-          <div className="md:col-span-2 flex items-center gap-1 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-1">
+          <div className="sm:col-span-2 lg:col-span-2 flex items-center gap-1 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-1">
             {(
               [
                 { id: "ALL", es: "Todo", en: "All" },

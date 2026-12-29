@@ -3,6 +3,12 @@ import { revalidatePath } from "next/cache";
 import { requireStealthSession } from "@/lib/stealthAuth";
 import { prisma } from "@/lib/prisma";
 import { recordAuditLog } from "@/lib/audit";
+import { parseComboItemLine } from "@/lib/comboItems";
+import {
+  detectProductVehicleBrands,
+  isUniversalFit,
+  sortVehicleBrands,
+} from "@/lib/products";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +47,7 @@ export async function GET() {
   if (!auth.authorized) return auth.response;
 
   try {
-    const [products, combos, inTransitStockRows] = await Promise.all([
+    const [products, combos, inTransitStockRows, dbVehicleBrands] = await Promise.all([
       prisma.product.findMany({
         where: { isArchived: false },
         include: { category: { select: { slug: true, nameEs: true, nameEn: true } } },
@@ -64,6 +70,9 @@ export async function GET() {
           status: true,
         },
       }),
+      prisma.brand.findMany({
+        select: { slug: true, name: true },
+      }),
     ]);
 
     const inTransitQtyByProdId = new Map<string, number>();
@@ -84,9 +93,30 @@ export async function GET() {
       }
     }
 
+    const prodVehicleBrandsBySku = new Map<string, string[]>();
+    const prodVehicleBrandsById = new Map<string, string[]>();
+
     const mappedProducts = products.map((p) => {
       const localQty = Math.max(0, Number(p.localStockQuantity) || 0);
       const isInLocalStock = localQty > 0 || p.stockStatus === "IN_STOCK_CR";
+      const compArr = safeJsonArray(p.compJson);
+      let myComp: any[] = [];
+      if (p.modelYearCompatibilityJson) {
+        try {
+          const parsed = JSON.parse(p.modelYearCompatibilityJson);
+          if (Array.isArray(parsed)) myComp = parsed;
+        } catch {}
+      }
+      const vBrands = detectProductVehicleBrands({
+        comp: compArr,
+        modelYearCompatibility: myComp,
+        p_title: p.nameEs,
+        nameEn: p.nameEn,
+        slug: p.slug,
+      }).map((s) => s.toLowerCase());
+      prodVehicleBrandsById.set(p.id.toLowerCase(), vBrands);
+      if (p.sku) prodVehicleBrandsBySku.set(p.sku.toLowerCase(), vBrands);
+
       return {
         type: "PRODUCT" as const,
         id: p.id,
@@ -96,6 +126,8 @@ export async function GET() {
         nameEn: p.nameEn || p.nameEs,
         brandName: resolveBrandName(p),
         category: resolveCategorySlug(p),
+        vehicleBrands: vBrands,
+        isUniversal: isUniversalFit(compArr),
         imageUrl: p.imageUrl || "/images/logo.png",
         priceCRC: p.priceCRC,
         originalPriceCRC: p.originalPriceCRC || 0,
@@ -107,13 +139,32 @@ export async function GET() {
         localStockQuantity: localQty,
         isInLocalStock,
         inTransitQuantity: inTransitQtyByProdId.get(p.id) || 0,
-        comp: safeJsonArray(p.compJson),
+        comp: compArr,
         items: [] as string[],
       };
     });
 
     const mappedCombos = combos.map((c) => {
       const localQty = Math.max(0, Number(c.localStockQuantity) || 0);
+      const compArr = safeJsonArray(c.compJson);
+      const itemsArr = safeJsonArray(c.itemsJson);
+      const vBrandSet = new Set<string>(
+        detectProductVehicleBrands({
+          comp: compArr,
+          p_title: c.titleEs,
+          nameEn: c.titleEn,
+          slug: c.slug,
+        }).map((s) => s.toLowerCase())
+      );
+      itemsArr.forEach((rawLine) => {
+        const parsed = parseComboItemLine(rawLine);
+        if (parsed.sku) {
+          (prodVehicleBrandsBySku.get(parsed.sku.toLowerCase()) || []).forEach((vb) =>
+            vBrandSet.add(vb)
+          );
+        }
+      });
+
       return {
         type: "COMBO" as const,
         id: c.id,
@@ -123,6 +174,8 @@ export async function GET() {
         nameEn: c.titleEn || c.titleEs,
         brandName: "ZxZ Mods",
         category: c.category || "combos",
+        vehicleBrands: Array.from(vBrandSet),
+        isUniversal: isUniversalFit(compArr),
         imageUrl: c.imageUrl || "/images/logo.png",
         priceCRC: c.priceCRC,
         originalPriceCRC: c.originalPriceCRC || 0,
@@ -134,8 +187,8 @@ export async function GET() {
         localStockQuantity: localQty,
         isInLocalStock: localQty > 0,
         inTransitQuantity: inTransitQtyByComboId.get(c.id) || 0,
-        comp: safeJsonArray(c.compJson),
-        items: safeJsonArray(c.itemsJson),
+        comp: compArr,
+        items: itemsArr,
       };
     });
 
@@ -152,12 +205,18 @@ export async function GET() {
       if (item.category) categoriesSet.add(item.category);
     });
 
+    const vehicleBrandsList = sortVehicleBrands(dbVehicleBrands).map((b) => ({
+      slug: b.slug.toLowerCase(),
+      name: b.name,
+    }));
+
     return NextResponse.json({
       success: true,
       products: mappedProducts,
       combos: mappedCombos,
       brands: Array.from(brandsSet).sort((a, b) => a.localeCompare(b)),
       categories: Array.from(categoriesSet).sort((a, b) => a.localeCompare(b)),
+      vehicleBrands: vehicleBrandsList,
       kpis: {
         productsInStockCount,
         combosInStockCount,

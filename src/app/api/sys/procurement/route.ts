@@ -9,6 +9,11 @@ import { parseComboItemLine } from "@/lib/comboItems";
 import { buildOrderItemKeys } from "@/lib/multiVehicle";
 import { parseOrderDocs } from "@/lib/splitPayment";
 import {
+  detectProductVehicleBrands,
+  isUniversalFit,
+  sortVehicleBrands,
+} from "@/lib/products";
+import {
   ProcurementItemDTO,
   ProcurementStatus,
   getProcurementStageRank,
@@ -342,7 +347,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const includeCompleted = searchParams.get("includeCompleted") === "true";
 
-    const [exchangeInfo, products, combos] = await Promise.all([
+    const [exchangeInfo, products, combos, dbVehicleBrands] = await Promise.all([
       getLiveExchangeRate(),
       prisma.product.findMany({
         where: { isArchived: false },
@@ -352,6 +357,9 @@ export async function GET(request: Request) {
       prisma.combo.findMany({
         where: { isArchived: false },
         orderBy: { titleEs: "asc" },
+      }),
+      prisma.brand.findMany({
+        select: { slug: true, name: true },
       }),
     ]);
 
@@ -372,10 +380,34 @@ export async function GET(request: Request) {
     const prodBySku = new Map<string, any>();
     const prodBySlug = new Map<string, any>();
 
+    const safeJsonArr = (raw?: string | null): any[] => {
+      if (!raw || !raw.trim()) return [];
+      try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    };
+
+    const prodVehicleBrandsMap = new Map<string, string[]>();
+
     const catalogProducts = products.map((p) => {
       prodById.set(norm(p.id), p);
       if (p.sku) prodBySku.set(norm(p.sku), p);
       if (p.slug) prodBySlug.set(norm(p.slug), p);
+
+      const compArr = safeJsonArr(p.compJson).map((x) => String(x));
+      const myComp = safeJsonArr(p.modelYearCompatibilityJson);
+      const isUniversal = isUniversalFit(compArr);
+      const detectedVBrands = detectProductVehicleBrands({
+        comp: compArr,
+        modelYearCompatibility: myComp,
+        p_title: p.nameEs,
+        nameEn: p.nameEn,
+        slug: p.slug,
+      }).map((s) => s.toLowerCase());
+      prodVehicleBrandsMap.set(p.id, detectedVBrands);
 
       const live = computeProductLivePricing(p, sellRate);
       const costPPriceUSD = Number(live.pPriceUSD.toFixed(2));
@@ -393,6 +425,8 @@ export async function GET(request: Request) {
         nameEn: p.nameEn || p.nameEs,
         brandName: resolveBrandName(p),
         category: resolveCategorySlug(p),
+        vehicleBrands: detectedVBrands,
+        isUniversal,
         imageUrl: p.imageUrl || "/images/logo.png",
         supplierUrl: p.supplierUrl || null,
         stockStatus: p.stockStatus,
@@ -469,6 +503,21 @@ export async function GET(request: Request) {
       }
 
       const brandSet = Array.from(new Set(components.map((x) => x.brandName)));
+      const comboCompArr = safeJsonArr(c.compJson).map((x) => String(x));
+      const comboVehicleBrandSet = new Set<string>(
+        detectProductVehicleBrands({
+          comp: comboCompArr,
+          p_title: c.titleEs,
+          nameEn: c.titleEn,
+          slug: c.slug,
+        }).map((s) => s.toLowerCase())
+      );
+      components.forEach((comp) => {
+        (prodVehicleBrandsMap.get(comp.productId) || []).forEach((vb) =>
+          comboVehicleBrandSet.add(vb)
+        );
+      });
+      const comboIsUniversal = isUniversalFit(comboCompArr);
 
       return {
         id: c.id,
@@ -481,6 +530,8 @@ export async function GET(request: Request) {
         localStockQuantity: Number(c.localStockQuantity) || 0,
         brands: brandSet,
         brandName: brandSet.length === 1 ? brandSet[0] : brandSet.length > 1 ? "Multi-Marca" : "ZxZ Mods",
+        vehicleBrands: Array.from(comboVehicleBrandSet),
+        isUniversal: comboIsUniversal,
         components,
         costPPriceUSD: Number(sumPUSD.toFixed(2)),
         costSPriceUSD: Number(sumSUSD.toFixed(2)),
@@ -501,6 +552,11 @@ export async function GET(request: Request) {
       if (p.brandName) brandSet.add(p.brandName);
     });
 
+    const vehicleBrandsList = sortVehicleBrands(dbVehicleBrands).map((b) => ({
+      slug: b.slug.toLowerCase(),
+      name: b.name,
+    }));
+
     return NextResponse.json({
       success: true,
       sellRate,
@@ -508,6 +564,7 @@ export async function GET(request: Request) {
       catalogProducts,
       catalogCombos,
       brands: Array.from(brandSet).sort((a, b) => a.localeCompare(b)),
+      vehicleBrands: vehicleBrandsList,
     });
   } catch (error) {
     console.error("[SYS_PROCUREMENT_GET_ERROR]:", error);
