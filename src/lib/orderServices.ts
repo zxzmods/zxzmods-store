@@ -6,10 +6,16 @@ export interface OrderLike {
   id?: string;
   orderNumber?: string;
   itemsJson?: string | null;
+  items?: any[] | null;
   installationCostCRC?: number | null;
   laborSubtotalCRC?: number | null;
   partsSubtotalCRC?: number | null;
   totalCRC?: number | null;
+  installationSummary?: {
+    installationPriceCRC?: number;
+    extraPayableInstallationCRC?: number;
+    includedInstallationValueCRC?: number;
+  } | null;
 }
 
 /**
@@ -26,40 +32,61 @@ export function getOrderPendingInstallationCost(order: OrderLike): number {
 
   let directInstallCost = 0;
   if (order.installationCostCRC && order.installationCostCRC > 0) {
-    directInstallCost = order.installationCostCRC;
+    directInstallCost = Math.round(Number(order.installationCostCRC));
   } else if (order.laborSubtotalCRC && order.laborSubtotalCRC > 0) {
-    directInstallCost = order.laborSubtotalCRC;
+    directInstallCost = Math.round(Number(order.laborSubtotalCRC));
   }
 
+  const summaryPayable =
+    typeof order.installationSummary?.extraPayableInstallationCRC === "number" &&
+    order.installationSummary.extraPayableInstallationCRC > 0
+      ? Math.round(order.installationSummary.extraPayableInstallationCRC)
+      : 0;
+
   let itemsInstallSum = 0;
-  if (order.itemsJson) {
+  let parsedItems: any[] = [];
+  if (Array.isArray(order.items) && order.items.length > 0) {
+    parsedItems = order.items;
+  } else if (order.itemsJson) {
     try {
-      const items = JSON.parse(order.itemsJson);
-      if (Array.isArray(items) && items.length > 0) {
-        let sum = 0;
-        items.forEach((item: any) => {
-          const isFree = Boolean(
-            item.freeInstallation === true ||
-            (item.withInstallation && item.installationPriceCRC === 0)
-          );
-          if (isFree) return;
-
-          const price = Number(item.installationPriceCRC) || 0;
-          const qty = Number(item.quantity) || 1;
-
-          if (price > 0) {
-            sum += price * qty;
-          }
-        });
-
-        itemsInstallSum = sum;
-      }
+      const parsed =
+        typeof order.itemsJson === "string"
+          ? JSON.parse(order.itemsJson)
+          : order.itemsJson;
+      if (Array.isArray(parsed)) parsedItems = parsed;
     } catch (e) {
       console.error("Error parsing itemsJson in getOrderPendingInstallationCost:", e);
     }
   }
 
-  return Math.max(directInstallCost, itemsInstallSum);
+  if (parsedItems.length > 0) {
+    let sum = 0;
+    parsedItems.forEach((item: any) => {
+      if (item?.installationAvailable === false) return;
+      const isCombo =
+        String(item?.type || "").toUpperCase() === "COMBO" ||
+        String(item?.sku || "").toLowerCase().startsWith("combo-");
+      const isFree = Boolean(
+        isCombo ||
+        item?.freeInstallation === true ||
+        item?.isFreeInstall === true ||
+        item?.isInstallationIncluded === true ||
+        (item?.withInstallation && item?.installationPriceCRC === 0)
+      );
+      if (isFree) return;
+
+      const price = Number(item?.installationPriceCRC) || 0;
+      const qty = Math.max(1, Number(item?.quantity) || 1);
+
+      if (price > 0) {
+        sum += Math.round(price) * qty;
+      }
+    });
+
+    itemsInstallSum = sum;
+  }
+
+  return Math.max(directInstallCost, summaryPayable, itemsInstallSum);
 }
 
 /**

@@ -40,6 +40,7 @@ import {
   isOrderRegisteredWithHacienda,
   computeOrderInstallationSummary,
 } from "@/lib/orderFinancials";
+import { getOrderPendingInstallationCost } from "@/lib/orderServices";
 import {
   Search,
   RefreshCw,
@@ -1233,6 +1234,38 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     return result;
   }, [orders, dateFilter, fromDate, toDate]);
 
+  // Resolves the exact installation / labor amount to collect from catalog items, itemsJson, or order overrides
+  const resolveOrderInstallAmount = useCallback(
+    (order: OrderData | null | undefined) => {
+      if (!order) {
+        return {
+          payableCRC: 0,
+          totalCatalogInstallCRC: 0,
+          includedInProductPriceCRC: 0,
+          estimatedMinutes: 0,
+        };
+      }
+      const summary = computeOrderInstallationSummary(order, catalogProducts, catalogCombos);
+      const directOrderFee = Math.max(
+        Number(order.installationCostCRC) || 0,
+        Number(order.laborSubtotalCRC) || 0
+      );
+      const itemsPendingFee = getOrderPendingInstallationCost(order as any);
+      const payableCRC = Math.max(
+        summary.extraPayableInstallationCRC,
+        itemsPendingFee,
+        directOrderFee
+      );
+      return {
+        payableCRC: Math.max(0, Math.round(payableCRC)),
+        totalCatalogInstallCRC: Math.max(summary.installationPriceCRC, Math.round(payableCRC)),
+        includedInProductPriceCRC: summary.includedInstallationValueCRC,
+        estimatedMinutes: summary.estimatedMinutes,
+      };
+    },
+    [catalogProducts, catalogCombos]
+  );
+
   const handleOpenConfirm = (order: OrderData, targetStatus: string) => {
     const currentUpper = (order.status || "").toUpperCase();
     const targetUpper = (targetStatus || "").toUpperCase();
@@ -1242,8 +1275,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
       "READY_TO_PICK_UP",
       "COMPLETED",
     ];
-    const hasInstallation =
-      (order.laborSubtotalCRC || 0) > 0 || (order.installationCostCRC || 0) > 0;
+    const resolvedInstall = resolveOrderInstallAmount(order);
+    const hasInstallation = resolvedInstall.payableCRC > 0;
 
     // RULE 1: Can't advance without order payment in 'confirmacion de pago' state
     if (
@@ -1421,8 +1454,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
       "READY_TO_PICK_UP",
       "COMPLETED",
     ];
-    const hasInstallation =
-      (managingOrder.laborSubtotalCRC || 0) > 0 || (managingOrder.installationCostCRC || 0) > 0;
+    const resolvedManageInstall = resolveOrderInstallAmount(managingOrder);
+    const hasInstallation = resolvedManageInstall.payableCRC > 0;
 
     const managingLp = extractLastPayment(managingOrder);
     const isManagingLastPayment = manageForm.paymentPlan === "LAST_PAYMENT" || Boolean(managingLp);
@@ -1511,7 +1544,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
 
     const skipInstallPayment = shouldSkipInstallationPayment(
       managingOrder,
-      managingOrder.installationCostCRC,
+      resolvedManageInstall.payableCRC,
       managingOrder.laborSubtotalCRC
     );
     const requiresInstall = isServiceRequiringInstallation(manageForm.serviceType || managingOrder.serviceType);
@@ -2061,8 +2094,8 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
       "READY_TO_PICK_UP",
       "COMPLETED",
     ];
-    const hasInstallation =
-      (managingOrder.laborSubtotalCRC || 0) > 0 || (managingOrder.installationCostCRC || 0) > 0;
+    const resolvedManageInstall = resolveOrderInstallAmount(managingOrder);
+    const hasInstallation = resolvedManageInstall.payableCRC > 0;
 
     const managingLp = extractLastPayment(managingOrder);
     const isManagingLastPayment = manageForm.paymentPlan === "LAST_PAYMENT" || Boolean(managingLp);
@@ -2151,7 +2184,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
 
     const skipInstallPayment = shouldSkipInstallationPayment(
       managingOrder,
-      managingOrder.installationCostCRC,
+      resolvedManageInstall.payableCRC,
       managingOrder.laborSubtotalCRC
     );
     const requiresInstall = isServiceRequiringInstallation(manageForm.serviceType || managingOrder.serviceType);
@@ -2559,7 +2592,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
           ? t.orderPickupClientNotice
           : t.orderStaffManagedNotice;
       targetAmountLabel = lang === "es" ? "Monto a Confirmar (Instalación / Mano de Obra):" : "Amount to Confirm (Installation / Labor):";
-      targetAmountCRC = (Number(order.installationCostCRC) || 0) + (Number(order.laborSubtotalCRC) || 0);
+      targetAmountCRC = resolveOrderInstallAmount(order).payableCRC;
     }
 
     if (!imageUrl) return;
@@ -3433,7 +3466,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                       <LastPaymentControlCard
                         order={editingQuoteOrder}
                         partsNetCRC={currentTotal}
-                        installationCostCRC={(editingQuoteOrder.installationCostCRC || 0) + (editingQuoteOrder.laborSubtotalCRC || 0)}
+                        installationCostCRC={resolveOrderInstallAmount(editingQuoteOrder).payableCRC}
                         serviceCostCRC={(editingQuoteOrder.shippingCostCRC || 0) + (editingQuoteOrder.pickupCostCRC || 0)}
                         initialMode={quoteLastPaymentMode}
                         onInitialModeChange={setQuoteLastPaymentMode}
@@ -5503,7 +5536,7 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                     <LastPaymentControlCard
                       order={managingOrder}
                       partsNetCRC={Math.max(0, (managingOrder.partsSubtotalCRC || managingOrder.totalCRC) - (managingOrder.discountCRC || 0))}
-                      installationCostCRC={(managingOrder.installationCostCRC || 0) + (managingOrder.laborSubtotalCRC || 0)}
+                      installationCostCRC={resolveOrderInstallAmount(managingOrder).payableCRC}
                       serviceCostCRC={(managingOrder.shippingCostCRC || 0) + (managingOrder.pickupCostCRC || 0)}
                       initialMode={manageForm.lastPaymentInitialMode}
                       onInitialModeChange={(mode) =>
@@ -6412,17 +6445,15 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
 
               {/* Highlighted Installation Amount to Verify */}
               {(() => {
-                const installToCollect = Math.max(
-                  (Number(managingOrder.installationCostCRC) || 0) + (Number(managingOrder.laborSubtotalCRC) || 0),
-                  0
-                );
+                const resolvedInstall = resolveOrderInstallAmount(managingOrder);
+                const installToCollect = resolvedInstall.payableCRC;
                 return (
-                  <div className="p-3.5 bg-purple-50/90 border border-purple-200 rounded-2xl flex items-center justify-between shadow-2xs">
-                    <div className="flex items-center gap-2.5">
+                  <div className="p-3.5 bg-purple-50/90 border border-purple-200 rounded-2xl flex items-center justify-between gap-3 shadow-2xs">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <div className="w-8 h-8 rounded-xl bg-purple-700 text-white flex items-center justify-center font-bold text-xs shadow-xs shrink-0">
                         ₡
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <div className="text-[10px] font-extrabold uppercase tracking-wider text-purple-900">
                           {lang === "es" ? "Monto a Confirmar por Instalación" : "Installation Amount to Confirm"}
                         </div>
@@ -6431,14 +6462,31 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                             ? "Mano de obra técnica y montaje en taller"
                             : "Technical labor and workshop installation"}
                         </div>
+                        {resolvedInstall.includedInProductPriceCRC > 0 && (
+                          <div className="text-[10px] text-purple-600 font-semibold mt-0.5">
+                            {installToCollect === 0
+                              ? lang === "es"
+                                ? `Instalación ya incluida en el precio de producto/combo (${formatCRC(resolvedInstall.includedInProductPriceCRC)})`
+                                : `Installation already included in product/combo price (${formatCRC(resolvedInstall.includedInProductPriceCRC)})`
+                              : lang === "es"
+                              ? `+ ${formatCRC(resolvedInstall.includedInProductPriceCRC)} ya incluidos en producto/combo`
+                              : `+ ${formatCRC(resolvedInstall.includedInProductPriceCRC)} already included in product/combo`}
+                          </div>
+                        )}
                       </div>
                     </div>
                     <div className="text-right shrink-0">
-                      <div className="text-base sm:text-lg font-black text-purple-950 font-mono">
-                        ₡{installToCollect.toLocaleString()}
+                      <div className="text-base sm:text-lg font-black text-purple-950 font-mono tabular-nums">
+                        {formatCRC(installToCollect)}
                       </div>
                       <div className="text-[10px] text-purple-700 font-semibold">
-                        {lang === "es" ? "Verificar contra comprobante" : "Check against receipt"}
+                        {installToCollect === 0 && resolvedInstall.includedInProductPriceCRC > 0
+                          ? lang === "es"
+                            ? "Cubierto en orden"
+                            : "Covered in order"
+                          : lang === "es"
+                          ? "Verificar contra comprobante"
+                          : "Check against receipt"}
                       </div>
                     </div>
                   </div>

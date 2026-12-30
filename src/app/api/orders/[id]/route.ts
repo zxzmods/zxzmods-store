@@ -327,17 +327,19 @@ export async function GET(
       if (resolvedInstallationCost === 0) {
         let sum = 0;
         for (const it of items) {
-          const key = it.id || it.sku || it.slug;
+          const rawIdKey = typeof it?.id === "string" ? it.id.split("__")[0] : it?.id;
+          const candidateKeys = [rawIdKey, it.id, it.sku, it.slug].filter(Boolean);
           const qty = Math.max(1, Number(it.quantity) || 1);
           const isFree = Boolean(
             it.freeInstallation ||
             it.isFreeInstall ||
             it.isInstallationIncluded ||
-            freeInstallMap.get(key)
+            candidateKeys.some((k) => freeInstallMap.get(k))
           );
           if (isFree) continue;
-          const installPrice = priceMap.has(key)
-            ? (priceMap.get(key) || 0)
+          const matchedKey = candidateKeys.find((k) => priceMap.has(k));
+          const installPrice = matchedKey
+            ? (priceMap.get(matchedKey) || 0)
             : Math.max(0, Number(it.installationPriceCRC) || 0);
           sum += installPrice * qty;
         }
@@ -417,6 +419,9 @@ export async function GET(
       matchedDbProducts,
       matchedDbCombos
     );
+    if (resolvedInstallationCost === 0 && installationSummary.extraPayableInstallationCRC > 0) {
+      resolvedInstallationCost = installationSummary.extraPayableInstallationCRC;
+    }
 
     // PRIVACY / SECURITY: Purchase proof is internal to staff only (un*)
     let finalServiceDocumentsJson = order.serviceDocumentsJson;
