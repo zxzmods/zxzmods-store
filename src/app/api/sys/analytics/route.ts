@@ -15,6 +15,10 @@ import {
   resolveOrderDiscountCRC,
 } from "@/lib/orderFinancials";
 import {
+  resolveEffectiveStaffOrderTotalCRC,
+  resolveTrancheHaciendaConfig,
+} from "@/lib/staffOrderControls";
+import {
   resolvePrimaryPaymentDate,
   resolveRemaining30PaymentDate,
   resolveLastPaymentFinalDate,
@@ -411,10 +415,13 @@ export async function GET() {
       }
 
       const discountCRC = resolveOrderDiscountCRC(order);
-      const orderGrossPartsCRC = Math.max(
+      const baseGrossPartsCRC = Math.max(
         0,
         (Number(order.partsSubtotalCRC) || Number(order.totalCRC) || 0) - discountCRC
       );
+      const staffTotalRes = resolveEffectiveStaffOrderTotalCRC(order, baseGrossPartsCRC);
+      const orderGrossPartsCRC = staffTotalRes.effectiveTotalCRC;
+      const payoutDeltaCRC = staffTotalRes.hasOverride ? staffTotalRes.adjustmentDeltaCRC : 0;
 
       // Prefer registered real product & net shipping costs from OrderRealCostEntry when available
       const orderRealEntries = realCostByOrderMap.get(order.id) || [];
@@ -443,7 +450,7 @@ export async function GET() {
 
       const netOrderProfitCRC = usedExplicitCostOverride
         ? orderItemsProfitCRC
-        : Math.max(0, orderItemsProfitCRC - discountCRC);
+        : Math.max(0, orderItemsProfitCRC - discountCRC + Math.round(payoutDeltaCRC / 1.13));
 
       // Service / Transport gross income for this order
       const matchedSched =
@@ -575,14 +582,21 @@ export async function GET() {
         }
       }
 
-      const isHacienda = isOrderRegisteredWithHacienda(order);
-      if (!isHacienda) {
-        // Non-Hacienda order: all 13% IVA on confirmed slices converts directly into profit (0 tax payable)
+      const trancheHacienda = resolveTrancheHaciendaConfig(order, {
+        splitData: splitPayment,
+        lastPaymentData: lastPayment,
+        grossTotalCRC: orderGrossPartsCRC,
+      });
+      if (!trancheHacienda.primaryHacienda) {
+        // Non-Hacienda primary tranche: 13% IVA converts directly into profit (0 tax payable)
         const savedIva1 = slice1GrossPartsCRC > 0 ? Math.round(slice1GrossPartsCRC - slice1GrossPartsCRC / 1.13) : 0;
-        const savedIva2 = slice2GrossPartsCRC > 0 ? Math.round(slice2GrossPartsCRC - slice2GrossPartsCRC / 1.13) : 0;
         slice1ProfitCRC += savedIva1;
-        slice2ProfitCRC += savedIva2;
         slice1TaxCRC = 0;
+      }
+      if (!trancheHacienda.secondaryHacienda) {
+        // Non-Hacienda secondary tranche (e.g. 30% or Last Payment Final): 13% IVA converts directly into profit
+        const savedIva2 = slice2GrossPartsCRC > 0 ? Math.round(slice2GrossPartsCRC - slice2GrossPartsCRC / 1.13) : 0;
+        slice2ProfitCRC += savedIva2;
         slice2TaxCRC = 0;
       }
 

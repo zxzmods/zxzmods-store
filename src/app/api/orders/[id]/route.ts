@@ -8,6 +8,7 @@ import {
   computeOrderInstallationSummary,
   resolveOrderDiscountCRC,
 } from "@/lib/orderFinancials";
+import { stripStaffFinanceUnFromDoc } from "@/lib/staffOrderControls";
 import { hydrateItemsWithLocalization } from "@/lib/orderItemLocalization.server";
 import { syncUnpaidQuotationPricesForOrders } from "@/lib/syncQuotationPrices.server";
 
@@ -438,6 +439,7 @@ export async function GET(
           delete parsedDoc.purchaseProofsUpdatedAt;
           delete parsedDoc.purchaseProofsUpdatedBy;
           delete parsedDoc.multiVehicle;
+          stripStaffFinanceUnFromDoc(parsedDoc);
           finalServiceDocumentsJson = JSON.stringify(parsedDoc);
         }
       } catch {}

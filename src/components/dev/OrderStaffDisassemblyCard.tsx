@@ -5,6 +5,7 @@ import { useLanguage } from "@/context/LanguageContext";
 import { formatCRC, formatUSD, convertCRCToUSD } from "@/lib/i18n";
 import { getLocalizedItemName } from "@/lib/itemLocalization";
 import { computeOrderFullDisassembly } from "@/lib/orderFinancials";
+import { TrancheHaciendaFlags } from "@/lib/staffOrderControls";
 import {
   Calculator,
   Package,
@@ -20,6 +21,9 @@ import {
   ChevronDown,
   ChevronUp,
   Tag,
+  Banknote,
+  RotateCcw,
+  Check,
 } from "lucide-react";
 
 interface OrderStaffDisassemblyCardProps {
@@ -109,10 +113,21 @@ export function OrderStaffDisassemblyCard({
 
   const [savingHacienda, setSavingHacienda] = useState(false);
   const [optimisticHacienda, setOptimisticHacienda] = useState<boolean | undefined>(undefined);
+  const [optimisticTranches, setOptimisticTranches] = useState<TrancheHaciendaFlags | undefined>(
+    undefined
+  );
 
   const [savingInstallMode, setSavingInstallMode] = useState(false);
   const [optimisticInstallFullProfit, setOptimisticInstallFullProfit] = useState<
     boolean | undefined
+  >(undefined);
+
+  // Staff-only (*un) Final Payout Override (e.g., client pays ₡325,000 cash instead of ₡325,470)
+  const [payoutInput, setPayoutInput] = useState<string>("");
+  const [payoutNoteInput, setPayoutNoteInput] = useState<string>("");
+  const [savingPayout, setSavingPayout] = useState(false);
+  const [optimisticPayoutOverride, setOptimisticPayoutOverride] = useState<
+    number | null | undefined
   >(undefined);
 
   const [showItemBreakdown, setShowItemBreakdown] = useState(false);
@@ -125,6 +140,8 @@ export function OrderStaffDisassemblyCard({
         totalCRC: liveTotalCRC,
         customPartsCostCRC: liveCustomPartsCostCRC,
         haciendaRegistered: optimisticHacienda,
+        trancheHacienda: optimisticTranches,
+        finalPayoutOverrideCRC: optimisticPayoutOverride,
         installationFullProfit: optimisticInstallFullProfit,
       }),
     [
@@ -136,9 +153,116 @@ export function OrderStaffDisassemblyCard({
       liveTotalCRC,
       liveCustomPartsCostCRC,
       optimisticHacienda,
+      optimisticTranches,
+      optimisticPayoutOverride,
       optimisticInstallFullProfit,
     ]
   );
+
+  // Keep payout inputs synced when order changes
+  useEffect(() => {
+    setPayoutInput(
+      d.hasFinalPayoutOverride && d.finalPayoutOverrideCRC !== null
+        ? String(d.finalPayoutOverrideCRC)
+        : ""
+    );
+    setPayoutNoteInput(d.finalPayoutNote || "");
+  }, [order?.id, d.hasFinalPayoutOverride, d.finalPayoutOverrideCRC, d.finalPayoutNote]);
+
+  const handleToggleTrancheHacienda = async (
+    key: "initial70" | "remaining30" | "lpInitial" | "lpFinal",
+    nextVal: boolean
+  ) => {
+    const nextFlags: TrancheHaciendaFlags = {
+      initial70: d.trancheHacienda.initial70,
+      remaining30: d.trancheHacienda.remaining30,
+      lpInitial: d.trancheHacienda.lpInitial,
+      lpFinal: d.trancheHacienda.lpFinal,
+      [key]: nextVal,
+    };
+    setOptimisticTranches(nextFlags);
+    setSavingHacienda(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/sys/orders/${order.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ trancheHacienda: nextFlags }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setOptimisticTranches(undefined);
+        throw new Error(data?.error || "Error al actualizar Factura Electrónica por porcentaje");
+      }
+      setOptimisticTranches(undefined);
+      if (data.order && onOrderUpdated) {
+        onOrderUpdated(data.order);
+      }
+      setFeedback(
+        isEs
+          ? "Configuración de Factura Electrónica por tramo actualizada (*un)."
+          : "Per-tranche Electronic Invoice setting updated (*un)."
+      );
+    } catch (err: any) {
+      setFeedback(err?.message || "Error");
+    } finally {
+      setSavingHacienda(false);
+    }
+  };
+
+  const handleSavePayoutOverride = async (clearOverride = false) => {
+    if (!order?.id) return;
+    let nextAmt: number | null = null;
+    if (!clearOverride) {
+      const cleaned = payoutInput.replace(/[^\d.]/g, "");
+      const parsed = Math.round(Number(cleaned));
+      if (!cleaned || !Number.isFinite(parsed) || parsed < 0) {
+        setFeedback(
+          isEs
+            ? "Ingresa un monto final válido en colones (ej. 325000)."
+            : "Enter a valid final payout amount in colones (e.g. 325000)."
+        );
+        return;
+      }
+      nextAmt = parsed;
+    }
+
+    setOptimisticPayoutOverride(nextAmt);
+    setSavingPayout(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/sys/orders/${order.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          finalPayoutOverrideCRC: nextAmt,
+          finalPayoutNote: clearOverride ? null : payoutNoteInput.trim() || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setOptimisticPayoutOverride(undefined);
+        throw new Error(data?.error || "Error al actualizar monto final pagado");
+      }
+      setOptimisticPayoutOverride(undefined);
+      if (data.order && onOrderUpdated) {
+        onOrderUpdated(data.order);
+      }
+      setFeedback(
+        clearOverride
+          ? isEs
+            ? "Monto final restablecido al total original de la orden."
+            : "Final payout reset to original order total."
+          : isEs
+          ? `Monto final real (*un) actualizado a ${formatCRC(nextAmt || 0)}. Ganancias y reportes sincronizados.`
+          : `Staff final payout (*un) updated to ${formatCRC(nextAmt || 0)}. Profit & reports synced.`
+      );
+    } catch (err: any) {
+      setFeedback(err?.message || "Error");
+    } finally {
+      setSavingPayout(false);
+    }
+  };
 
   const handleToggleHacienda = async () => {
     const nextVal = !d.haciendaRegistered;
@@ -279,14 +403,26 @@ export function OrderStaffDisassemblyCard({
           },
         ]
       : []),
-    ...(!d.haciendaRegistered && d.taxSavedProfitCRC > 0
+    ...(d.taxSavedProfitCRC > 0
       ? [
           {
             id: "tax_saved",
-            label: isEs ? "IVA 13% Ahorrado (Sin Hacienda)" : "Saved 13% VAT (Non-Hacienda)",
-            sublabel: isEs
-              ? "Impuesto incluido que pasa directo a ganancia"
-              : "Included VAT retained as direct profit",
+            label:
+              d.haciendaMode === "PARTIAL"
+                ? isEs
+                  ? "IVA 13% Ahorrado (Tramo sin Factura)"
+                  : "Saved 13% VAT (Non-Invoiced Tranche)"
+                : isEs
+                ? "IVA 13% Ahorrado (Sin Hacienda)"
+                : "Saved 13% VAT (Non-Hacienda)",
+            sublabel:
+              d.haciendaMode === "PARTIAL"
+                ? isEs
+                  ? "IVA de la porción sin factura electrónica que pasa a ganancia"
+                  : "VAT from the non-invoiced tranche retained as profit"
+                : isEs
+                ? "Impuesto incluido que pasa directo a ganancia"
+                : "Included VAT retained as direct profit",
             amountCRC: d.taxSavedProfitCRC,
             dotClass: "bg-[#059669]",
             badgeClass: "bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]",
@@ -366,57 +502,236 @@ export function OrderStaffDisassemblyCard({
 
       {/* Control Switches Grid (Hacienda + Installation 100% Profit) */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-        {/* Switch 1: Register with Hacienda */}
+        {/* Switch 1: Register with Hacienda (supports per-tranche Factura Electrónica on 70/30 & Last Payment) */}
         <div
-          className={`p-3 rounded-2xl border transition-all ${
-            d.haciendaRegistered
+          className={`p-3 rounded-2xl border transition-all space-y-2.5 ${
+            d.haciendaMode === "FULL"
               ? "bg-[#EFF6FF]/70 border-[#BFDBFE]"
+              : d.haciendaMode === "PARTIAL"
+              ? "bg-[#FFFBEB]/80 border-[#FDE68A]"
               : "bg-[#ECFDF5]/70 border-[#A7F3D0]"
           }`}
         >
-          <div className="flex items-center justify-between gap-2.5">
-            <div className="flex items-start gap-2 min-w-0">
-              <Landmark
-                className={`w-4 h-4 shrink-0 mt-0.5 ${
-                  d.haciendaRegistered ? "text-[#1E40AF]" : "text-[#065F46]"
-                }`}
-              />
-              <div className="min-w-0">
-                <span className="text-xs font-bold text-[#0F172A] block">
-                  {isEs ? "Registrar en Hacienda" : "Register with Hacienda"}
-                </span>
-                <span className="text-[10px] text-[#475569] block leading-snug mt-0.5">
-                  {d.haciendaRegistered
-                    ? isEs
-                      ? "Declarada: aplica IVA 13% y Renta 30%."
-                      : "Declared: applies 13% VAT & 30% Renta."
-                    : isEs
-                    ? "No declarada: IVA pasa 100% a ganancia y ₡0 Renta."
-                    : "Not declared: VAT becomes full profit & ₡0 Renta."}
-                </span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              disabled={savingHacienda}
-              onClick={handleToggleHacienda}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none disabled:opacity-50 ${
-                d.haciendaRegistered ? "bg-[#1E40AF]" : "bg-slate-300"
-              }`}
-              title={isEs ? "Alternar registro en Hacienda" : "Toggle Hacienda registration"}
-            >
-              {savingHacienda ? (
-                <Loader2 className="w-3.5 h-3.5 text-white animate-spin mx-auto" />
-              ) : (
-                <span
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                    d.haciendaRegistered ? "translate-x-5" : "translate-x-0"
+          {d.trancheHacienda.planType === "FULL_100" ? (
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="flex items-start gap-2 min-w-0">
+                <Landmark
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    d.haciendaRegistered ? "text-[#1E40AF]" : "text-[#065F46]"
                   }`}
                 />
-              )}
-            </button>
-          </div>
+                <div className="min-w-0">
+                  <span className="text-xs font-bold text-[#0F172A] block">
+                    {isEs ? "Registrar en Hacienda" : "Register with Hacienda"}
+                  </span>
+                  <span className="text-[10px] text-[#475569] block leading-snug mt-0.5">
+                    {d.haciendaRegistered
+                      ? isEs
+                        ? "Declarada: aplica IVA 13% y Renta 30%."
+                        : "Declared: applies 13% VAT & 30% Renta."
+                      : isEs
+                      ? "No declarada: IVA pasa 100% a ganancia y ₡0 Renta."
+                      : "Not declared: VAT becomes full profit & ₡0 Renta."}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={savingHacienda}
+                onClick={handleToggleHacienda}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none disabled:opacity-50 ${
+                  d.haciendaRegistered ? "bg-[#1E40AF]" : "bg-slate-300"
+                }`}
+                title={isEs ? "Alternar registro en Hacienda" : "Toggle Hacienda registration"}
+              >
+                {savingHacienda ? (
+                  <Loader2 className="w-3.5 h-3.5 text-white animate-spin mx-auto" />
+                ) : (
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                      d.haciendaRegistered ? "translate-x-5" : "translate-x-0"
+                    }`}
+                  />
+                )}
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Landmark className="w-4 h-4 text-[#1E40AF] shrink-0" />
+                  <span className="text-xs font-bold text-[#0F172A] truncate">
+                    {isEs ? "Factura Electrónica por Tramo" : "Per-Tranche Electronic Invoice"}
+                  </span>
+                  <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-[#0F172A] text-white">
+                    *un
+                  </span>
+                </div>
+                <span
+                  className={`text-[9.5px] font-mono font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+                    d.haciendaMode === "FULL"
+                      ? "bg-[#EFF6FF] text-[#1E40AF] border-[#BFDBFE]"
+                      : d.haciendaMode === "PARTIAL"
+                      ? "bg-white text-[#92400E] border-[#FDE68A]"
+                      : "bg-white text-[#065F46] border-[#A7F3D0]"
+                  }`}
+                >
+                  {d.haciendaMode === "FULL"
+                    ? isEs
+                      ? "100% Facturado"
+                      : "100% Invoiced"
+                    : d.haciendaMode === "PARTIAL"
+                    ? isEs
+                      ? "Parcial"
+                      : "Partial"
+                    : isEs
+                    ? "Sin Factura"
+                    : "Non-Invoiced"}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                {d.trancheHacienda.planType === "SPLIT_70_30" ? (
+                  <>
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-[#E2E8F0]">
+                      <div className="min-w-0">
+                        <span className="text-[11px] font-bold text-[#0F172A] block">
+                          {isEs ? "70% Inicial — Factura Electrónica" : "Initial 70% — Electronic Invoice"}
+                        </span>
+                        <span className="text-[10px] text-[#64748B]">
+                          {d.trancheHacienda.initial70
+                            ? isEs
+                              ? "Con factura (aplica IVA 13%)"
+                              : "Invoiced (13% VAT applies)"
+                            : isEs
+                            ? "Sin factura (IVA del 70% → ganancia)"
+                            : "No invoice (70% VAT → profit)"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingHacienda}
+                        onClick={() =>
+                          handleToggleTrancheHacienda("initial70", !d.trancheHacienda.initial70)
+                        }
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${
+                          d.trancheHacienda.initial70 ? "bg-[#1E40AF]" : "bg-slate-300"
+                        }`}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                            d.trancheHacienda.initial70 ? "translate-x-4" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-[#E2E8F0]">
+                      <div className="min-w-0">
+                        <span className="text-[11px] font-bold text-[#0F172A] block">
+                          {isEs ? "30% Restante — Factura Electrónica" : "Remaining 30% — Electronic Invoice"}
+                        </span>
+                        <span className="text-[10px] text-[#64748B]">
+                          {d.trancheHacienda.remaining30
+                            ? isEs
+                              ? "Con factura (aplica IVA 13%)"
+                              : "Invoiced (13% VAT applies)"
+                            : isEs
+                            ? "Sin factura (IVA del 30% → ganancia)"
+                            : "No invoice (30% VAT → profit)"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingHacienda}
+                        onClick={() =>
+                          handleToggleTrancheHacienda("remaining30", !d.trancheHacienda.remaining30)
+                        }
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${
+                          d.trancheHacienda.remaining30 ? "bg-[#1E40AF]" : "bg-slate-300"
+                        }`}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                            d.trancheHacienda.remaining30 ? "translate-x-4" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-[#E2E8F0]">
+                      <div className="min-w-0">
+                        <span className="text-[11px] font-bold text-[#0F172A] block">
+                          {isEs ? "Pago Inicial — Factura Electrónica" : "Initial Payment — Electronic Invoice"}
+                        </span>
+                        <span className="text-[10px] text-[#64748B]">
+                          {d.trancheHacienda.lpInitial
+                            ? isEs
+                              ? "Con factura (aplica IVA 13%)"
+                              : "Invoiced (13% VAT applies)"
+                            : isEs
+                            ? "Sin factura (IVA inicial → ganancia)"
+                            : "No invoice (initial VAT → profit)"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingHacienda}
+                        onClick={() =>
+                          handleToggleTrancheHacienda("lpInitial", !d.trancheHacienda.lpInitial)
+                        }
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${
+                          d.trancheHacienda.lpInitial ? "bg-[#1E40AF]" : "bg-slate-300"
+                        }`}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                            d.trancheHacienda.lpInitial ? "translate-x-4" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-[#E2E8F0]">
+                      <div className="min-w-0">
+                        <span className="text-[11px] font-bold text-[#0F172A] block">
+                          {isEs ? "Pago Final — Factura Electrónica" : "Final Payment — Electronic Invoice"}
+                        </span>
+                        <span className="text-[10px] text-[#64748B]">
+                          {d.trancheHacienda.lpFinal
+                            ? isEs
+                              ? "Con factura (aplica IVA 13%)"
+                              : "Invoiced (13% VAT applies)"
+                            : isEs
+                            ? "Sin factura (IVA final → ganancia)"
+                            : "No invoice (final VAT → profit)"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingHacienda}
+                        onClick={() =>
+                          handleToggleTrancheHacienda("lpFinal", !d.trancheHacienda.lpFinal)
+                        }
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${
+                          d.trancheHacienda.lpFinal ? "bg-[#1E40AF]" : "bg-slate-300"
+                        }`}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                            d.trancheHacienda.lpFinal ? "translate-x-4" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Switch 2: Installation = 100% Profit (Default ON) */}
@@ -473,6 +788,103 @@ export function OrderStaffDisassemblyCard({
                 />
               )}
             </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Staff-Only (*un) Final Payout Amount Adjustment (e.g. cash rounding ₡325,470 -> ₡325,000) */}
+      <div
+        className={`p-3 rounded-2xl border space-y-2.5 ${
+          d.hasFinalPayoutOverride
+            ? "bg-[#EFF6FF]/60 border-[#BFDBFE]"
+            : "bg-[#F8FAFC] border-[#E2E8F0]"
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Banknote className="w-4 h-4 text-[#0F172A] shrink-0" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-xs font-bold text-[#0F172A]">
+                  {isEs
+                    ? "Monto Final Real Pagado (Ajuste Staff)"
+                    : "Final Actual Payout Amount (Staff Adjustment)"}
+                </span>
+                <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-[#0F172A] text-white">
+                  *un
+                </span>
+              </div>
+              <span className="text-[10px] text-[#64748B] block">
+                {isEs
+                  ? `Ej. pago en efectivo redondeado (Original: ${formatCRC(d.originalClientTotalCRC)}). Actualiza ganancias, totales y reportes sin alterar el recibo del cliente.`
+                  : `E.g. rounded cash payout (Original: ${formatCRC(d.originalClientTotalCRC)}). Updates profit, totals & reports without altering client receipt.`}
+              </span>
+            </div>
+          </div>
+
+          {d.hasFinalPayoutOverride && (
+            <span
+              className={`text-[10px] font-mono tabular-nums font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+                d.payoutAdjustmentDeltaCRC < 0
+                  ? "bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]"
+                  : "bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]"
+              }`}
+            >
+              {d.payoutAdjustmentDeltaCRC >= 0 ? "+" : ""}
+              {formatCRC(d.payoutAdjustmentDeltaCRC)}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+          <div className="sm:col-span-5 relative">
+            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-[#64748B]">
+              ₡
+            </span>
+            <input
+              type="number"
+              min={0}
+              step={1}
+              value={payoutInput}
+              onChange={(e) => setPayoutInput(e.target.value)}
+              placeholder={String(d.originalClientTotalCRC)}
+              className="w-full h-10 pl-7 pr-3 rounded-xl bg-white border border-[#CBD5E1] text-xs font-mono tabular-nums font-bold text-[#0F172A] focus:outline-none focus:border-[#C02030]"
+            />
+          </div>
+          <div className="sm:col-span-4">
+            <input
+              type="text"
+              value={payoutNoteInput}
+              onChange={(e) => setPayoutNoteInput(e.target.value)}
+              placeholder={isEs ? "Motivo (ej. Efectivo)" : "Note (e.g. Cash)"}
+              className="w-full h-10 px-3 rounded-xl bg-white border border-[#CBD5E1] text-xs text-[#0F172A] focus:outline-none focus:border-[#C02030]"
+            />
+          </div>
+          <div className="sm:col-span-3 flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={savingPayout || !payoutInput.trim()}
+              onClick={() => handleSavePayoutOverride(false)}
+              className="flex-1 h-10 px-3 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1 transition disabled:opacity-45 cursor-pointer"
+            >
+              {savingPayout ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Check className="w-3.5 h-3.5" />
+              )}
+              <span>{isEs ? "Aplicar" : "Apply"}</span>
+            </button>
+            {d.hasFinalPayoutOverride && (
+              <button
+                type="button"
+                disabled={savingPayout}
+                onClick={() => handleSavePayoutOverride(true)}
+                className="h-10 px-2.5 rounded-xl bg-white border border-[#CBD5E1] hover:bg-[#F1F5F9] text-[#475569] inline-flex items-center justify-center transition disabled:opacity-45 cursor-pointer"
+                title={isEs ? "Restablecer total original" : "Reset to original total"}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -691,38 +1103,48 @@ export function OrderStaffDisassemblyCard({
           </div>
         )}
 
-        {/* 4. Taxes (IVA 13% & Renta 30%) */}
+        {/* 4. Taxes (IVA 13% & Renta 30% — supports FULL, PARTIAL per-tranche, and NONE) */}
         <div
           className={`p-2.5 rounded-xl border space-y-1 ${
-            d.haciendaRegistered
+            d.haciendaMode === "FULL"
               ? "bg-[#FFFBEB]/80 border-[#FDE68A]"
+              : d.haciendaMode === "PARTIAL"
+              ? "bg-[#EFF6FF]/60 border-[#BFDBFE]"
               : "bg-[#ECFDF5]/60 border-[#A7F3D0]"
           }`}
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-bold text-[#0F172A]">
               {isEs ? "Impuesto IVA (13%):" : "VAT Tax (13%):"}
             </span>
             <span
-              className={`font-mono tabular-nums font-bold ${
-                d.haciendaRegistered ? "text-[#92400E]" : "text-[#065F46]"
+              className={`font-mono tabular-nums font-bold text-right ${
+                d.haciendaMode === "NONE" ? "text-[#065F46]" : "text-[#92400E]"
               }`}
             >
-              {d.haciendaRegistered
+              {d.haciendaMode === "FULL"
                 ? formatCRC(d.ivaPayableCRC)
-                : `₡0 (${isEs ? "+Ganancia" : "+Profit"} ${formatCRC(d.includedIvaCRC)})`}
+                : d.haciendaMode === "PARTIAL"
+                ? `${formatCRC(d.ivaPayableCRC)} (${isEs ? "+Ganancia" : "+Profit"} ${formatCRC(d.taxSavedProfitCRC)})`
+                : `₡0 (${isEs ? "+Ganancia" : "+Profit"} ${formatCRC(d.taxSavedProfitCRC)})`}
             </span>
           </div>
           <div className="flex items-center justify-between text-[11px]">
             <span className="text-[#475569]">
-              {isEs ? "Provisión Renta (30%):" : "Income Tax / Renta (30%):"}
+              {d.haciendaMode === "PARTIAL"
+                ? isEs
+                  ? `Provisión Renta (30% sobre ${Math.round(d.trancheHacienda.haciendaShareRatio * 100)}% facturado):`
+                  : `Income Tax / Renta (30% on ${Math.round(d.trancheHacienda.haciendaShareRatio * 100)}% invoiced):`
+                : isEs
+                ? "Provisión Renta (30%):"
+                : "Income Tax / Renta (30%):"}
             </span>
             <span
               className={`font-mono tabular-nums font-bold ${
-                d.haciendaRegistered ? "text-[#92400E]" : "text-[#065F46]"
+                d.rentaProvisionCRC > 0 ? "text-[#92400E]" : "text-[#065F46]"
               }`}
             >
-              {d.haciendaRegistered
+              {d.rentaProvisionCRC > 0
                 ? formatCRC(d.rentaProvisionCRC)
                 : isEs
                 ? "₡0 (No aplica)"
@@ -852,9 +1274,22 @@ export function OrderStaffDisassemblyCard({
 
       {/* 5. Executive Total Profit Summary */}
       <div className="p-4 rounded-2xl bg-[#0F172A] text-white space-y-2">
-        <div className="flex items-center justify-between text-[11px] text-slate-300">
-          <span>{isEs ? "Total Venta Cliente:" : "Client Gross Total:"}</span>
-          <span className="font-mono tabular-nums font-bold text-white">
+        <div className="flex items-center justify-between text-[11px] text-slate-300 gap-2">
+          <span>
+            {d.hasFinalPayoutOverride
+              ? isEs
+                ? "Monto Final Real (*un):"
+                : "Final Actual Payout (*un):"
+              : isEs
+              ? "Total Venta Cliente:"
+              : "Client Gross Total:"}
+          </span>
+          <span className="font-mono tabular-nums font-bold text-white text-right">
+            {d.hasFinalPayoutOverride && (
+              <span className="text-[10px] text-slate-400 line-through font-normal mr-1.5">
+                {fmtAmt(d.originalClientTotalCRC)}
+              </span>
+            )}
             {fmtAmt(d.grossClientTotalCRC)}{" "}
             <span className="text-[10px] text-slate-400 font-normal">
               ({activeCurrency === "USD" ? formatCRC(d.grossClientTotalCRC) : formatUSD(d.grossClientTotalUSD)})

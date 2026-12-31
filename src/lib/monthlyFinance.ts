@@ -12,6 +12,10 @@ import {
   resolveOrderDiscountCRC,
 } from "@/lib/orderFinancials";
 import {
+  resolveEffectiveStaffOrderTotalCRC,
+  resolveTrancheHaciendaConfig,
+} from "@/lib/staffOrderControls";
+import {
   resolvePrimaryPaymentDate,
   resolveRemaining30PaymentDate,
   resolveLastPaymentFinalDate,
@@ -380,10 +384,12 @@ export async function computeMultiMonthFinancialReport(
 
     const isHacienda = isOrderRegisteredWithHacienda(order);
     const discountCRC = resolveOrderDiscountCRC(order);
-    const rawPartsTotalCRC = Math.max(
+    const basePartsTotalCRC = Math.max(
       0,
       (Number(order.partsSubtotalCRC) || Number(order.totalCRC) || 0) - discountCRC
     );
+    const staffPayoutRes = resolveEffectiveStaffOrderTotalCRC(order, basePartsTotalCRC);
+    const rawPartsTotalCRC = staffPayoutRes.effectiveTotalCRC;
 
     const orderRealEntries = realEntriesByOrder.get(order.id) || [];
     const orderRealProdEntries = orderRealEntries.filter((e) => e.entryType === "PRODUCT_COST");
@@ -421,13 +427,19 @@ export async function computeMultiMonthFinancialReport(
     const is30Confirmed = Boolean(splitData && isRemaining30Confirmed(order));
     const lastPayment = extractLastPayment(order);
     const isLpFinalConfirmed = Boolean(lastPayment && isLastPaymentFinalConfirmed(order));
+    const trancheHacienda = resolveTrancheHaciendaConfig(order, {
+      splitData,
+      lastPaymentData: lastPayment,
+      grossTotalCRC: rawPartsTotalCRC,
+    });
 
     const creditPartsSlice = (
       monthKey: string | null,
       grossSliceCRC: number,
       costSliceCRC: number,
       discountSliceCRC: number,
-      includeBreakdownRow: boolean
+      includeBreakdownRow: boolean,
+      sliceHaciendaFlag: boolean = isHacienda
     ) => {
       if (!monthKey || grossSliceCRC <= 0) return;
       const acc = accumMap.get(monthKey);
@@ -437,7 +449,7 @@ export async function computeMultiMonthFinancialReport(
       acc.grossIncomeWithVat += grossSliceCRC;
       acc.totalDiscountsCRC += discountSliceCRC;
 
-      if (isHacienda) {
+      if (sliceHaciendaFlag) {
         acc.totalSalesSubtotal += vat.subtotal;
         acc.haciendaSalesSubtotal += vat.subtotal;
         acc.incomeIvaTotal += vat.ivaAmount;
@@ -455,7 +467,7 @@ export async function computeMultiMonthFinancialReport(
       }
 
       if (includeBreakdownRow) {
-        const saleForProfit = isHacienda ? vat.subtotal : grossSliceCRC;
+        const saleForProfit = sliceHaciendaFlag ? vat.subtotal : grossSliceCRC;
         acc.ordersBreakdown.push({
           orderId: order.id,
           orderNumber: order.orderNumber,
@@ -471,14 +483,14 @@ export async function computeMultiMonthFinancialReport(
           isCustomCost: hasRealRegisteredProdCost || hasCustomLegacyCost,
           isRealRegisteredCost: hasRealRegisteredProdCost,
           profitCRC: Math.max(0, Math.round(saleForProfit - costSliceCRC)),
-          haciendaRegistered: isHacienda,
-          savedTaxProfitCRC: isHacienda ? 0 : Math.round(vat.ivaAmount),
+          haciendaRegistered: sliceHaciendaFlag,
+          savedTaxProfitCRC: sliceHaciendaFlag ? 0 : Math.round(vat.ivaAmount),
           createdAt: (resolvePrimaryPaymentDate(order) || order.createdAt).toISOString(),
         });
       }
     };
 
-    // A. Parts income slices on exact payment proof dates
+    // A. Parts income slices on exact payment proof dates (respecting per-tranche Factura Electrónica)
     if (lastPayment) {
       const lpInitPaid =
         lastPayment.initialAmountCRC > 0 && isPartsConfirmed;
@@ -492,7 +504,7 @@ export async function computeMultiMonthFinancialReport(
         slice1Cost = fullOrderProductCostCRC * r1;
         slice1Disc = discountCRC * r1;
         const mk1 = dateToCrMonthKey(resolvePrimaryPaymentDate(order) || order.createdAt);
-        creditPartsSlice(mk1, slice1Gross, slice1Cost, slice1Disc, true);
+        creditPartsSlice(mk1, slice1Gross, slice1Cost, slice1Disc, true, trancheHacienda.lpInitial);
       }
       if (isLpFinalConfirmed && statusUpper !== "COTIZACION") {
         const slice2Gross = Math.max(0, rawPartsTotalCRC - slice1Gross);
@@ -501,7 +513,14 @@ export async function computeMultiMonthFinancialReport(
         const mk2 = dateToCrMonthKey(
           resolveLastPaymentFinalDate(order) || resolvePrimaryPaymentDate(order) || order.updatedAt
         );
-        creditPartsSlice(mk2, slice2Gross, slice2Cost, slice2Disc, !lpInitPaid || mk2 !== dateToCrMonthKey(resolvePrimaryPaymentDate(order)));
+        creditPartsSlice(
+          mk2,
+          slice2Gross,
+          slice2Cost,
+          slice2Disc,
+          !lpInitPaid || mk2 !== dateToCrMonthKey(resolvePrimaryPaymentDate(order)),
+          trancheHacienda.lpFinal
+        );
       }
     } else if (isPartsConfirmed) {
       if (splitData) {
@@ -513,7 +532,7 @@ export async function computeMultiMonthFinancialReport(
         const c70 = fullOrderProductCostCRC * r70;
         const d70 = discountCRC * r70;
         const mk1 = dateToCrMonthKey(resolvePrimaryPaymentDate(order) || order.createdAt);
-        creditPartsSlice(mk1, init70, c70, d70, true);
+        creditPartsSlice(mk1, init70, c70, d70, true, trancheHacienda.initial70);
 
         if (is30Confirmed) {
           const rem30 = Math.max(0, rawPartsTotalCRC - init70);
@@ -522,11 +541,11 @@ export async function computeMultiMonthFinancialReport(
           const mk2 = dateToCrMonthKey(
             resolveRemaining30PaymentDate(order) || order.updatedAt
           );
-          creditPartsSlice(mk2, rem30, c30, d30, mk2 !== mk1);
+          creditPartsSlice(mk2, rem30, c30, d30, mk2 !== mk1, trancheHacienda.remaining30);
         }
       } else {
         const mk = dateToCrMonthKey(resolvePrimaryPaymentDate(order) || order.createdAt);
-        creditPartsSlice(mk, rawPartsTotalCRC, fullOrderProductCostCRC, discountCRC, true);
+        creditPartsSlice(mk, rawPartsTotalCRC, fullOrderProductCostCRC, discountCRC, true, trancheHacienda.primaryHacienda);
       }
     }
 

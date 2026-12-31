@@ -9,6 +9,8 @@ import {
   extractLastPayment,
 } from "@/lib/splitPayment";
 import { computeOrderInstallationSummary } from "@/lib/orderFinancials";
+import { getPaymentDestinationForStage } from "@/lib/staffOrderControls";
+import { PaymentDestinationSelector } from "@/components/dev/PaymentDestinationSelector";
 import { uploadPaymentProof } from "@/lib/clientPaymentUpload";
 import {
   FileText,
@@ -268,6 +270,16 @@ export function LastPaymentControlCard({
   };
 
   const handleConfirmFinalPayment = async () => {
+    const hasFinalDest = Boolean(getPaymentDestinationForStage(order, "LAST_FINAL")?.accountId);
+    if (calc.finalBalanceCRC > 0 && !hasFinalDest) {
+      setFeedback({
+        type: "error",
+        msg: isEs
+          ? "Debes seleccionar primero el Destino del Pago (*un) antes de confirmar el Pago Final."
+          : "You must select a Payment Destination (*un) before confirming the Final Payment.",
+      });
+      return;
+    }
     setConfirmingFinal(true);
     setFeedback(null);
     try {
@@ -607,6 +619,19 @@ export function LastPaymentControlCard({
               />
             </label>
           </div>
+
+          <PaymentDestinationSelector
+            order={order}
+            stage="LAST_FINAL"
+            amountCRC={calc.finalBalanceCRC}
+            required={calc.finalBalanceCRC > 0}
+            labelEs="Destino del Pago Final Consolidado"
+            labelEn="Consolidated Final Payment Destination"
+            compact
+            onSaved={(updated) => {
+              if (onOrderUpdated) onOrderUpdated(updated);
+            }}
+          />
 
           {lp?.finalProofUrl ? (
             <div className="p-3 rounded-xl bg-white border border-slate-200 flex flex-wrap items-center justify-between gap-2">

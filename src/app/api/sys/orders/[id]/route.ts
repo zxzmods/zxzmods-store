@@ -24,6 +24,13 @@ import {
 } from "@/lib/splitPayment";
 import { normalizeOrderItemWithDiscount } from "@/lib/itemDiscount";
 import { computeOrderInstallationSummaryFromDb } from "@/lib/orderInstallServer";
+import {
+  extractStaffFinanceUn,
+  normalizePaymentDestinationId,
+  getPaymentStageLabel,
+  PaymentStageKey,
+  PaymentDestinationId,
+} from "@/lib/staffOrderControls";
 
 export async function PATCH(
   request: Request,
@@ -68,6 +75,64 @@ export async function PATCH(
       return NextResponse.json({ success: false, error: "Order not found" }, { status: 404 });
     }
 
+    // Build merged view of Payment Destinations (*un) = existing DB destinations + any supplied in this PATCH body
+    const existingStaffFinUn = extractStaffFinanceUn(existingOrder);
+    const mergedDestinations: Partial<Record<PaymentStageKey, PaymentDestinationId>> = {};
+    if (existingStaffFinUn.paymentDestinations) {
+      for (const [k, v] of Object.entries(existingStaffFinUn.paymentDestinations)) {
+        if (v?.accountId) {
+          mergedDestinations[k as PaymentStageKey] = v.accountId;
+        }
+      }
+    }
+    const incomingDestMap: Array<[PaymentStageKey, unknown]> = [
+      ["PRIMARY", body.primaryPaymentDestination],
+      ["REMAINING_30", body.remaining30PaymentDestination],
+      ["LAST_FINAL", body.lastFinalPaymentDestination],
+      ["SERVICE", body.servicePaymentDestination],
+      ["INSTALLATION", body.installationPaymentDestination],
+    ];
+    if (body.paymentDestination && typeof body.paymentDestination === "object") {
+      const st = String(body.paymentDestination.stage || "").toUpperCase() as PaymentStageKey;
+      const norm = normalizePaymentDestinationId(body.paymentDestination.accountId);
+      if (norm && ["PRIMARY", "REMAINING_30", "LAST_FINAL", "SERVICE", "INSTALLATION"].includes(st)) {
+        mergedDestinations[st] = norm;
+      }
+    }
+    if (body.paymentDestinations && typeof body.paymentDestinations === "object") {
+      for (const [k, v] of Object.entries(body.paymentDestinations)) {
+        const st = String(k).toUpperCase() as PaymentStageKey;
+        const rawAcc = typeof v === "string" ? v : (v as any)?.accountId;
+        const norm = normalizePaymentDestinationId(rawAcc);
+        if (norm && ["PRIMARY", "REMAINING_30", "LAST_FINAL", "SERVICE", "INSTALLATION"].includes(st)) {
+          mergedDestinations[st] = norm;
+        }
+      }
+    }
+    for (const [st, rawVal] of incomingDestMap) {
+      const norm = normalizePaymentDestinationId(rawVal);
+      if (norm) mergedDestinations[st] = norm;
+    }
+
+    const existingLpForGuards = extractLastPayment(existingOrder);
+    const existingSpForGuards = extractSplitPayment(existingOrder);
+
+    const missingDestinationResponse = (stage: PaymentStageKey) => {
+      const planType = existingSpForGuards
+        ? "SPLIT_70_30"
+        : existingLpForGuards
+        ? "LAST_PAYMENT"
+        : "FULL_100";
+      const labelEs = getPaymentStageLabel(stage, "es", planType);
+      return NextResponse.json(
+        {
+          success: false,
+          error: `No se puede avanzar ni confirmar (${labelEs}): debes seleccionar primero el Destino del Pago (*un) para registrar el saldo en la cuenta correspondiente.`,
+        },
+        { status: 400 }
+      );
+    };
+
     const updateData: any = {};
     if (status !== undefined) {
       const targetUpper = String(status).toUpperCase();
@@ -94,28 +159,43 @@ export async function PATCH(
         } catch {}
       }
 
-      // RULE 1: Can't advance without order payment in 'confirmacion de pago' state
+      // RULE 1: Can't advance without order payment & payment destination (*un) in 'confirmacion de pago' state
+      const isZeroInitialLastPayment =
+        Boolean(existingLpForGuards) && (existingLpForGuards?.initialAmountCRC ?? 0) === 0;
+      const isPrimaryNonZero =
+        !isZeroInitialLastPayment &&
+        (existingLpForGuards
+          ? (existingLpForGuards.initialAmountCRC || 0) > 0
+          : existingSpForGuards
+          ? (existingSpForGuards.initial70AmountCRC || existingOrder.totalCRC || 0) > 0
+          : (Number(existingOrder.totalCRC) || 0) > 0);
+
       if (
         currentUpper === "PAYMENT_CONFIRMATION" &&
         targetUpper !== "PAYMENT_CONFIRMATION" &&
         targetUpper !== "PAYMENT_REJECTED" &&
         targetUpper !== "CANCELLED"
       ) {
-        const effectiveOrderProof = (
-          body.paymentProofUrl !== undefined
-            ? body.paymentProofUrl
-            : body.bacAuthorizationCode
-            ? `BAC_COMPRA_CLICK_AUTH: ${body.bacAuthorizationCode}`
-            : existingOrder.paymentProofUrl
-        );
-        if (!effectiveOrderProof || !String(effectiveOrderProof).trim()) {
-          return NextResponse.json(
-            {
-              success: false,
-              error: "No se puede avanzar el pedido desde 'Confirmación de Pago': se requiere adjuntar el comprobante de pago de la orden o autorización BAC Compra Click.",
-            },
-            { status: 400 }
+        if (isPrimaryNonZero) {
+          const effectiveOrderProof = (
+            body.paymentProofUrl !== undefined
+              ? body.paymentProofUrl
+              : body.bacAuthorizationCode
+              ? `BAC_COMPRA_CLICK_AUTH: ${body.bacAuthorizationCode}`
+              : existingOrder.paymentProofUrl
           );
+          if (!effectiveOrderProof || !String(effectiveOrderProof).trim()) {
+            return NextResponse.json(
+              {
+                success: false,
+                error: "No se puede avanzar el pedido desde 'Confirmación de Pago': se requiere adjuntar el comprobante de pago de la orden o autorización BAC Compra Click.",
+              },
+              { status: 400 }
+            );
+          }
+          if (!mergedDestinations.PRIMARY) {
+            return missingDestinationResponse("PRIMARY");
+          }
         }
       }
 
@@ -181,10 +261,14 @@ export async function PATCH(
             { status: 400 }
           );
         }
+        if ((existingSplitOrder.remaining30AmountCRC || 0) > 0 && !mergedDestinations.REMAINING_30) {
+          return missingDestinationResponse("REMAINING_30");
+        }
       }
 
-      // RULE 2: Can't advance without service payment proof in 'confirmar pago de servicio' state
+      // RULE 2: Can't advance without service payment proof & destination (*un) in 'confirmar pago de servicio' state
       if (
+        !existingLpForGuards &&
         currentUpper === "CONFIRM_SERVICE_PAYMENT" &&
         targetUpper !== "CONFIRM_SERVICE_PAYMENT" &&
         targetUpper !== "CANCELLED"
@@ -199,6 +283,21 @@ export async function PATCH(
             { status: 400 }
           );
         }
+        const serviceCostCheck =
+          (Number(existingOrder.shippingCostCRC) || 0) + (Number(existingOrder.pickupCostCRC) || 0);
+        if (serviceCostCheck > 0 && !mergedDestinations.SERVICE) {
+          return missingDestinationResponse("SERVICE");
+        }
+      }
+
+      // RULE 2B (LAST PAYMENT): Can't advance to COMPLETED without final payment destination (*un) if balance > 0
+      if (
+        existingLpForGuards &&
+        targetUpper === "COMPLETED" &&
+        (existingLpForGuards.finalBalanceCRC || 0) > 0 &&
+        !mergedDestinations.LAST_FINAL
+      ) {
+        return missingDestinationResponse("LAST_FINAL");
       }
 
       // RULE 3: In any service that requires installation, installation payment is a requirement.
@@ -206,6 +305,7 @@ export async function PATCH(
       // - Only installation: payment can be done during 'listo para retiro' or 'pago de instalacion', and 'pago de instalacion' goes after. If paid during 'listo para retiro' it can advance to COMPLETED, otherwise must pass through INSTALLATION_PAYMENT.
       // - In any service requiring installation, advancing to COMPLETED strictly requires confirmed installation payment.
       const isTargetRequiringInstallPayment =
+        !existingLpForGuards &&
         requiresInstall &&
         !skipInstallationPayment &&
         (
@@ -235,6 +335,21 @@ export async function PATCH(
             },
             { status: 400 }
           );
+        }
+
+        const { summary: installCheckSummary } = await computeOrderInstallationSummaryFromDb({
+          itemsJson: existingOrder.itemsJson,
+          installationCostCRC: existingOrder.installationCostCRC,
+          laborSubtotalCRC: existingOrder.laborSubtotalCRC,
+          serviceDocumentsJson: existingOrder.serviceDocumentsJson,
+        });
+        const payableInstallCheck = Math.max(
+          installCheckSummary.extraPayableInstallationCRC,
+          Number(existingOrder.installationCostCRC) || 0,
+          Number(existingOrder.laborSubtotalCRC) || 0
+        );
+        if (payableInstallCheck > 0 && !mergedDestinations.INSTALLATION) {
+          return missingDestinationResponse("INSTALLATION");
         }
       }
       updateData.status = status;
@@ -565,6 +680,9 @@ export async function PATCH(
           }
         }
         if (body.confirmLastPaymentFinal === true) {
+          if ((existingLp.finalBalanceCRC || 0) > 0 && !mergedDestinations.LAST_FINAL) {
+            return missingDestinationResponse("LAST_FINAL");
+          }
           nextLp.finalConfirmed = true;
           nextLp.finalConfirmedAt = new Date().toISOString();
           nextLp.finalConfirmedBy = auth.session.email || auth.session.role;
@@ -598,9 +716,173 @@ export async function PATCH(
         const baseDoc = updateData.serviceDocumentsJson || existingOrder.serviceDocumentsJson;
         currentDocs = typeof baseDoc === "string" ? JSON.parse(baseDoc) : (baseDoc || {});
       } catch {}
-      currentDocs.haciendaRegistered = Boolean(body.haciendaRegistered);
+      const nextBool = Boolean(body.haciendaRegistered);
+      currentDocs.haciendaRegistered = nextBool;
       currentDocs.haciendaUpdatedAt = new Date().toISOString();
       currentDocs.haciendaUpdatedBy = auth.session.email || auth.session.role;
+      // Sync tranche overrides too when toggling global switch
+      if (currentDocs.staffFinanceUn?.trancheHacienda) {
+        currentDocs.staffFinanceUn = {
+          ...currentDocs.staffFinanceUn,
+          trancheHacienda: {
+            initial70: nextBool,
+            remaining30: nextBool,
+            lpInitial: nextBool,
+            lpFinal: nextBool,
+          },
+        };
+      }
+      updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
+    }
+
+    // Backdoor-only (*un) Per-Tranche Factura Electrónica / Hacienda toggles (70% vs 30%, Last Payment Initial vs Final)
+    if (body.trancheHacienda && typeof body.trancheHacienda === "object") {
+      let currentDocs: any = {};
+      try {
+        const baseDoc = updateData.serviceDocumentsJson || existingOrder.serviceDocumentsJson;
+        currentDocs = typeof baseDoc === "string" ? JSON.parse(baseDoc) : (baseDoc || {});
+      } catch {}
+      const prevSf =
+        currentDocs.staffFinanceUn && typeof currentDocs.staffFinanceUn === "object"
+          ? { ...currentDocs.staffFinanceUn }
+          : {};
+      const prevTr =
+        prevSf.trancheHacienda && typeof prevSf.trancheHacienda === "object"
+          ? { ...prevSf.trancheHacienda }
+          : {};
+      const incoming = body.trancheHacienda;
+      if (typeof incoming.initial70 === "boolean") prevTr.initial70 = incoming.initial70;
+      if (typeof incoming.remaining30 === "boolean") prevTr.remaining30 = incoming.remaining30;
+      if (typeof incoming.lpInitial === "boolean") prevTr.lpInitial = incoming.lpInitial;
+      if (typeof incoming.lpFinal === "boolean") prevTr.lpFinal = incoming.lpFinal;
+
+      prevSf.trancheHacienda = prevTr;
+      currentDocs.staffFinanceUn = prevSf;
+      // Keep top-level haciendaRegistered synced (true if any active tranche is declared)
+      const spCheck = extractSplitPayment({ ...existingOrder, serviceDocumentsJson: JSON.stringify(currentDocs) });
+      const lpCheck = extractLastPayment({ ...existingOrder, serviceDocumentsJson: JSON.stringify(currentDocs) });
+      if (spCheck) {
+        currentDocs.haciendaRegistered = Boolean(prevTr.initial70 || prevTr.remaining30);
+      } else if (lpCheck) {
+        currentDocs.haciendaRegistered = Boolean(prevTr.lpInitial || prevTr.lpFinal);
+      }
+      currentDocs.haciendaUpdatedAt = new Date().toISOString();
+      currentDocs.haciendaUpdatedBy = auth.session.email || auth.session.role;
+      updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
+    }
+
+    // Backdoor-only (*un) Final Payout Amount Override (e.g., cash rounding ₡325,470 -> ₡325,000; client order.totalCRC untouched)
+    if (body.finalPayoutOverrideCRC !== undefined || body.finalPayoutNote !== undefined) {
+      let currentDocs: any = {};
+      try {
+        const baseDoc = updateData.serviceDocumentsJson || existingOrder.serviceDocumentsJson;
+        currentDocs = typeof baseDoc === "string" ? JSON.parse(baseDoc) : (baseDoc || {});
+      } catch {}
+      const prevSf =
+        currentDocs.staffFinanceUn && typeof currentDocs.staffFinanceUn === "object"
+          ? { ...currentDocs.staffFinanceUn }
+          : {};
+
+      if (body.finalPayoutOverrideCRC !== undefined) {
+        if (body.finalPayoutOverrideCRC === null || body.finalPayoutOverrideCRC === "") {
+          delete prevSf.finalPayoutOverrideCRC;
+          delete prevSf.finalPayoutNote;
+          prevSf.finalPayoutUpdatedAt = new Date().toISOString();
+          prevSf.finalPayoutUpdatedBy = auth.session.email || auth.session.role;
+        } else {
+          const parsedAmt = Math.round(Number(body.finalPayoutOverrideCRC));
+          if (Number.isFinite(parsedAmt) && parsedAmt >= 0) {
+            prevSf.finalPayoutOverrideCRC = parsedAmt;
+            prevSf.finalPayoutUpdatedAt = new Date().toISOString();
+            prevSf.finalPayoutUpdatedBy = auth.session.email || auth.session.role;
+          }
+        }
+      }
+      if (body.finalPayoutNote !== undefined && prevSf.finalPayoutOverrideCRC !== undefined) {
+        const cleanNote = String(body.finalPayoutNote || "").trim().slice(0, 200);
+        prevSf.finalPayoutNote = cleanNote || null;
+      }
+
+      currentDocs.staffFinanceUn = prevSf;
+      updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
+    }
+
+    // Backdoor-only (*un) Payment Destination account recording (for future Accounts Balance ledger)
+    if (
+      body.paymentDestination !== undefined ||
+      body.paymentDestinations !== undefined ||
+      body.primaryPaymentDestination !== undefined ||
+      body.remaining30PaymentDestination !== undefined ||
+      body.lastFinalPaymentDestination !== undefined ||
+      body.servicePaymentDestination !== undefined ||
+      body.installationPaymentDestination !== undefined
+    ) {
+      let currentDocs: any = {};
+      try {
+        const baseDoc = updateData.serviceDocumentsJson || existingOrder.serviceDocumentsJson;
+        currentDocs = typeof baseDoc === "string" ? JSON.parse(baseDoc) : (baseDoc || {});
+      } catch {}
+      const prevSf =
+        currentDocs.staffFinanceUn && typeof currentDocs.staffFinanceUn === "object"
+          ? { ...currentDocs.staffFinanceUn }
+          : {};
+      const prevDests =
+        prevSf.paymentDestinations && typeof prevSf.paymentDestinations === "object"
+          ? { ...prevSf.paymentDestinations }
+          : {};
+      const nowIso = new Date().toISOString();
+      const actor = auth.session.email || auth.session.role;
+
+      const setDest = (stage: PaymentStageKey, rawAcc: unknown, amountCRC?: unknown, currency?: unknown) => {
+        if (rawAcc === null || rawAcc === "") {
+          delete prevDests[stage];
+          return;
+        }
+        const norm = normalizePaymentDestinationId(rawAcc);
+        if (!norm) return;
+        const amtNum =
+          amountCRC !== undefined && amountCRC !== null && Number.isFinite(Number(amountCRC))
+            ? Math.max(0, Math.round(Number(amountCRC)))
+            : prevDests[stage]?.amountCRC;
+        prevDests[stage] = {
+          accountId: norm,
+          amountCRC: amtNum,
+          currency:
+            currency === "USD" || currency === "CRC"
+              ? currency
+              : norm === "MERAKI_USA_BANK" || norm === "PAYPAL"
+              ? "USD"
+              : "CRC",
+          recordedAt: nowIso,
+          recordedBy: actor,
+        };
+      };
+
+      if (body.paymentDestination && typeof body.paymentDestination === "object") {
+        const st = String(body.paymentDestination.stage || "").toUpperCase() as PaymentStageKey;
+        if (["PRIMARY", "REMAINING_30", "LAST_FINAL", "SERVICE", "INSTALLATION"].includes(st)) {
+          setDest(st, body.paymentDestination.accountId, body.paymentDestination.amountCRC, body.paymentDestination.currency);
+        }
+      }
+      if (body.paymentDestinations && typeof body.paymentDestinations === "object") {
+        for (const [k, v] of Object.entries(body.paymentDestinations)) {
+          const st = String(k).toUpperCase() as PaymentStageKey;
+          if (!["PRIMARY", "REMAINING_30", "LAST_FINAL", "SERVICE", "INSTALLATION"].includes(st)) continue;
+          if (typeof v === "string" || v === null) {
+            setDest(st, v);
+          } else if (v && typeof v === "object") {
+            setDest(st, (v as any).accountId, (v as any).amountCRC, (v as any).currency);
+          }
+        }
+      }
+      if (body.primaryPaymentDestination !== undefined) setDest("PRIMARY", body.primaryPaymentDestination);
+      if (body.remaining30PaymentDestination !== undefined) setDest("REMAINING_30", body.remaining30PaymentDestination);
+      if (body.lastFinalPaymentDestination !== undefined) setDest("LAST_FINAL", body.lastFinalPaymentDestination);
+      if (body.servicePaymentDestination !== undefined) setDest("SERVICE", body.servicePaymentDestination);
+      if (body.installationPaymentDestination !== undefined) setDest("INSTALLATION", body.installationPaymentDestination);
+
+      prevSf.paymentDestinations = prevDests;
+      currentDocs.staffFinanceUn = prevSf;
       updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
     }
 
@@ -807,6 +1089,20 @@ export async function PATCH(
       updateData.serviceDocumentsJson = JSON.stringify(currentDocs);
     }
     if (body.confirmInstallationPayment === true) {
+      const { summary: instConfirmSummary } = await computeOrderInstallationSummaryFromDb({
+        itemsJson: existingOrder.itemsJson,
+        installationCostCRC: existingOrder.installationCostCRC,
+        laborSubtotalCRC: existingOrder.laborSubtotalCRC,
+        serviceDocumentsJson: existingOrder.serviceDocumentsJson,
+      });
+      const instPayable = Math.max(
+        instConfirmSummary.extraPayableInstallationCRC,
+        Number(existingOrder.installationCostCRC) || 0,
+        Number(existingOrder.laborSubtotalCRC) || 0
+      );
+      if (instPayable > 0 && !mergedDestinations.INSTALLATION) {
+        return missingDestinationResponse("INSTALLATION");
+      }
       let currentDocs: any = {};
       try {
         const baseDoc = updateData.serviceDocumentsJson || existingOrder.serviceDocumentsJson;
@@ -884,6 +1180,9 @@ export async function PATCH(
           },
           { status: 400 }
         );
+      }
+      if ((existingSplitForConfirm.remaining30AmountCRC || 0) > 0 && !mergedDestinations.REMAINING_30) {
+        return missingDestinationResponse("REMAINING_30");
       }
       let currentDocs: any = {};
       try {

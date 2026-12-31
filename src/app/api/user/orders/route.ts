@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { stripStaffFinanceUnFromDoc } from "@/lib/staffOrderControls";
 import { getCustomerSession } from "@/lib/customerAuth";
 import { cleanExpiredQuotations, generateOrderNumber } from "@/lib/orders";
 import { createInitialSplitPaymentData, isEligibleForSplitPayment } from "@/lib/splitPayment";
@@ -161,6 +162,7 @@ export async function GET() {
           delete doc.purchaseProofsUpdatedAt;
           delete doc.purchaseProofsUpdatedBy;
           delete doc.multiVehicle;
+          stripStaffFinanceUnFromDoc(doc);
           userSafeServiceDocumentsJson = JSON.stringify(doc);
         } catch {}
       }

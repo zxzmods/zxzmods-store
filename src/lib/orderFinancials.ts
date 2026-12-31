@@ -7,6 +7,12 @@ import {
 } from "@/lib/splitPayment";
 import { computeProductLivePricing } from "@/lib/productPricing";
 import { parseComboItemLine, normalizeComboQuantity } from "@/lib/comboItems";
+import {
+  resolveEffectiveStaffOrderTotalCRC,
+  resolveTrancheHaciendaConfig,
+  ResolvedTrancheHacienda,
+  TrancheHaciendaFlags,
+} from "@/lib/staffOrderControls";
 
 export interface OrderInstallationSummary {
   /** Total installation value across ALL products & combos (or manual staff override) */
@@ -61,9 +67,16 @@ export interface OrderDisassemblyItemLine {
 
 export interface OrderFullDisassembly {
   haciendaRegistered: boolean;
+  haciendaMode: "FULL" | "PARTIAL" | "NONE";
+  trancheHacienda: ResolvedTrancheHacienda;
   hasExplicitHaciendaFlag: boolean;
   installationFullProfit: boolean;
   hasExplicitInstallProfitFlag: boolean;
+  originalClientTotalCRC: number;
+  finalPayoutOverrideCRC: number | null;
+  hasFinalPayoutOverride: boolean;
+  payoutAdjustmentDeltaCRC: number;
+  finalPayoutNote: string | null;
   grossClientTotalCRC: number;
   grossClientTotalUSD: number;
   netRevenueWithoutIvaCRC: number;
@@ -556,6 +569,8 @@ export function computeOrderFullDisassembly(
     discountCRC?: number;
     customPartsCostCRC?: number | null;
     haciendaRegistered?: boolean;
+    trancheHacienda?: TrancheHaciendaFlags;
+    finalPayoutOverrideCRC?: number | null;
     installationFullProfit?: boolean;
   }
 ): OrderFullDisassembly {
@@ -812,11 +827,35 @@ export function computeOrderFullDisassembly(
     partsNetCRC: overrides?.totalCRC,
   });
 
-  const grossClientTotalCRC = resolvedLp
+  const originalClientTotalCRC = resolvedLp
     ? resolvedLp.grandTotalCRC
     : overrides?.totalCRC !== undefined
     ? Math.max(0, Math.round(overrides.totalCRC))
     : Math.max(0, Math.round(Number(order?.totalCRC) || 0));
+
+  const staffTotalResolution = resolveEffectiveStaffOrderTotalCRC(order, originalClientTotalCRC);
+  const effectiveOverrideCRC =
+    overrides?.finalPayoutOverrideCRC !== undefined
+      ? overrides.finalPayoutOverrideCRC
+      : staffTotalResolution.hasOverride
+      ? staffTotalResolution.effectiveTotalCRC
+      : null;
+
+  const hasFinalPayoutOverride =
+    typeof effectiveOverrideCRC === "number" && Number.isFinite(effectiveOverrideCRC) && effectiveOverrideCRC >= 0;
+  const grossClientTotalCRC = hasFinalPayoutOverride
+    ? Math.round(effectiveOverrideCRC as number)
+    : originalClientTotalCRC;
+  const payoutAdjustmentDeltaCRC = hasFinalPayoutOverride
+    ? grossClientTotalCRC - originalClientTotalCRC
+    : 0;
+
+  const trancheHacienda = resolveTrancheHaciendaConfig(order, {
+    lastPaymentData: resolvedLp?.lp || undefined,
+    grossTotalCRC: grossClientTotalCRC,
+    haciendaOverride: overrides?.haciendaRegistered,
+    trancheOverrides: overrides?.trancheHacienda,
+  });
 
   const includedIvaCRC = Math.max(0, Math.round(grossClientTotalCRC - grossClientTotalCRC / 1.13));
   const netRevenueWithoutIvaCRC = Math.max(0, grossClientTotalCRC - includedIvaCRC);
@@ -836,15 +875,22 @@ export function computeOrderFullDisassembly(
   // Base profit (net of 13% IVA and all direct costs)
   const baseProfitCRC = Math.max(0, Math.round(netRevenueWithoutIvaCRC - totalDirectCostsCRC));
 
-  // Hacienda Rule:
-  // - Registered with Hacienda: IVA 13% is payable tax, Renta 30% applies to net profit
-  // - NOT registered with Hacienda: IVA 13% becomes FULL PROFIT, Renta = ₡0
-  const ivaPayableCRC = haciendaRegistered ? includedIvaCRC : 0;
-  const taxSavedProfitCRC = haciendaRegistered ? 0 : includedIvaCRC;
+  // Per-Tranche Hacienda Rule:
+  // - Portions marked with Factura Electrónica (haciendaGrossCRC): IVA 13% is payable tax, Renta 30% applies proportionally
+  // - Portions NOT marked with Factura Electrónica (nonHaciendaGrossCRC): IVA 13% converts 100% into profit & ₡0 Renta
+  const ivaPayableCRC = Math.max(
+    0,
+    Math.round(trancheHacienda.haciendaGrossCRC - trancheHacienda.haciendaGrossCRC / 1.13)
+  );
+  const taxSavedProfitCRC = Math.max(0, includedIvaCRC - ivaPayableCRC);
   const effectiveProfitCRC = Math.max(0, baseProfitCRC + taxSavedProfitCRC);
+  const haciendaBaseProfitShare = Math.round(baseProfitCRC * trancheHacienda.haciendaShareRatio);
   const rentaProvisionCRC =
-    haciendaRegistered && baseProfitCRC > 0 ? Math.round(baseProfitCRC * 0.3) : 0;
+    trancheHacienda.haciendaShareRatio > 0 && haciendaBaseProfitShare > 0
+      ? Math.round(haciendaBaseProfitShare * 0.3)
+      : 0;
   const netCashAfterTaxCRC = Math.max(0, effectiveProfitCRC - rentaProvisionCRC);
+  const effectiveHaciendaRegistered = trancheHacienda.mode !== "NONE";
 
   // Profit Origin Breakdown (reconciles cleanly: product + installation + transport + taxSaved === effectiveProfitCRC)
   const rawInstallProfit = Math.max(
@@ -876,10 +922,17 @@ export function computeOrderFullDisassembly(
       : 0;
 
   return {
-    haciendaRegistered,
+    haciendaRegistered: effectiveHaciendaRegistered,
+    haciendaMode: trancheHacienda.mode,
+    trancheHacienda,
     hasExplicitHaciendaFlag,
     installationFullProfit,
     hasExplicitInstallProfitFlag,
+    originalClientTotalCRC,
+    finalPayoutOverrideCRC: hasFinalPayoutOverride ? Math.round(effectiveOverrideCRC as number) : null,
+    hasFinalPayoutOverride,
+    payoutAdjustmentDeltaCRC,
+    finalPayoutNote: staffTotalResolution.note,
     grossClientTotalCRC,
     grossClientTotalUSD: Number((grossClientTotalCRC / safeRate).toFixed(2)),
     netRevenueWithoutIvaCRC,

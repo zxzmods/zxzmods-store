@@ -34,7 +34,14 @@ import { OrderProformaCard } from "@/components/dev/OrderProformaCard";
 import { LastPaymentControlCard } from "@/components/dev/LastPaymentControlCard";
 import { OrderStaffDisassemblyCard } from "@/components/dev/OrderStaffDisassemblyCard";
 import { OrderMultiVehicleScreen } from "@/components/dev/OrderMultiVehicleScreen";
+import { PaymentDestinationSelector } from "@/components/dev/PaymentDestinationSelector";
 import { OrderElectronicInvoiceCard } from "@/components/orders/OrderElectronicInvoiceCard";
+import {
+  getPaymentDestinationForStage,
+  getPaymentStageLabel,
+  resolveEffectiveStaffOrderTotalCRC,
+  PaymentStageKey,
+} from "@/lib/staffOrderControls";
 import { extractMultiVehicleConfig, computeMultiVehicleStats } from "@/lib/multiVehicle";
 import {
   isOrderRegisteredWithHacienda,
@@ -1005,6 +1012,20 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
   };
 
   const handleConfirmInstallationPayment = async (targetOrder: OrderData) => {
+    const resolvedInst = resolveOrderInstallAmount(targetOrder);
+    if (
+      resolvedInst.payableCRC > 0 &&
+      !getPaymentDestinationForStage(targetOrder, "INSTALLATION")?.accountId
+    ) {
+      setFeedback({
+        type: "error",
+        msg:
+          lang === "es"
+            ? "Debes seleccionar el Destino del Pago (*un) de Mano de Obra / Instalación antes de confirmar este pago."
+            : "You must select the Installation / Labor Payment Destination (*un) before confirming this payment.",
+      });
+      return;
+    }
     setConfirmingInstallPayment(true);
     try {
       const res = await fetch(`/api/sys/orders/${targetOrder.id}`, {
@@ -1045,6 +1066,20 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
   };
 
   const handleConfirmRemaining30Payment = async (targetOrder: OrderData) => {
+    const spCheck = extractSplitPayment(targetOrder);
+    if (
+      (spCheck?.remaining30AmountCRC || 0) > 0 &&
+      !getPaymentDestinationForStage(targetOrder, "REMAINING_30")?.accountId
+    ) {
+      setFeedback({
+        type: "error",
+        msg:
+          lang === "es"
+            ? "Debes seleccionar el Destino del Pago (*un) del 30% Restante antes de confirmar y avanzar."
+            : "You must select the Remaining 30% Payment Destination (*un) before confirming and advancing.",
+      });
+      return;
+    }
     setConfirmingRem30Payment(true);
     try {
       const res = await fetch(`/api/sys/orders/${targetOrder.id}`, {
@@ -1266,9 +1301,114 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
     [catalogProducts, catalogCombos]
   );
 
+  // Validates mandatory Payment Destination (*un) before advancing out of any non-zero payment stage
+  const getMissingDestinationErrorForTransition = useCallback(
+    (order: OrderData, currentStatus: string, targetStatus: string): string | null => {
+      const cur = (currentStatus || "").toUpperCase();
+      const tgt = (targetStatus || "").toUpperCase();
+      if (tgt === cur || tgt === "PAYMENT_REJECTED" || tgt === "CANCELLED") return null;
+
+      const sp = extractSplitPayment(order);
+      const lp = extractLastPayment(order);
+      const planType = sp ? "SPLIT_70_30" : lp ? "LAST_PAYMENT" : "FULL_100";
+
+      const buildErr = (stage: PaymentStageKey) => {
+        const lbl = getPaymentStageLabel(stage, lang === "es" ? "es" : "en", planType);
+        return lang === "es"
+          ? `No se puede avanzar (${lbl}): debes elegir primero el Destino del Pago (*un) en Gestionar Pedido.`
+          : `Cannot advance (${lbl}): you must select the Payment Destination (*un) inside Manage Order first.`;
+      };
+
+      // 1. Primary Order / Deposit Payment
+      if (cur === "PAYMENT_CONFIRMATION") {
+        const primaryAmt = lp
+          ? lp.initialAmountCRC || 0
+          : sp
+          ? sp.initial70AmountCRC || order.totalCRC || 0
+          : Number(order.totalCRC) || 0;
+        if (primaryAmt > 0 && !getPaymentDestinationForStage(order, "PRIMARY")?.accountId) {
+          return buildErr("PRIMARY");
+        }
+      }
+
+      // 2. Remaining 30% on Split 70/30
+      const post30Stages = [
+        "PROGRAM_SERVICE",
+        "CONFIRM_SERVICE_PAYMENT",
+        "WAITING_ON_DELIVERY",
+        "PICKUP_DATE_SET",
+        "HOME_INSTALL_SET",
+        "INSTALLING",
+        "INSTALLATION_PAYMENT",
+        "READY_TO_SET_RETURN_DATE",
+        "READY_FOR_PICKUP",
+        "READY_TO_PICK_UP",
+        "COMPLETED",
+      ];
+      if (
+        sp &&
+        (cur === "REMAINING_30_PAYMENT" || post30Stages.includes(tgt)) &&
+        (sp.remaining30AmountCRC || 0) > 0 &&
+        !getPaymentDestinationForStage(order, "REMAINING_30")?.accountId
+      ) {
+        return buildErr("REMAINING_30");
+      }
+
+      // 3. Last Payment Final Balance at completion
+      if (
+        lp &&
+        tgt === "COMPLETED" &&
+        (lp.finalBalanceCRC || 0) > 0 &&
+        !getPaymentDestinationForStage(order, "LAST_FINAL")?.accountId
+      ) {
+        return buildErr("LAST_FINAL");
+      }
+
+      // 4. Service / Transport Payment
+      if (!lp && cur === "CONFIRM_SERVICE_PAYMENT") {
+        const srvCost = Math.max(
+          (Number(order.pickupCostCRC) || 0) + (Number(order.shippingCostCRC) || 0),
+          Number(order.serviceSchedule?.costCRC) || 0
+        );
+        if (srvCost > 0 && !getPaymentDestinationForStage(order, "SERVICE")?.accountId) {
+          return buildErr("SERVICE");
+        }
+      }
+
+      // 5. Installation / Labor Payment
+      const resolvedInst = resolveOrderInstallAmount(order);
+      const skipInst = shouldSkipInstallationPayment(
+        order,
+        resolvedInst.payableCRC,
+        order.laborSubtotalCRC
+      );
+      const reqInst = isServiceRequiringInstallation(order.serviceType);
+      if (
+        !lp &&
+        reqInst &&
+        !skipInst &&
+        resolvedInst.payableCRC > 0 &&
+        (tgt === "COMPLETED" ||
+          tgt === "READY_TO_SET_RETURN_DATE" ||
+          cur === "INSTALLATION_PAYMENT") &&
+        !getPaymentDestinationForStage(order, "INSTALLATION")?.accountId
+      ) {
+        return buildErr("INSTALLATION");
+      }
+
+      return null;
+    },
+    [lang, resolveOrderInstallAmount]
+  );
+
   const handleOpenConfirm = (order: OrderData, targetStatus: string) => {
     const currentUpper = (order.status || "").toUpperCase();
     const targetUpper = (targetStatus || "").toUpperCase();
+    const missingDestErr = getMissingDestinationErrorForTransition(order, currentUpper, targetUpper);
+    if (missingDestErr) {
+      setFeedback({ type: "error", msg: missingDestErr });
+      return;
+    }
     const stagesPastInstalling = [
       "READY_TO_SET_RETURN_DATE",
       "READY_FOR_PICKUP",
@@ -1448,6 +1588,15 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
 
     const currentUpper = (manageForm.status || managingOrder.status || "").toUpperCase();
     const targetUpper = (targetStage || "").toUpperCase();
+    const missingDestErr = getMissingDestinationErrorForTransition(
+      managingOrder,
+      currentUpper,
+      targetUpper
+    );
+    if (missingDestErr) {
+      setFeedback({ type: "error", msg: missingDestErr });
+      return;
+    }
     const stagesPastInstalling = [
       "READY_TO_SET_RETURN_DATE",
       "READY_FOR_PICKUP",
@@ -2088,6 +2237,15 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
 
     const currentUpper = (managingOrder.status || "").toUpperCase();
     const targetUpper = (manageForm.status || "").toUpperCase();
+    const missingDestErr = getMissingDestinationErrorForTransition(
+      managingOrder,
+      currentUpper,
+      targetUpper
+    );
+    if (missingDestErr) {
+      setFeedback({ type: "error", msg: missingDestErr });
+      return;
+    }
     const stagesPastInstalling = [
       "READY_TO_SET_RETURN_DATE",
       "READY_FOR_PICKUP",
@@ -5743,6 +5901,44 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                 </div>
               )}
 
+              {/* Mandatory Staff-Only (*un) Payment Destination Selector for Primary Order / Deposit Payment */}
+              {(() => {
+                const spPrimary = extractSplitPayment(managingOrder);
+                const lpPrimary = extractLastPayment(managingOrder);
+                const effTotalPrimary = resolveEffectiveStaffOrderTotalCRC(managingOrder).effectiveTotalCRC;
+                const primaryAmountCRC = lpPrimary
+                  ? lpPrimary.initialAmountCRC || 0
+                  : spPrimary
+                  ? spPrimary.initial70AmountCRC || Math.round(effTotalPrimary * 0.7)
+                  : effTotalPrimary;
+                return (
+                  <PaymentDestinationSelector
+                    order={managingOrder}
+                    stage="PRIMARY"
+                    amountCRC={primaryAmountCRC}
+                    required={primaryAmountCRC > 0}
+                    labelEs={
+                      spPrimary
+                        ? "Destino del Pago Inicial (70%)"
+                        : lpPrimary
+                        ? "Destino del Pago Inicial (Last Payment)"
+                        : "Destino del Pago de Orden (100%)"
+                    }
+                    labelEn={
+                      spPrimary
+                        ? "Initial 70% Payment Destination"
+                        : lpPrimary
+                        ? "Initial Payment Destination (Last Payment)"
+                        : "Order Payment Destination (100%)"
+                    }
+                    onSaved={(updated) => {
+                      setManagingOrder((prev) => (prev ? { ...prev, ...updated } : prev));
+                      setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
+                    }}
+                  />
+                );
+              })()}
+
               {/* Payment Rejection Button in PAYMENT_CONFIRMATION */}
               {(managingOrder.status === "PAYMENT_CONFIRMATION" || manageForm.status === "PAYMENT_CONFIRMATION") && (
                 <div className="pt-2 border-t border-slate-100">
@@ -5957,34 +6153,64 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                       </div>
 
                       {!splitInfo.remaining30Confirmed && (
-                        <div className="flex flex-wrap gap-2 pt-2 border-t border-amber-100">
-                          <button
-                            type="button"
-                            disabled={confirmingRem30Payment}
-                            onClick={() => handleConfirmRemaining30Payment(managingOrder)}
-                            className="flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-extrabold text-xs transition shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-4 h-4" />
-                            <span>
-                              {confirmingRem30Payment
-                                ? t.devSaving
-                                : t.paymentPlanDevConfirm30Btn}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRejectPaymentType("REMAINING_30");
-                              setRejectModalOrder(managingOrder);
-                              setRejectionReason("");
-                              setRejectError(null);
+                        <div className="space-y-2.5 pt-2 border-t border-amber-100">
+                          <PaymentDestinationSelector
+                            order={managingOrder}
+                            stage="REMAINING_30"
+                            amountCRC={splitInfo.remaining30AmountCRC}
+                            required={(splitInfo.remaining30AmountCRC || 0) > 0}
+                            labelEs="Destino del Pago (30% Restante)"
+                            labelEn="Remaining 30% Payment Destination"
+                            compact
+                            onSaved={(updated) => {
+                              setManagingOrder((prev) => (prev ? { ...prev, ...updated } : prev));
+                              setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
                             }}
-                            className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
-                          >
-                            <AlertTriangle className="w-4 h-4 text-rose-600" />
-                            <span>{t.paymentPlanDevReject30Btn}</span>
-                          </button>
+                          />
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={confirmingRem30Payment}
+                              onClick={() => handleConfirmRemaining30Payment(managingOrder)}
+                              className="flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-extrabold text-xs transition shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-4 h-4" />
+                              <span>
+                                {confirmingRem30Payment
+                                  ? t.devSaving
+                                  : t.paymentPlanDevConfirm30Btn}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRejectPaymentType("REMAINING_30");
+                                setRejectModalOrder(managingOrder);
+                                setRejectionReason("");
+                                setRejectError(null);
+                              }}
+                              className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <AlertTriangle className="w-4 h-4 text-rose-600" />
+                              <span>{t.paymentPlanDevReject30Btn}</span>
+                            </button>
+                          </div>
                         </div>
+                      )}
+                      {splitInfo.remaining30Confirmed && (
+                        <PaymentDestinationSelector
+                          order={managingOrder}
+                          stage="REMAINING_30"
+                          amountCRC={splitInfo.remaining30AmountCRC}
+                          required={false}
+                          labelEs="Destino del Pago (30% Restante)"
+                          labelEn="Remaining 30% Payment Destination"
+                          compact
+                          onSaved={(updated) => {
+                            setManagingOrder((prev) => (prev ? { ...prev, ...updated } : prev));
+                            setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
+                          }}
+                        />
                       )}
                     </div>
                   ) : (
@@ -6005,6 +6231,19 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                           className="hidden"
                         />
                       </label>
+                      <PaymentDestinationSelector
+                        order={managingOrder}
+                        stage="REMAINING_30"
+                        amountCRC={splitInfo.remaining30AmountCRC}
+                        required={(splitInfo.remaining30AmountCRC || 0) > 0}
+                        labelEs="Destino del Pago (30% Restante)"
+                        labelEn="Remaining 30% Payment Destination"
+                        compact
+                        onSaved={(updated) => {
+                          setManagingOrder((prev) => (prev ? { ...prev, ...updated } : prev));
+                          setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
+                        }}
+                      />
                     </div>
                   )}
                 </div>
@@ -6416,6 +6655,28 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                   </button>
                 )}
               </div>
+
+              {/* Mandatory Staff-Only (*un) Payment Destination Selector for Service / Transport Payment */}
+              {(() => {
+                const srvAmt = Math.max(
+                  (Number(managingOrder.pickupCostCRC) || 0) + (Number(managingOrder.shippingCostCRC) || 0),
+                  Number(managingOrder.serviceSchedule?.costCRC) || 0
+                );
+                return (
+                  <PaymentDestinationSelector
+                    order={managingOrder}
+                    stage="SERVICE"
+                    amountCRC={srvAmt}
+                    required={srvAmt > 0 && !extractLastPayment(managingOrder)}
+                    labelEs="Destino del Pago de Servicio / Transporte"
+                    labelEn="Service / Transport Payment Destination"
+                    onSaved={(updated) => {
+                      setManagingOrder((prev) => (prev ? { ...prev, ...updated } : prev));
+                      setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
+                    }}
+                  />
+                );
+              })()}
             </div>
 
             {/* Installation Payment Proof Card */}
@@ -6490,6 +6751,25 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                       </div>
                     </div>
                   </div>
+                );
+              })()}
+
+              {/* Mandatory Staff-Only (*un) Payment Destination Selector for Installation / Labor Payment */}
+              {(() => {
+                const instAmt = resolveOrderInstallAmount(managingOrder).payableCRC;
+                return (
+                  <PaymentDestinationSelector
+                    order={managingOrder}
+                    stage="INSTALLATION"
+                    amountCRC={instAmt}
+                    required={instAmt > 0 && !extractLastPayment(managingOrder)}
+                    labelEs="Destino del Pago de Mano de Obra / Instalación"
+                    labelEn="Installation / Labor Payment Destination"
+                    onSaved={(updated) => {
+                      setManagingOrder((prev) => (prev ? { ...prev, ...updated } : prev));
+                      setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
+                    }}
+                  />
                 );
               })()}
 
@@ -7468,28 +7748,55 @@ export function OrdersPipelineTab({ onOrderDeleted, onOrderUpdated }: OrdersPipe
                 <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 w-full md:w-auto pt-2 md:pt-0 border-t md:border-t-0 border-slate-100">
                   {/* Total (Shows in $ USD when order currency is USD, otherwise ₡ CRC) */}
                   <div className="text-left md:text-right pr-2">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 flex items-center md:justify-end gap-1 tracking-wider">
-                      <span>Total</span>
-                      {String(order.paidCurrency || "").toUpperCase() === "USD" && (
-                        <span className="px-1.5 py-0.2 rounded bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE] font-mono text-[9px] font-bold">
-                          USD
-                        </span>
-                      )}
-                    </span>
-                    {String(order.paidCurrency || "").toUpperCase() === "USD" ? (
-                      <div>
-                        <span className="text-base font-black text-slate-900 font-mono tabular-nums block">
-                          {formatUSD(convertCRCToUSD(order.totalCRC, liveSellRate))}
-                        </span>
-                        <span className="text-[10px] text-slate-400 font-mono tabular-nums block">
-                          {formatCRC(order.totalCRC)}
-                        </span>
-                      </div>
-                    ) : (
-                      <span className="text-base font-black text-slate-900 font-mono tabular-nums">
-                        {formatCRC(order.totalCRC)}
-                      </span>
-                    )}
+                    {(() => {
+                      const staffTot = resolveEffectiveStaffOrderTotalCRC(order);
+                      const displayTotalCRC = staffTot.effectiveTotalCRC;
+                      return (
+                        <>
+                          <span className="text-[10px] uppercase font-bold text-slate-400 flex items-center md:justify-end gap-1 tracking-wider">
+                            <span>Total</span>
+                            {staffTot.hasOverride && (
+                              <span
+                                className="px-1.5 py-0.2 rounded bg-[#0F172A] text-white font-mono text-[9px] font-bold"
+                                title={
+                                  lang === "es"
+                                    ? `Monto final ajustado por staff (Original: ${formatCRC(staffTot.originalTotalCRC)})`
+                                    : `Staff-adjusted final payout (Original: ${formatCRC(staffTot.originalTotalCRC)})`
+                                }
+                              >
+                                *un
+                              </span>
+                            )}
+                            {String(order.paidCurrency || "").toUpperCase() === "USD" && (
+                              <span className="px-1.5 py-0.2 rounded bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE] font-mono text-[9px] font-bold">
+                                USD
+                              </span>
+                            )}
+                          </span>
+                          {String(order.paidCurrency || "").toUpperCase() === "USD" ? (
+                            <div>
+                              <span className="text-base font-black text-slate-900 font-mono tabular-nums block">
+                                {formatUSD(convertCRCToUSD(displayTotalCRC, liveSellRate))}
+                              </span>
+                              <span className="text-[10px] text-slate-400 font-mono tabular-nums block">
+                                {formatCRC(displayTotalCRC)}
+                              </span>
+                            </div>
+                          ) : (
+                            <div>
+                              <span className="text-base font-black text-slate-900 font-mono tabular-nums block">
+                                {formatCRC(displayTotalCRC)}
+                              </span>
+                              {staffTot.hasOverride && (
+                                <span className="text-[10px] text-slate-400 line-through font-mono tabular-nums block">
+                                  {formatCRC(staffTot.originalTotalCRC)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
 
                   {/* Streamlined Card Actions: ONLY Edit/Overview, Advance State & Options Drawer */}
