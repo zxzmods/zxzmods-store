@@ -25,9 +25,9 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export type CashAccountId = "COLONES_BANK" | "MERAKI_USA_BANK" | "PAYPAL";
+type CashAccountId = "COLONES_BANK" | "MERAKI_USA_BANK" | "PAYPAL";
 
-export const CASH_ACCOUNTS_META: Array<{
+const CASH_ACCOUNTS_META: Array<{
   id: CashAccountId;
   labelEs: string;
   labelEn: string;
