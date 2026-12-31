@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { requireStealthSession } from "@/lib/stealthAuth";
+import { requireStealthPermission } from "@/lib/stealthAuth";
 import { prisma } from "@/lib/prisma";
 import { recordAuditLog } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const auth = await requireStealthSession("MASTER");
+  const auth = await requireStealthPermission({ screen: "homepage" });
   if (!auth.authorized) return auth.response;
 
   try {
@@ -28,7 +28,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireStealthSession("MASTER");
+  const auth = await requireStealthPermission({ screen: "homepage" });
   if (!auth.authorized) return auth.response;
 
   try {

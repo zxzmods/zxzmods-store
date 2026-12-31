@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { requireStealthSession } from "@/lib/stealthAuth";
+import { requireStealthPermission } from "@/lib/stealthAuth";
 import { getAuditHistory, AuditEntityType, AuditAction } from "@/lib/audit";
 
 export async function GET(request: Request) {
-  // STRICT SECURITY: Only MASTER role can view 6-month changelog audit history
-  const auth = await requireStealthSession("MASTER");
+  // STRICT SECURITY: Requires Audit screen permission (Master or explicitly authorized profile)
+  const auth = await requireStealthPermission({ screen: "audit" });
   if (!auth.authorized) return auth.response;
 
   try {

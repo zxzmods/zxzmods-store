@@ -11,7 +11,7 @@ interface DevConsoleLoginProps {
     email: string;
     role: "MASTER" | "STAFF";
     displayName: string | null;
-    permissions: Record<string, boolean>;
+    permissions: Record<string, any>;
   }) => void;
 }
 

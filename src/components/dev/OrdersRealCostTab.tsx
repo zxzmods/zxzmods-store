@@ -53,6 +53,7 @@ interface RealCostEntry {
   netCostExclTaxCRC: number;
   supplierName: string | null;
   invoiceOrTrackingRef: string | null;
+  sourceAccountId?: string | null;
   notes: string | null;
   paidAt: string;
   registeredBy: string;
@@ -231,6 +232,7 @@ export function OrdersRealCostTab({
   );
   const [supplierInput, setSupplierInput] = useState<string>("");
   const [referenceInput, setReferenceInput] = useState<string>("");
+  const [sourceAccountInput, setSourceAccountInput] = useState<string>("");
   const [notesInput, setNotesInput] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -311,6 +313,7 @@ export function OrdersRealCostTab({
       setPaidAtInput(new Date().toISOString().slice(0, 10));
       setSupplierInput("");
       setReferenceInput("");
+      setSourceAccountInput("");
       setNotesInput("");
       if (mode === "PRODUCT_COST" && order && order.items.length > 0) {
         setSelectedItemKey(order.items[0].itemKey);
@@ -364,6 +367,7 @@ export function OrdersRealCostTab({
     setPaidAtInput(entry.paidAt.slice(0, 10));
     setSupplierInput(entry.supplierName || "");
     setReferenceInput(entry.invoiceOrTrackingRef || "");
+    setSourceAccountInput(entry.sourceAccountId || "");
     setNotesInput(entry.notes || "");
     setFormError(null);
     setFormSuccess(null);
@@ -452,6 +456,7 @@ export function OrdersRealCostTab({
           : null,
       supplierName: supplierInput.trim() || null,
       invoiceOrTrackingRef: referenceInput.trim() || null,
+      sourceAccountId: sourceAccountInput || null,
       notes: notesInput.trim() || null,
       paidAt: paidAtInput || new Date().toISOString().slice(0, 10),
     };
@@ -1378,6 +1383,41 @@ export function OrdersRealCostTab({
                   <div className="sm:col-span-2">
                     <label className="zxz-label">
                       {isEs
+                        ? "Cuenta de Origen del Pago (Organización de Caja):"
+                        : "Account Drawn From (Cash Organization):"}
+                    </label>
+                    <BackdoorSelect
+                      value={sourceAccountInput}
+                      onChange={setSourceAccountInput}
+                      className="w-full"
+                      options={[
+                        {
+                          value: "",
+                          label: isEs
+                            ? "Sin asignar (asignar después en Organización de Caja)"
+                            : "Unassigned (assign later in Cash Organization)",
+                        },
+                        {
+                          value: "COLONES_BANK",
+                          label: isEs
+                            ? "Cuenta Bancaria Colones (₡)"
+                            : "Colones Bank Account (₡)",
+                        },
+                        {
+                          value: "MERAKI_USA_BANK",
+                          label: "Meraki Bank Account USA ($)",
+                        },
+                        {
+                          value: "PAYPAL",
+                          label: "PayPal ($)",
+                        },
+                      ]}
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="zxz-label">
+                      {isEs
                         ? "Tracking / # Factura o Referencia:"
                         : "Tracking / Invoice # or Reference:"}
                     </label>
@@ -1588,6 +1628,21 @@ export function OrdersRealCostTab({
                             {entry.invoiceOrTrackingRef ? (
                               <span>• #{entry.invoiceOrTrackingRef}</span>
                             ) : null}
+                            {entry.sourceAccountId ? (
+                              <span className="font-sans font-semibold px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#0F172A] border border-[#CBD5E1]">
+                                {entry.sourceAccountId === "COLONES_BANK"
+                                  ? isEs
+                                    ? "Banco Colones (₡)"
+                                    : "Colones Bank (₡)"
+                                  : entry.sourceAccountId === "MERAKI_USA_BANK"
+                                  ? "Meraki USA ($)"
+                                  : "PayPal ($)"}
+                              </span>
+                            ) : (
+                              <span className="font-sans font-medium px-1.5 py-0.5 rounded-md bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]">
+                                {isEs ? "Sin cuenta" : "Unassigned"}
+                              </span>
+                            )}
                           </div>
                           {entry.notes && (
                             <p className="text-[11px] text-[#64748B] italic">{entry.notes}</p>

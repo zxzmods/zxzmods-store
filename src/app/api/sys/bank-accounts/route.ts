@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireStealthSession } from "@/lib/stealthAuth";
+import { requireStealthPermission } from "@/lib/stealthAuth";
 import { prisma } from "@/lib/prisma";
 
 export interface BankAccountItem {
@@ -16,7 +16,7 @@ export interface BankAccountItem {
 }
 
 export async function GET() {
-  const auth = await requireStealthSession("MASTER");
+  const auth = await requireStealthPermission({ screen: "bank_accounts" });
   if (!auth.authorized) return auth.response;
 
   try {
@@ -70,7 +70,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireStealthSession("MASTER");
+  const auth = await requireStealthPermission({ screen: "bank_accounts" });
   if (!auth.authorized) return auth.response;
 
   try {
@@ -144,7 +144,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const auth = await requireStealthSession("MASTER");
+  const auth = await requireStealthPermission({ screen: "bank_accounts" });
   if (!auth.authorized) return auth.response;
 
   try {
@@ -228,7 +228,7 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const auth = await requireStealthSession("MASTER");
+  const auth = await requireStealthPermission({ screen: "bank_accounts" });
   if (!auth.authorized) return auth.response;
 
   try {

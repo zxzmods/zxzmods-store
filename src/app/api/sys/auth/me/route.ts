@@ -29,7 +29,7 @@ export async function GET() {
       return NextResponse.json({ authenticated: false, user: null }, { status: 401 });
     }
 
-    let parsedPermissions: Record<string, boolean> = {};
+    let parsedPermissions: Record<string, any> = {};
     try {
       if (user.permissionsJson) {
         parsedPermissions = JSON.parse(user.permissionsJson);

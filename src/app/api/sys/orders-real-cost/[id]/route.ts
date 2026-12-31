@@ -159,6 +159,15 @@ export async function PATCH(
               ? String(body.invoiceOrTrackingRef).trim()
               : null
             : existing.invoiceOrTrackingRef,
+        sourceAccountId:
+          body.sourceAccountId !== undefined
+            ? typeof body.sourceAccountId === "string" &&
+              ["COLONES_BANK", "MERAKI_USA_BANK", "PAYPAL"].includes(
+                body.sourceAccountId.trim().toUpperCase()
+              )
+              ? body.sourceAccountId.trim().toUpperCase()
+              : null
+            : existing.sourceAccountId,
         notes:
           body.notes !== undefined
             ? body.notes

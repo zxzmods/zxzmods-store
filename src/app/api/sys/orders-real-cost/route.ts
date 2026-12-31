@@ -504,9 +504,17 @@ export async function POST(request: Request) {
       customTaxInFavorCRC,
       supplierName = null,
       invoiceOrTrackingRef = null,
+      sourceAccountId = null,
       notes = null,
       paidAt,
     } = body;
+
+    const VALID_SOURCE_ACCOUNTS = new Set(["COLONES_BANK", "MERAKI_USA_BANK", "PAYPAL"]);
+    const normalizedSourceAccountId =
+      typeof sourceAccountId === "string" &&
+      VALID_SOURCE_ACCOUNTS.has(sourceAccountId.trim().toUpperCase())
+        ? sourceAccountId.trim().toUpperCase()
+        : null;
 
     if (!orderId || typeof orderId !== "string") {
       return NextResponse.json(
@@ -626,6 +634,7 @@ export async function POST(request: Request) {
         netCostExclTaxCRC,
         supplierName: supplierName ? String(supplierName).trim() : null,
         invoiceOrTrackingRef: invoiceOrTrackingRef ? String(invoiceOrTrackingRef).trim() : null,
+        sourceAccountId: normalizedSourceAccountId,
         notes: notes ? String(notes).trim() : null,
         paidAt: safePaidAt,
         registeredBy: auth.session.email || auth.session.role,

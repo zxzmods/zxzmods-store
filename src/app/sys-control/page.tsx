@@ -25,6 +25,7 @@ import { HomePageManagerTab } from "@/components/dev/HomePageManagerTab";
 import { WorkshopSettingsTab } from "@/components/dev/WorkshopSettingsTab";
 import { UserBanManagerTab } from "@/components/dev/UserBanManagerTab";
 import { FinancialDashboardTab } from "@/components/dev/FinancialDashboardTab";
+import { CashOrganizationTab } from "@/components/dev/CashOrganizationTab";
 import { ProductsAnalysisTab } from "@/components/dev/ProductsAnalysisTab";
 import { ProductsOrganizationTab } from "@/components/dev/ProductsOrganizationTab";
 import { StockOrganizingTab } from "@/components/dev/StockOrganizingTab";
@@ -33,6 +34,7 @@ import {
   BackdoorConfirmDialog,
 } from "@/components/dev/BackdoorDesignPrimitives";
 import { useLanguage } from "@/context/LanguageContext";
+import { resolveEffectivePermissions } from "@/lib/backdoorPermissions";
 import {
   LogOut,
   Globe,
@@ -53,6 +55,7 @@ import {
   Building,
   ShieldAlert,
   Landmark,
+  Wallet,
   TrendingUp,
   ChevronLeft,
   ChevronRight,
@@ -82,7 +85,7 @@ interface SysUser {
   email: string;
   role: "MASTER" | "STAFF";
   displayName: string | null;
-  permissions: Record<string, boolean>;
+  permissions: Record<string, any>;
   lastLoginAt?: string;
 }
 
@@ -90,6 +93,7 @@ export type BackdoorTabId =
   | "overview"
   | "analytics"
   | "financial_dashboard"
+  | "cash_organization"
   | "orders"
   | "products_organization"
   | "orders_real_cost"
@@ -211,17 +215,19 @@ export default function StealthConsolePage() {
     }
   }, []);
 
-  const userHasMaster = useMemo(() => {
-    if (!user) return false;
-    return (
-      user.role === "MASTER" ||
-      Boolean(user.permissions?.hasMasterPermissions) ||
-      Boolean(user.permissions?.isMaster)
-    );
-  }, [user]);
+  const effectivePerms = useMemo(
+    () => resolveEffectivePermissions(user?.role, user?.permissions),
+    [user]
+  );
+
+  const userHasMaster = effectivePerms.hasMasterPermissions;
+  const canLoadAnalytics =
+    effectivePerms.screens.overview ||
+    effectivePerms.screens.analytics ||
+    effectivePerms.screens.financial_dashboard;
 
   const fetchAnalytics = useCallback(async () => {
-    if (!userHasMaster) return;
+    if (!canLoadAnalytics) return;
     setAnalyticsLoading(true);
     try {
       const res = await fetch("/api/sys/analytics", { cache: "no-store" });
@@ -236,58 +242,27 @@ export default function StealthConsolePage() {
     } finally {
       setAnalyticsLoading(false);
     }
-  }, [userHasMaster]);
+  }, [canLoadAnalytics]);
 
   useEffect(() => {
     checkSession();
   }, [checkSession]);
 
   useEffect(() => {
-    if (user && userHasMaster) {
+    if (user && canLoadAnalytics) {
       fetchAnalytics();
     }
-  }, [user, userHasMaster, fetchAnalytics]);
+  }, [user, canLoadAnalytics, fetchAnalytics]);
 
   useEffect(() => {
     if (
       user &&
-      userHasMaster &&
+      canLoadAnalytics &&
       (activeTab === "overview" || activeTab === "analytics")
     ) {
       fetchAnalytics();
     }
-  }, [user, userHasMaster, activeTab, fetchAnalytics]);
-
-  useEffect(() => {
-    if (user && !userHasMaster) {
-      setActiveTab("orders");
-    }
-  }, [user, userHasMaster]);
-
-  useEffect(() => {
-    if (user) {
-      const masterOnlyTabs: BackdoorTabId[] = [
-        "overview",
-        "analytics",
-        "financial_dashboard",
-        "homepage",
-        "workshop",
-        "bank_accounts",
-        "exchange_rate",
-        "audit",
-        "staff",
-        "user_bans",
-      ];
-
-      if (!userHasMaster && masterOnlyTabs.includes(activeTab)) {
-        setActiveTab("orders");
-      }
-
-      if (user.role !== "MASTER" && activeTab === "staff") {
-        setActiveTab("orders");
-      }
-    }
-  }, [user, userHasMaster, activeTab]);
+  }, [user, canLoadAnalytics, activeTab, fetchAnalytics]);
 
   const handleConfirmLogout = async () => {
     setLoggingOut(true);
@@ -341,6 +316,15 @@ export default function StealthConsolePage() {
         labelEs: "Cierre Financiero e Impuestos",
         labelEn: "Financial & Tax Closure",
         keywords: "finanzas cierre mensual hacienda iva renta impuestos pdf",
+        masterOnly: true,
+      },
+      {
+        id: "cash_organization",
+        section: "main",
+        icon: Wallet,
+        labelEs: "Organización de Caja",
+        labelEn: "Cash Organization",
+        keywords: "caja efectivo banco colones meraki usa paypal gastos costos retiros ganancias payout transferencias",
         masterOnly: true,
       },
 
@@ -502,15 +486,25 @@ export default function StealthConsolePage() {
     [analytics?.kpis.ordersInProgressCount, t]
   );
 
+  const canAccessStaffTab =
+    isRootMaster || effectivePerms.screens.staff || effectivePerms.actions.canAssignPermissions;
+
   const visibleNavItems = useMemo(
     () =>
       navItems.filter((item) => {
-        if (item.rootMasterOnly) return isRootMaster;
-        if (item.masterOnly) return userHasMaster;
-        return true;
+        if (item.id === "staff") return canAccessStaffTab;
+        return Boolean(effectivePerms.screens[item.id]);
       }),
-    [navItems, isRootMaster, userHasMaster]
+    [navItems, canAccessStaffTab, effectivePerms]
   );
+
+  useEffect(() => {
+    if (!user || visibleNavItems.length === 0) return;
+    const isCurrentAllowed = visibleNavItems.some((item) => item.id === activeTab);
+    if (!isCurrentAllowed) {
+      setActiveTab(visibleNavItems[0].id);
+    }
+  }, [user, visibleNavItems, activeTab]);
 
   const sectionLabels: Record<NavSectionId, { es: string; en: string }> = {
     main: { es: "Menú Principal", en: "Main Menu" },
@@ -601,7 +595,13 @@ export default function StealthConsolePage() {
         {!collapsed && (
           <button
             type="button"
-            onClick={() => handleSelectTab(userHasMaster ? "overview" : "orders")}
+            onClick={() =>
+              handleSelectTab(
+                effectivePerms.screens.overview
+                  ? "overview"
+                  : visibleNavItems[0]?.id || "orders"
+              )
+            }
             className="flex items-center gap-2.5 min-w-0 cursor-pointer hover:opacity-85 transition"
           >
             <div className="w-8 h-8 rounded-lg bg-white border border-[#E2E8F0] flex items-center justify-center shrink-0 px-1 shadow-2xs">
@@ -954,7 +954,7 @@ export default function StealthConsolePage() {
 
           {/* Right: Quick Create CTA + Currency + Language */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {activeTab !== "create_order" && (
+            {activeTab !== "create_order" && effectivePerms.screens.create_order && (
               <button
                 type="button"
                 onClick={() => handleSelectTab("create_order")}
@@ -999,7 +999,7 @@ export default function StealthConsolePage() {
         {/* Active Screen Workspace */}
         <main className="flex-1 min-w-0 p-3.5 sm:p-6 lg:p-8 max-w-[1600px] w-full mx-auto">
           <div key={activeTab} className="zxz-stage-enter min-w-0">
-            {activeTab === "overview" && isMaster && (
+            {activeTab === "overview" && effectivePerms.screens.overview && (
               <BackdoorOverviewTab
                 analytics={analytics}
                 loading={analyticsLoading}
@@ -1009,7 +1009,7 @@ export default function StealthConsolePage() {
               />
             )}
 
-            {activeTab === "analytics" && isMaster && (
+            {activeTab === "analytics" && effectivePerms.screens.analytics && (
               <BackdoorAnalyticsTab
                 analytics={analytics}
                 loading={analyticsLoading}
@@ -1019,39 +1019,53 @@ export default function StealthConsolePage() {
               />
             )}
 
-            {activeTab === "financial_dashboard" && isMaster && (
-              <FinancialDashboardTab
-                currency={currency}
-                onToggleCurrency={() => setCurrency((c) => (c === "CRC" ? "USD" : "CRC"))}
-                currentUser={user}
-              />
-            )}
+            {activeTab === "financial_dashboard" &&
+              effectivePerms.screens.financial_dashboard && (
+                <FinancialDashboardTab
+                  currency={currency}
+                  onToggleCurrency={() => setCurrency((c) => (c === "CRC" ? "USD" : "CRC"))}
+                  currentUser={user}
+                />
+              )}
 
-            {activeTab === "orders" && (
+            {activeTab === "cash_organization" &&
+              effectivePerms.screens.cash_organization && (
+                <CashOrganizationTab
+                  currency={currency}
+                  canManageCash={effectivePerms.actions.canManageCashOrganization}
+                  canRegisterPayout={effectivePerms.actions.canRegisterProfitPayout}
+                  onDataMutated={() => fetchAnalytics()}
+                />
+              )}
+
+            {activeTab === "orders" && effectivePerms.screens.orders && (
               <OrdersPipelineTab
                 onOrderDeleted={() => fetchAnalytics()}
                 onOrderUpdated={() => fetchAnalytics()}
               />
             )}
 
-            {activeTab === "products_organization" && (
-              <ProductsOrganizationTab
-                onDataMutated={() => fetchAnalytics()}
-              />
-            )}
+            {activeTab === "products_organization" &&
+              effectivePerms.screens.products_organization && (
+                <ProductsOrganizationTab
+                  onDataMutated={() => fetchAnalytics()}
+                />
+              )}
 
-            {activeTab === "orders_real_cost" && (
-              <OrdersRealCostTab
-                currency={currency}
-                onDataMutated={() => fetchAnalytics()}
-              />
-            )}
+            {activeTab === "orders_real_cost" &&
+              effectivePerms.screens.orders_real_cost && (
+                <OrdersRealCostTab
+                  currency={currency}
+                  onDataMutated={() => fetchAnalytics()}
+                />
+              )}
 
-            {activeTab === "services_agenda" && (
-              <ServicesAgendaTab userRole={user.role} />
-            )}
+            {activeTab === "services_agenda" &&
+              effectivePerms.screens.services_agenda && (
+                <ServicesAgendaTab userRole={user.role} />
+              )}
 
-            {activeTab === "create_order" && (
+            {activeTab === "create_order" && effectivePerms.screens.create_order && (
               <CreateOrderTab
                 userRole={user.role}
                 onOrderCreated={() => {
@@ -1061,44 +1075,56 @@ export default function StealthConsolePage() {
               />
             )}
 
-            {activeTab === "catalog" && <CatalogManagerTab userRole={user.role} />}
-
-            {activeTab === "stock_organizing" && (
-              <StockOrganizingTab
-                onDataMutated={() => fetchAnalytics()}
-              />
+            {activeTab === "catalog" && effectivePerms.screens.catalog && (
+              <CatalogManagerTab userRole={user.role} />
             )}
 
-            {activeTab === "products_analysis" && (
-              <ProductsAnalysisTab
-                currency={currency}
-                onToggleCurrency={() => setCurrency((c) => (c === "CRC" ? "USD" : "CRC"))}
-              />
+            {activeTab === "stock_organizing" &&
+              effectivePerms.screens.stock_organizing && (
+                <StockOrganizingTab
+                  onDataMutated={() => fetchAnalytics()}
+                />
+              )}
+
+            {activeTab === "products_analysis" &&
+              effectivePerms.screens.products_analysis && (
+                <ProductsAnalysisTab
+                  currency={currency}
+                  onToggleCurrency={() => setCurrency((c) => (c === "CRC" ? "USD" : "CRC"))}
+                />
+              )}
+
+            {activeTab === "vehicles" && effectivePerms.screens.vehicles && (
+              <GarageVehiclesTab userRole={user.role} />
             )}
 
-            {activeTab === "vehicles" && <GarageVehiclesTab userRole={user.role} />}
+            {activeTab === "logistics" && effectivePerms.screens.logistics && (
+              <LogisticsRatesTab userRole={user.role} />
+            )}
 
-            {activeTab === "logistics" && <LogisticsRatesTab userRole={user.role} />}
-
-            {activeTab === "homepage" && isMaster && (
+            {activeTab === "homepage" && effectivePerms.screens.homepage && (
               <HomePageManagerTab userRole={user.role} />
             )}
 
-            {activeTab === "workshop" && isMaster && <WorkshopSettingsTab />}
+            {activeTab === "workshop" && effectivePerms.screens.workshop && (
+              <WorkshopSettingsTab />
+            )}
 
-            {activeTab === "bank_accounts" && isMaster && (
+            {activeTab === "bank_accounts" && effectivePerms.screens.bank_accounts && (
               <BankAccountsTab userRole={user.role} />
             )}
 
-            {activeTab === "exchange_rate" && isMaster && (
+            {activeTab === "exchange_rate" && effectivePerms.screens.exchange_rate && (
               <ExchangeRateTab userRole={user.role} />
             )}
 
-            {activeTab === "audit" && isMaster && <AuditHistoryTab />}
+            {activeTab === "audit" && effectivePerms.screens.audit && <AuditHistoryTab />}
 
-            {activeTab === "staff" && isRootMaster && <StaffManagerTab />}
+            {activeTab === "staff" && canAccessStaffTab && (
+              <StaffManagerTab onPermissionsUpdated={() => checkSession()} />
+            )}
 
-            {activeTab === "user_bans" && isMaster && (
+            {activeTab === "user_bans" && effectivePerms.screens.user_bans && (
               <UserBanManagerTab userRole={user.role} />
             )}
           </div>

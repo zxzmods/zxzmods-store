@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { prisma } from "@/lib/prisma";
 import { requireStealthSession } from "@/lib/stealthAuth";
+import { resolveEffectivePermissions } from "@/lib/backdoorPermissions";
 import { computeProductLivePricing } from "@/lib/productPricing";
 import {
   extractSplitPayment,
@@ -69,8 +70,15 @@ export interface TimeBucketStat {
 }
 
 export async function GET() {
-  const auth = await requireStealthSession("MASTER");
+  const auth = await requireStealthSession();
   if (!auth.authorized) return auth.response;
+  const eff = resolveEffectivePermissions(auth.session.role, auth.session.permissions);
+  if (!eff.screens.overview && !eff.screens.analytics && !eff.screens.financial_dashboard) {
+    return NextResponse.json(
+      { success: false, error: "Forbidden: Analytics/Overview screen permission required." },
+      { status: 403 }
+    );
+  }
 
   try {
     const [

@@ -2,6 +2,11 @@ import crypto from "crypto";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import {
+  BackdoorActionKey,
+  BackdoorScreenKey,
+  resolveEffectivePermissions,
+} from "@/lib/backdoorPermissions";
 
 export interface StealthSessionPayload {
   userId: string;
@@ -350,6 +355,60 @@ export async function requireStealthSession(requiredRole?: "MASTER" | "ROOT_MAST
         ),
       };
     }
+  }
+
+  return { authorized: true, session };
+}
+
+/**
+ * Granular permission guard supporting Root Master, Delegated Master, and per-profile
+ * Screen Viewing & Action Permissions configured under Staff & Permissions -> Permissions Assignment.
+ */
+export async function requireStealthPermission(opts: {
+  screen?: BackdoorScreenKey;
+  action?: BackdoorActionKey;
+  allowMasterFallback?: boolean;
+}): Promise<
+  | { authorized: true; session: StealthSessionPayload }
+  | { authorized: false; response: NextResponse }
+> {
+  const session = await getStealthSession();
+  if (!session) {
+    return {
+      authorized: false,
+      response: NextResponse.json({ error: "Not Found" }, { status: 404 }),
+    };
+  }
+
+  const eff = resolveEffectivePermissions(session.role, session.permissions);
+  if (eff.isRootMaster) {
+    return { authorized: true, session };
+  }
+
+  if (opts.screen && !eff.screens[opts.screen]) {
+    return {
+      authorized: false,
+      response: NextResponse.json(
+        {
+          success: false,
+          error: "No cuentas con permiso para visualizar esta sección del Backdoor.",
+        },
+        { status: 403 }
+      ),
+    };
+  }
+
+  if (opts.action && !eff.actions[opts.action]) {
+    return {
+      authorized: false,
+      response: NextResponse.json(
+        {
+          success: false,
+          error: "No cuentas con permiso para ejecutar esta acción.",
+        },
+        { status: 403 }
+      ),
+    };
   }
 
   return { authorized: true, session };

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireStealthSession, hashPassword } from "@/lib/stealthAuth";
+import { requireStealthPermission, hashPassword } from "@/lib/stealthAuth";
 import { prisma } from "@/lib/prisma";
 import { recordAuditLog } from "@/lib/audit";
 
@@ -7,8 +7,8 @@ export async function PATCH(
   request: Request,
   { params }: { params: { id: string } }
 ) {
-  // STRICT SECURITY: Only ROOT MASTER can modify staff profiles or delegate master permissions
-  const auth = await requireStealthSession("ROOT_MASTER");
+  // Accessible by Root Master OR staff profiles granted `canAssignPermissions`
+  const auth = await requireStealthPermission({ action: "canAssignPermissions" });
   if (!auth.authorized) return auth.response;
 
   try {
@@ -22,6 +22,14 @@ export async function PATCH(
 
     if (!existingStaff) {
       return NextResponse.json({ success: false, error: "Staff member not found" }, { status: 404 });
+    }
+
+    // Safety: Non-root staff can NEVER modify a Root Master account
+    if (existingStaff.role === "MASTER" && auth.session.role !== "MASTER") {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: Root Master account cannot be modified by delegated staff" },
+        { status: 403 }
+      );
     }
 
     // Safety: Master cannot deactivate their own root account
