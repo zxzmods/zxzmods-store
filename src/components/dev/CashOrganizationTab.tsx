@@ -14,14 +14,15 @@ import {
   Trash2,
   CheckCircle2,
   AlertCircle,
-  ChevronDown,
-  ChevronUp,
   Building2,
   CreditCard,
   Coins,
   CheckSquare,
   Square,
   Calendar,
+  Search,
+  LayoutGrid,
+  ListFilter,
 } from "lucide-react";
 import { useLanguage } from "@/context/LanguageContext";
 import {
@@ -32,6 +33,8 @@ import {
 } from "./BackdoorDesignPrimitives";
 
 type CashAccountId = "COLONES_BANK" | "MERAKI_USA_BANK" | "PAYPAL";
+type InnerScreenId = CashAccountId | "GLOBAL_OVERVIEW";
+type AccountInnerTab = "MOVEMENTS" | "COSTS" | "PAYOUTS" | "TRANSFERS";
 
 interface AccountMovement {
   id: string;
@@ -173,56 +176,53 @@ function CashOrganizationSkeleton() {
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-2">
-          <div className="zxz-skeleton h-6 w-60" />
-          <div className="zxz-skeleton h-4 w-96 max-w-full" />
+          <div className="zxz-skeleton h-6 w-56" />
+          <div className="zxz-skeleton h-4 w-80 max-w-full" />
         </div>
-        <div className="flex gap-2">
-          <div className="zxz-skeleton h-10 w-36 rounded-xl" />
-          <div className="zxz-skeleton h-10 w-36 rounded-xl" />
-        </div>
+        <div className="zxz-skeleton h-9 w-28 rounded-xl" />
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      {/* Inner Screen Selector Skeleton */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
         {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="zxz-card p-5 space-y-3">
-            <div className="flex items-center gap-3">
-              <div className="zxz-skeleton w-9 h-9 rounded-xl" />
-              <div className="space-y-2 flex-1">
-                <div className="zxz-skeleton h-3.5 w-28" />
-                <div className="zxz-skeleton h-6 w-36" />
-              </div>
-            </div>
+          <div key={i} className="zxz-card p-3.5 space-y-2">
+            <div className="zxz-skeleton h-4 w-32" />
+            <div className="zxz-skeleton h-6 w-28" />
           </div>
         ))}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="zxz-card p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="zxz-skeleton h-5 w-44" />
-              <div className="zxz-skeleton h-6 w-16 rounded-full" />
+      {/* Dedicated Account Inner Screen Skeleton */}
+      <div className="zxz-card p-5 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="zxz-skeleton w-11 h-11 rounded-xl" />
+            <div className="space-y-2">
+              <div className="zxz-skeleton h-5 w-48" />
+              <div className="zxz-skeleton h-3.5 w-64 max-w-full" />
             </div>
-            <div className="zxz-skeleton h-9 w-40" />
-            <div className="grid grid-cols-2 gap-2.5">
-              {[0, 1, 2, 3].map((k) => (
-                <div key={k} className="zxz-skeleton h-14 w-full rounded-xl" />
-              ))}
-            </div>
-            <div className="zxz-skeleton h-9 w-full rounded-xl" />
           </div>
-        ))}
-      </div>
-
-      <div className="zxz-card p-5 space-y-3">
-        <div className="flex gap-3">
-          <div className="zxz-skeleton h-9 w-44 rounded-xl" />
-          <div className="zxz-skeleton h-9 w-40 rounded-xl" />
-          <div className="zxz-skeleton h-9 w-44 rounded-xl" />
+          <div className="flex gap-2">
+            <div className="zxz-skeleton h-9 w-28 rounded-xl" />
+            <div className="zxz-skeleton h-9 w-28 rounded-xl" />
+          </div>
         </div>
-        {[0, 1, 2, 3].map((r) => (
-          <div key={r} className="zxz-skeleton h-14 w-full rounded-xl" />
-        ))}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="zxz-card p-4 space-y-2.5">
+              <div className="zxz-skeleton h-3.5 w-28" />
+              <div className="zxz-skeleton h-7 w-36" />
+              <div className="zxz-skeleton h-3 w-24" />
+            </div>
+          ))}
+        </div>
+
+        <div className="space-y-2.5">
+          {[0, 1, 2, 3, 4].map((r) => (
+            <div key={r} className="zxz-skeleton h-14 w-full rounded-xl" />
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -251,10 +251,13 @@ export function CashOrganizationTab({
     null
   );
 
-  // Expanded Account Ledgers
-  const [expandedAccounts, setExpandedAccounts] = useState<Record<string, boolean>>({});
-  const [activeSubTab, setActiveSubTab] = useState<"COSTS" | "PAYOUTS" | "TRANSFERS">("COSTS");
-  const [accountFilter, setAccountFilter] = useState<string>("ALL");
+  // Dedicated Inner Screen Navigation (each account is its own full screen)
+  const [activeScreen, setActiveScreen] = useState<InnerScreenId>("COLONES_BANK");
+  const [accountTab, setAccountTab] = useState<AccountInnerTab>("MOVEMENTS");
+  const [movementDirectionFilter, setMovementDirectionFilter] = useState<"ALL" | "IN" | "OUT">(
+    "ALL"
+  );
+  const [movementSearch, setMovementSearch] = useState("");
 
   // Unassigned real cost bulk selection
   const [selectedCostIds, setSelectedCostIds] = useState<string[]>([]);
@@ -285,35 +288,38 @@ export function CashOrganizationTab({
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const loadData = useCallback(async (isManual = false) => {
-    if (isManual) setRefreshing(true);
-    else setLoading(true);
-    try {
-      const res = await fetch("/api/sys/cash-organization", { cache: "no-store" });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setPayload(data);
-      } else {
+  const loadData = useCallback(
+    async (isManual = false) => {
+      if (isManual) setRefreshing(true);
+      else setLoading(true);
+      try {
+        const res = await fetch("/api/sys/cash-organization", { cache: "no-store" });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          setPayload(data);
+        } else {
+          setFeedback({
+            type: "error",
+            msg:
+              data.error ||
+              (isEs
+                ? "No se pudo cargar Organización de Caja."
+                : "Failed to load Cash Organization."),
+          });
+        }
+      } catch (err) {
+        console.error("Failed to fetch cash organization:", err);
         setFeedback({
           type: "error",
-          msg:
-            data.error ||
-            (isEs
-              ? "No se pudo cargar Organización de Caja."
-              : "Failed to load Cash Organization."),
+          msg: isEs ? "Error de conexión al cargar caja." : "Network error loading cash data.",
         });
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
       }
-    } catch (err) {
-      console.error("Failed to fetch cash organization:", err);
-      setFeedback({
-        type: "error",
-        msg: isEs ? "Error de conexión al cargar caja." : "Network error loading cash data.",
-      });
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [isEs]);
+    },
+    [isEs]
+  );
 
   useEffect(() => {
     loadData(false);
@@ -324,8 +330,7 @@ export function CashOrganizationTab({
   const prefix = isUSD ? "$" : "₡";
   const decimals = isUSD ? 2 : 0;
 
-  const fmtCRC = (v: number) =>
-    `₡${Math.round(v).toLocaleString("en-US")}`;
+  const fmtCRC = (v: number) => `₡${Math.round(v).toLocaleString("en-US")}`;
   const fmtUSD = (v: number) =>
     `$${Number(v || 0).toLocaleString("en-US", {
       minimumFractionDigits: 2,
@@ -356,11 +361,18 @@ export function CashOrganizationTab({
     [isEs]
   );
 
+  const getAccountIcon = (id: CashAccountId) => {
+    if (id === "COLONES_BANK") return Landmark;
+    if (id === "MERAKI_USA_BANK") return Building2;
+    return CreditCard;
+  };
+
   const openModal = (
     mode: "EXPENSE" | "PROFIT_PAYOUT" | "TRANSFER" | "OPENING_BALANCE" | "DEPOSIT",
     presetAccount?: CashAccountId
   ) => {
-    const acc = presetAccount || "COLONES_BANK";
+    const acc =
+      presetAccount || (activeScreen !== "GLOBAL_OVERVIEW" ? activeScreen : "COLONES_BANK");
     setModalMode(mode);
     setFormAccountId(acc);
     setFormToAccountId(acc === "MERAKI_USA_BANK" ? "COLONES_BANK" : "MERAKI_USA_BANK");
@@ -378,15 +390,9 @@ export function CashOrganizationTab({
     const num = parseFloat(formAmount);
     if (!Number.isFinite(num) || num <= 0) return null;
     if (formCurrency === "USD") {
-      return {
-        usd: num,
-        crc: Math.round(num * rate),
-      };
+      return { usd: num, crc: Math.round(num * rate) };
     }
-    return {
-      crc: Math.round(num),
-      usd: Number((num / rate).toFixed(2)),
-    };
+    return { crc: Math.round(num), usd: Number((num / rate).toFixed(2)) };
   }, [formAmount, formCurrency, rate]);
 
   const handleSubmitModal = async (e: React.FormEvent) => {
@@ -556,50 +562,114 @@ export function CashOrganizationTab({
     }
   };
 
-  const filteredExpensesAndCosts = useMemo(() => {
-    const manual = (payload?.expenses || []).map((e) => ({
-      id: e.id,
-      source: "MANUAL_EXPENSE" as const,
-      accountId: e.accountId,
-      title: e.description || (isEs ? "Gasto Operativo" : "Operating Expense"),
-      subtitle: e.orderNumber
-        ? `${isEs ? "Orden" : "Order"} #${e.orderNumber}`
-        : e.category || null,
-      amountCRC: e.amountCRC,
-      amountUSD: e.amountUSD,
-      currency: e.currency,
-      amountOriginal: e.amountOriginal,
-      occurredAt: e.occurredAt,
-      registeredBy: e.registeredBy,
-    }));
-    const real = (payload?.assignedRealCosts || []).map((rc) => ({
-      id: rc.id,
-      source: "ORDER_REAL_COST" as const,
-      accountId: rc.sourceAccountId as CashAccountId,
-      title:
-        rc.entryType === "SHIPPING_COST"
-          ? `${isEs ? "Envío Real" : "Real Shipping"} — #${rc.orderNumber}`
-          : `${isEs ? "Costo Repuestos" : "Parts Cost"} — #${rc.orderNumber}`,
-      subtitle: rc.itemTitle || rc.supplierName || rc.notes || null,
-      amountCRC: rc.amountCRC,
-      amountUSD: rc.amountUSD,
-      currency: rc.currency === "USD" ? ("USD" as const) : ("CRC" as const),
-      amountOriginal: rc.amountOriginal,
-      occurredAt: rc.paidAt,
-      registeredBy: rc.registeredBy,
-    }));
-    const merged = [...manual, ...real].sort((a, b) =>
-      b.occurredAt.localeCompare(a.occurredAt)
-    );
-    if (accountFilter === "ALL") return merged;
-    return merged.filter((m) => m.accountId === accountFilter);
-  }, [payload?.expenses, payload?.assignedRealCosts, accountFilter, isEs]);
+  const accounts = payload?.accounts || [];
+  const activeAccount = useMemo(
+    () =>
+      activeScreen !== "GLOBAL_OVERVIEW"
+        ? accounts.find((a) => a.id === activeScreen) || accounts[0] || null
+        : null,
+    [accounts, activeScreen]
+  );
 
-  const filteredPayouts = useMemo(() => {
-    const list = payload?.payouts || [];
-    if (accountFilter === "ALL") return list;
-    return list.filter((p) => p.accountId === accountFilter);
-  }, [payload?.payouts, accountFilter]);
+  // Scoped datasets for the currently active dedicated Account Screen
+  const activeAccountMovements = useMemo(() => {
+    if (!activeAccount) return [];
+    const q = movementSearch.trim().toLowerCase();
+    return activeAccount.movements.filter((mv) => {
+      if (movementDirectionFilter !== "ALL" && mv.direction !== movementDirectionFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const title = (isEs ? mv.titleEs : mv.titleEn).toLowerCase();
+      return (
+        title.includes(q) ||
+        (mv.subtitle || "").toLowerCase().includes(q) ||
+        (mv.orderNumber || "").toLowerCase().includes(q) ||
+        (mv.recipientName || "").toLowerCase().includes(q)
+      );
+    });
+  }, [activeAccount, movementDirectionFilter, movementSearch, isEs]);
+
+  const activeAccountCostsAndExpenses = useMemo(() => {
+    if (!activeAccount) return [];
+    const manual = (payload?.expenses || [])
+      .filter((e) => e.accountId === activeAccount.id)
+      .map((e) => ({
+        id: e.id,
+        source: "MANUAL_EXPENSE" as const,
+        accountId: e.accountId,
+        title: e.description || (isEs ? "Gasto Operativo" : "Operating Expense"),
+        subtitle: e.orderNumber
+          ? `${isEs ? "Orden" : "Order"} #${e.orderNumber}`
+          : e.category || null,
+        amountCRC: e.amountCRC,
+        amountUSD: e.amountUSD,
+        currency: e.currency,
+        amountOriginal: e.amountOriginal,
+        occurredAt: e.occurredAt,
+        registeredBy: e.registeredBy,
+      }));
+    const real = (payload?.assignedRealCosts || [])
+      .filter((rc) => rc.sourceAccountId === activeAccount.id)
+      .map((rc) => ({
+        id: rc.id,
+        source: "ORDER_REAL_COST" as const,
+        accountId: rc.sourceAccountId as CashAccountId,
+        title:
+          rc.entryType === "SHIPPING_COST"
+            ? `${isEs ? "Envío Real" : "Real Shipping"} — #${rc.orderNumber}`
+            : `${isEs ? "Costo Repuestos" : "Parts Cost"} — #${rc.orderNumber}`,
+        subtitle: rc.itemTitle || rc.supplierName || rc.notes || null,
+        amountCRC: rc.amountCRC,
+        amountUSD: rc.amountUSD,
+        currency: rc.currency === "USD" ? ("USD" as const) : ("CRC" as const),
+        amountOriginal: rc.amountOriginal,
+        occurredAt: rc.paidAt,
+        registeredBy: rc.registeredBy,
+      }));
+    return [...manual, ...real].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
+  }, [activeAccount, payload?.expenses, payload?.assignedRealCosts, isEs]);
+
+  const activeAccountPayouts = useMemo(() => {
+    if (!activeAccount) return [];
+    return (payload?.payouts || []).filter((p) => p.accountId === activeAccount.id);
+  }, [activeAccount, payload?.payouts]);
+
+  const activeAccountPayoutsByRecipient = useMemo(() => {
+    const map = new Map<string, RecipientPayoutSummary>();
+    for (const p of activeAccountPayouts) {
+      const name = (p.recipientName || (isEs ? "Socio / Staff" : "Partner / Staff")).trim();
+      const key = name.toLowerCase();
+      const cur = map.get(key);
+      if (cur) {
+        cur.totalCRC += p.amountCRC;
+        cur.totalUSD = Number((cur.totalUSD + p.amountUSD).toFixed(2));
+        cur.count += 1;
+        if (p.occurredAt > cur.lastPayoutAt) cur.lastPayoutAt = p.occurredAt;
+      } else {
+        map.set(key, {
+          recipientName: name,
+          totalCRC: p.amountCRC,
+          totalUSD: p.amountUSD,
+          count: 1,
+          lastPayoutAt: p.occurredAt,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.totalCRC - a.totalCRC);
+  }, [activeAccountPayouts, isEs]);
+
+  const activeAccountTransfers = useMemo(() => {
+    if (!activeAccount) return [];
+    return (payload?.transfers || []).filter(
+      (t) => t.accountId === activeAccount.id || t.toAccountId === activeAccount.id
+    );
+  }, [activeAccount, payload?.transfers]);
+
+  const activeAccountOpeningBalances = useMemo(() => {
+    if (!activeAccount) return [];
+    return (payload?.openingBalances || []).filter((ob) => ob.accountId === activeAccount.id);
+  }, [activeAccount, payload?.openingBalances]);
 
   if (loading && !payload) {
     return <CashOrganizationSkeleton />;
@@ -620,16 +690,16 @@ export function CashOrganizationTab({
     cashInflowsUnbankedCount: 0,
   };
 
-  const accounts = payload?.accounts || [];
   const unassignedRealCosts = payload?.unassignedRealCosts || [];
   const payoutsByRecipient = payload?.payoutsByRecipient || [];
   const transfers = payload?.transfers || [];
   const openingBalances = payload?.openingBalances || [];
 
-  const getAccountIcon = (id: CashAccountId) => {
-    if (id === "COLONES_BANK") return Landmark;
-    if (id === "MERAKI_USA_BANK") return Building2;
-    return CreditCard;
+  const handleSwitchScreen = (screen: InnerScreenId) => {
+    setActiveScreen(screen);
+    setAccountTab("MOVEMENTS");
+    setMovementDirectionFilter("ALL");
+    setMovementSearch("");
   };
 
   return (
@@ -662,7 +732,7 @@ export function CashOrganizationTab({
       )}
 
       {/* Page Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-lg sm:text-xl font-bold text-[#0F172A] flex items-center gap-2">
@@ -675,375 +745,489 @@ export function CashOrganizationTab({
           </div>
           <p className="text-xs text-[#64748B] mt-0.5">
             {isEs
-              ? `Control de saldos reales por cuenta (Banco Colones, Meraki USA y PayPal), asignación de costos/gastos y retiros de ganancias. T.C. referencia: ₡${rate.toFixed(2)}/$`
-              : `Live cash balance tracking per account (Colones Bank, Meraki USA, PayPal), cost/expense allocation, and profit payouts. Ref FX: ₡${rate.toFixed(2)}/$`}
+              ? `Selecciona una cuenta para abrir su pantalla dedicada de saldos, movimientos, costos/gastos y retiros. T.C. ref: ₡${rate.toFixed(2)}/$`
+              : `Select an account to open its dedicated screen for balances, movements, costs/expenses, and payouts. Ref FX: ₡${rate.toFixed(2)}/$`}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {canManageCash && (
-            <button
-              type="button"
-              onClick={() => openModal("EXPENSE")}
-              className="zxz-btn-secondary !min-h-[38px] !px-3 !text-xs"
-            >
-              <Receipt className="w-3.5 h-3.5" />
-              <span>{isEs ? "+ Costo / Gasto" : "+ Cost / Expense"}</span>
-            </button>
-          )}
-          {canManageCash && (
-            <button
-              type="button"
-              onClick={() => openModal("TRANSFER")}
-              className="zxz-btn-secondary !min-h-[38px] !px-3 !text-xs"
-            >
-              <ArrowLeftRight className="w-3.5 h-3.5" />
-              <span>{isEs ? "Transferir" : "Transfer"}</span>
-            </button>
-          )}
-          {canRegisterPayout && (
-            <button
-              type="button"
-              onClick={() => openModal("PROFIT_PAYOUT")}
-              className="zxz-btn-primary !min-h-[38px] !px-3.5 !text-xs"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{isEs ? "Retiro de Ganancia" : "Profit Payout"}</span>
-            </button>
-          )}
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => loadData(true)}
             disabled={refreshing}
             className="zxz-btn-secondary !min-h-[38px] !px-3 !text-xs"
-            title={isEs ? "Actualizar saldos" : "Refresh balances"}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            <span>{isEs ? "Actualizar" : "Refresh"}</span>
           </button>
         </div>
       </div>
 
-      {/* Top 4 Executive KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
-        <MetalicKpiCard
-          icon={Wallet}
-          label={isEs ? "Efectivo Total Disponible" : "Total Available Cash"}
-          value={isUSD ? totals.availableCashUSD : totals.availableCashCRC}
-          prefix={prefix}
-          decimals={decimals}
-          badgeText={isEs ? "3 Cuentas" : "3 Accounts"}
-          badgeTone={totals.availableCashCRC >= 0 ? "positive" : "negative"}
-          subtitle={
-            isUSD
-              ? `${isEs ? "Equivalente:" : "Equivalent:"} ${fmtCRC(totals.availableCashCRC)}`
-              : `${isEs ? "Equivalente:" : "Equivalent:"} ${fmtUSD(totals.availableCashUSD)}`
-          }
-          accentLeft
-        />
+      {/* =====================================================================
+          INNER-SCREEN NAVIGATION BAR (Dedicated Screen per Account + Global Overview)
+         ===================================================================== */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        {accounts.map((acc) => {
+          const AccIcon = getAccountIcon(acc.id);
+          const isActive = activeScreen === acc.id;
+          const isNativeUSD = acc.nativeCurrency === "USD";
+          const isNegative = acc.availableBalanceCRC < 0;
 
-        <MetalicKpiCard
-          icon={ArrowDownLeft}
-          label={isEs ? "Ingresos Confirmados (Órdenes)" : "Confirmed Order Inflows"}
-          value={isUSD ? totals.totalOrderInflowsUSD : totals.totalOrderInflowsCRC}
-          prefix={prefix}
-          decimals={decimals}
-          badgeText={isEs ? "Entradas" : "Inflows"}
-          badgeTone="info"
-          subtitle={
-            totals.cashInflowsUnbankedCount > 0
-              ? isEs
-                ? `+ ${fmtCRC(totals.cashInflowsUnbankedCRC)} en efectivo no bancarizado`
-                : `+ ${fmtCRC(totals.cashInflowsUnbankedCRC)} unbanked cash inflows`
-              : isEs
-              ? "Pagos de órdenes ruteados a cuentas"
-              : "Order payments routed to accounts"
-          }
-        />
+          return (
+            <button
+              key={acc.id}
+              type="button"
+              onClick={() => handleSwitchScreen(acc.id)}
+              className={`text-left p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center gap-3 ${
+                isActive
+                  ? "bg-[#0F172A] text-white border-[#0F172A] shadow-sm"
+                  : "bg-white text-[#0F172A] border-[#E2E8F0] hover:border-[#94A3B8] hover:bg-[#F8FAFC]"
+              }`}
+            >
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  isActive ? "bg-white/15 text-white" : "bg-[#F1F5F9] text-[#0F172A]"
+                }`}
+              >
+                <AccIcon className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span
+                    className={`text-xs font-bold truncate ${
+                      isActive ? "text-white" : "text-[#0F172A]"
+                    }`}
+                  >
+                    {isEs ? acc.shortEs : acc.shortEn}
+                  </span>
+                  <span
+                    className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                      isActive
+                        ? "bg-white/15 text-white"
+                        : "bg-[#F1F5F9] text-[#475569]"
+                    }`}
+                  >
+                    {acc.nativeCurrency}
+                  </span>
+                </div>
+                <span
+                  className={`block font-mono tabular-nums font-bold text-base mt-0.5 truncate ${
+                    isActive
+                      ? isNegative
+                        ? "text-[#FCA5A5]"
+                        : "text-white"
+                      : isNegative
+                      ? "text-[#991B1B]"
+                      : "text-[#0F172A]"
+                  }`}
+                >
+                  {isNativeUSD
+                    ? fmtUSD(acc.availableBalanceUSD)
+                    : fmtCRC(acc.availableBalanceCRC)}
+                </span>
+              </div>
+            </button>
+          );
+        })}
 
-        <MetalicKpiCard
-          icon={Receipt}
-          label={isEs ? "Costos y Gastos Descontados" : "Costs & Expenses Drawn"}
-          value={
-            isUSD ? totals.totalCostsAndExpensesUSD : totals.totalCostsAndExpensesCRC
-          }
-          prefix={prefix}
-          decimals={decimals}
-          badgeText={
-            totals.unassignedRealCostsCount > 0
-              ? `${totals.unassignedRealCostsCount} ${isEs ? "sin asignar" : "unassigned"}`
-              : isEs
-              ? "Al día"
-              : "Assigned"
-          }
-          badgeTone={totals.unassignedRealCostsCount > 0 ? "warning" : "neutral"}
-          subtitle={
-            totals.unassignedRealCostsCount > 0
-              ? isEs
-                ? `Pendiente asignar: ${fmtCRC(totals.unassignedRealCostsCRC)}`
-                : `Unassigned real costs: ${fmtCRC(totals.unassignedRealCostsCRC)}`
-              : isEs
-              ? "Repuestos, envíos y gastos operativos"
-              : "Parts, shipping & operating expenses"
-          }
-        />
-
-        <MetalicKpiCard
-          icon={Users}
-          label={isEs ? "Retiros de Ganancias (Payouts)" : "Profit Payouts"}
-          value={isUSD ? totals.totalProfitPayoutsUSD : totals.totalProfitPayoutsCRC}
-          prefix={prefix}
-          decimals={decimals}
-          badgeText={`${payload?.payouts.length || 0}`}
-          badgeTone="neutral"
-          subtitle={
-            payoutsByRecipient.length > 0
-              ? `${payoutsByRecipient.length} ${
-                  isEs ? "beneficiario(s) registrados" : "recipient(s) recorded"
-                }`
-              : isEs
-              ? "Sin retiros registrados aún"
-              : "No payouts recorded yet"
-          }
-        />
+        {/* 4th Inner Screen: Consolidated Global Overview */}
+        <button
+          type="button"
+          onClick={() => handleSwitchScreen("GLOBAL_OVERVIEW")}
+          className={`text-left p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center gap-3 ${
+            activeScreen === "GLOBAL_OVERVIEW"
+              ? "bg-[#0F172A] text-white border-[#0F172A] shadow-sm"
+              : "bg-white text-[#0F172A] border-[#E2E8F0] hover:border-[#94A3B8] hover:bg-[#F8FAFC]"
+          }`}
+        >
+          <div
+            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+              activeScreen === "GLOBAL_OVERVIEW"
+                ? "bg-white/15 text-white"
+                : "bg-[#FEF2F2] text-[#C02030]"
+            }`}
+          >
+            <LayoutGrid className="w-5 h-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-1.5">
+              <span
+                className={`text-xs font-bold truncate ${
+                  activeScreen === "GLOBAL_OVERVIEW" ? "text-white" : "text-[#0F172A]"
+                }`}
+              >
+                {isEs ? "Resumen Global" : "Global Overview"}
+              </span>
+              {unassignedRealCosts.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#FEF3C7] text-[#92400E] shrink-0">
+                  {unassignedRealCosts.length}
+                </span>
+              )}
+            </div>
+            <span
+              className={`block font-mono tabular-nums font-bold text-base mt-0.5 truncate ${
+                activeScreen === "GLOBAL_OVERVIEW" ? "text-white" : "text-[#0F172A]"
+              }`}
+            >
+              {fmtDisplay(totals.availableCashCRC, totals.availableCashUSD)}
+            </span>
+          </div>
+        </button>
       </div>
 
       {/* =====================================================================
-          3 DEDICATED ACCOUNT SECTIONS (Colones Bank, Meraki USA Bank, PayPal)
+          DEDICATED ACCOUNT INNER SCREEN (Full workspace for 1 selected account)
          ===================================================================== */}
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-[#0F172A]">
-            {isEs
-              ? "Resumen Detallado por Cuenta (3 Cuentas Corporativas)"
-              : "Detailed Breakdown by Account (3 Corporate Accounts)"}
-          </h2>
-          {canManageCash && (
-            <button
-              type="button"
-              onClick={() => openModal("OPENING_BALANCE")}
-              className="text-xs font-semibold text-[#0284C7] hover:underline cursor-pointer"
-            >
-              {isEs ? "+ Registrar Saldo Inicial" : "+ Set Opening Balance"}
-            </button>
-          )}
-        </div>
+      {activeScreen !== "GLOBAL_OVERVIEW" && activeAccount && (
+        <div key={activeAccount.id} className="space-y-5 zxz-stage-enter">
+          {/* Account Screen Banner Header */}
+          <div className="zxz-card p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              {(() => {
+                const AccIcon = getAccountIcon(activeAccount.id);
+                return (
+                  <div
+                    className="w-12 h-12 rounded-2xl flex items-center justify-center text-white shrink-0"
+                    style={{ backgroundColor: activeAccount.accentHex }}
+                  >
+                    <AccIcon className="w-6 h-6" />
+                  </div>
+                );
+              })()}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base sm:text-lg font-bold text-[#0F172A] truncate">
+                    {isEs ? activeAccount.labelEs : activeAccount.labelEn}
+                  </h2>
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-[#F1F5F9] text-[#0F172A] border border-[#CBD5E1]">
+                    {activeAccount.nativeCurrency === "USD" ? "$ USD" : "₡ CRC"}
+                  </span>
+                </div>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  {activeAccount.nativeCurrency === "USD"
+                    ? `${isEs ? "Saldo equivalente:" : "Equivalent balance:"} ${fmtCRC(
+                        activeAccount.availableBalanceCRC
+                      )} • ${activeAccount.movements.length} ${
+                        isEs ? "movimientos registrados" : "recorded movements"
+                      }`
+                    : `${isEs ? "Saldo equivalente:" : "Equivalent balance:"} ${fmtUSD(
+                        activeAccount.availableBalanceUSD
+                      )} • ${activeAccount.movements.length} ${
+                        isEs ? "movimientos registrados" : "recorded movements"
+                      }`}
+                </p>
+              </div>
+            </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
-          {accounts.map((acc) => {
-            const AccIcon = getAccountIcon(acc.id);
-            const isExpanded = Boolean(expandedAccounts[acc.id]);
-            const isNativeUSD = acc.nativeCurrency === "USD";
-            const totalCostsOutCRC = acc.realCostsDrawnCRC + acc.expensesDrawnCRC;
-            const totalCostsOutUSD = acc.realCostsDrawnUSD + acc.expensesDrawnUSD;
-            const isNegative = acc.availableBalanceCRC < 0;
+            {/* Account-Scoped Actions */}
+            <div className="flex flex-wrap items-center gap-2">
+              {canManageCash && (
+                <button
+                  type="button"
+                  onClick={() => openModal("OPENING_BALANCE", activeAccount.id)}
+                  className="zxz-btn-secondary !min-h-[38px] !px-3 !text-xs"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{isEs ? "Saldo Inicial" : "Opening Balance"}</span>
+                </button>
+              )}
+              {canManageCash && (
+                <button
+                  type="button"
+                  onClick={() => openModal("TRANSFER", activeAccount.id)}
+                  className="zxz-btn-secondary !min-h-[38px] !px-3 !text-xs"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                  <span>{isEs ? "Transferir" : "Transfer"}</span>
+                </button>
+              )}
+              {canManageCash && (
+                <button
+                  type="button"
+                  onClick={() => openModal("EXPENSE", activeAccount.id)}
+                  className="zxz-btn-secondary !min-h-[38px] !px-3 !text-xs"
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>{isEs ? "+ Costo / Gasto" : "+ Cost / Expense"}</span>
+                </button>
+              )}
+              {canRegisterPayout && (
+                <button
+                  type="button"
+                  onClick={() => openModal("PROFIT_PAYOUT", activeAccount.id)}
+                  className="zxz-btn-primary !min-h-[38px] !px-3.5 !text-xs"
+                >
+                  <Coins className="w-3.5 h-3.5" />
+                  <span>{isEs ? "Retiro de Ganancia" : "Profit Payout"}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 4 Account-Dedicated Executive KPI Cards */}
+          {(() => {
+            const isNativeUSD = activeAccount.nativeCurrency === "USD";
+            const accPrefix = isNativeUSD ? "$" : "₡";
+            const accDec = isNativeUSD ? 2 : 0;
+            const totalInflowsNative = isNativeUSD
+              ? activeAccount.orderInflowsUSD +
+                activeAccount.openingBalanceUSD +
+                activeAccount.depositsUSD +
+                activeAccount.transfersInUSD
+              : activeAccount.orderInflowsCRC +
+                activeAccount.openingBalanceCRC +
+                activeAccount.depositsCRC +
+                activeAccount.transfersInCRC;
+            const totalCostsNative = isNativeUSD
+              ? activeAccount.realCostsDrawnUSD + activeAccount.expensesDrawnUSD
+              : activeAccount.realCostsDrawnCRC + activeAccount.expensesDrawnCRC;
+            const payoutsNative = isNativeUSD
+              ? activeAccount.profitPayoutsUSD
+              : activeAccount.profitPayoutsCRC;
+            const availNative = isNativeUSD
+              ? activeAccount.availableBalanceUSD
+              : activeAccount.availableBalanceCRC;
 
             return (
-              <section
-                key={acc.id}
-                className="zxz-card overflow-hidden flex flex-col border-[#E2E8F0]"
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
+                <MetalicKpiCard
+                  icon={Wallet}
+                  label={isEs ? "Efectivo Disponible en Cuenta" : "Available Account Cash"}
+                  value={availNative}
+                  prefix={accPrefix}
+                  decimals={accDec}
+                  badgeText={activeAccount.nativeCurrency}
+                  badgeTone={availNative >= 0 ? "positive" : "negative"}
+                  subtitle={
+                    isNativeUSD
+                      ? `≈ ${fmtCRC(activeAccount.availableBalanceCRC)}`
+                      : `≈ ${fmtUSD(activeAccount.availableBalanceUSD)}`
+                  }
+                  accentLeft
+                />
+
+                <MetalicKpiCard
+                  icon={ArrowDownLeft}
+                  label={isEs ? "Total Entradas a Cuenta" : "Total Account Inflows"}
+                  value={totalInflowsNative}
+                  prefix={accPrefix}
+                  decimals={accDec}
+                  badgeText={`${activeAccount.orderPaymentsCount} ${isEs ? "pagos" : "pmts"}`}
+                  badgeTone="info"
+                  subtitle={`${isEs ? "Órdenes:" : "Orders:"} ${
+                    isNativeUSD
+                      ? fmtUSD(activeAccount.orderInflowsUSD)
+                      : fmtCRC(activeAccount.orderInflowsCRC)
+                  } • ${isEs ? "Inicial:" : "Open:"} ${
+                    isNativeUSD
+                      ? fmtUSD(activeAccount.openingBalanceUSD)
+                      : fmtCRC(activeAccount.openingBalanceCRC)
+                  }`}
+                />
+
+                <MetalicKpiCard
+                  icon={Receipt}
+                  label={isEs ? "Costos y Gastos Debitados" : "Costs & Expenses Drawn"}
+                  value={totalCostsNative}
+                  prefix={accPrefix}
+                  decimals={accDec}
+                  badgeText={`${activeAccount.realCostsCount + activeAccount.expensesCount}`}
+                  badgeTone="neutral"
+                  subtitle={`${isEs ? "Repuestos/Envíos:" : "Order costs:"} ${
+                    isNativeUSD
+                      ? fmtUSD(activeAccount.realCostsDrawnUSD)
+                      : fmtCRC(activeAccount.realCostsDrawnCRC)
+                  } • ${isEs ? "Gastos:" : "Exp:"} ${
+                    isNativeUSD
+                      ? fmtUSD(activeAccount.expensesDrawnUSD)
+                      : fmtCRC(activeAccount.expensesDrawnCRC)
+                  }`}
+                />
+
+                <MetalicKpiCard
+                  icon={Users}
+                  label={isEs ? "Retiros de Ganancia" : "Profit Payouts"}
+                  value={payoutsNative}
+                  prefix={accPrefix}
+                  decimals={accDec}
+                  badgeText={`${activeAccount.profitPayoutsCount}`}
+                  badgeTone="warning"
+                  subtitle={
+                    activeAccount.transfersOutCRC > 0
+                      ? `${isEs ? "Transf. salientes:" : "Transfers out:"} ${
+                          isNativeUSD
+                            ? fmtUSD(activeAccount.transfersOutUSD)
+                            : fmtCRC(activeAccount.transfersOutCRC)
+                        }`
+                      : `${activeAccountPayoutsByRecipient.length} ${
+                          isEs ? "beneficiario(s)" : "recipient(s)"
+                        }`
+                  }
+                />
+              </div>
+            );
+          })()}
+
+          {/* Account Inner Workspace Card (Movements | Costs & Expenses | Profit Payouts | Transfers) */}
+          <div className="zxz-card overflow-hidden">
+            <div className="px-4 sm:px-5 pt-3 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center gap-4 sm:gap-6 overflow-x-auto">
+              <button
+                type="button"
+                onClick={() => setAccountTab("MOVEMENTS")}
+                className={`pb-3 text-xs font-bold border-b-2 transition whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                  accountTab === "MOVEMENTS"
+                    ? "border-[#C02030] text-[#0F172A]"
+                    : "border-transparent text-[#64748B] hover:text-[#0F172A]"
+                }`}
               >
-                {/* Account Header Strip */}
-                <div className="p-4 sm:p-5 border-b border-[#E2E8F0] space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div
-                        className="w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0"
-                        style={{ backgroundColor: acc.accentHex }}
-                      >
-                        <AccIcon className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <h3 className="text-sm font-bold text-[#0F172A] truncate">
-                          {isEs ? acc.labelEs : acc.labelEn}
-                        </h3>
-                        <span className="text-[11px] text-[#64748B] block">
-                          {isNativeUSD
-                            ? isEs
-                              ? "Cuenta en Dólares ($ USD)"
-                              : "US Dollars Account ($ USD)"
-                            : isEs
-                            ? "Cuenta en Colones (₡ CRC)"
-                            : "Costa Rican Colones Account (₡ CRC)"}
-                        </span>
-                      </div>
-                    </div>
+                <ListFilter className="w-3.5 h-3.5" />
+                <span>{isEs ? "Movimientos de Cuenta" : "Account Movements"}</span>
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-white border border-[#E2E8F0] text-[#334155]">
+                  {activeAccount.movements.length}
+                </span>
+              </button>
 
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-[#F1F5F9] text-[#0F172A] border border-[#E2E8F0] shrink-0">
-                      {acc.nativeCurrency}
-                    </span>
+              <button
+                type="button"
+                onClick={() => setAccountTab("COSTS")}
+                className={`pb-3 text-xs font-bold border-b-2 transition whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                  accountTab === "COSTS"
+                    ? "border-[#C02030] text-[#0F172A]"
+                    : "border-transparent text-[#64748B] hover:text-[#0F172A]"
+                }`}
+              >
+                <Receipt className="w-3.5 h-3.5" />
+                <span>{isEs ? "Costos y Gastos" : "Costs & Expenses"}</span>
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-white border border-[#E2E8F0] text-[#334155]">
+                  {activeAccountCostsAndExpenses.length}
+                </span>
+                {unassignedRealCosts.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A]">
+                    +{unassignedRealCosts.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAccountTab("PAYOUTS")}
+                className={`pb-3 text-xs font-bold border-b-2 transition whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                  accountTab === "PAYOUTS"
+                    ? "border-[#C02030] text-[#0F172A]"
+                    : "border-transparent text-[#64748B] hover:text-[#0F172A]"
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>{isEs ? "Retiros de Ganancias" : "Profit Payouts"}</span>
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-white border border-[#E2E8F0] text-[#334155]">
+                  {activeAccountPayouts.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAccountTab("TRANSFERS")}
+                className={`pb-3 text-xs font-bold border-b-2 transition whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                  accountTab === "TRANSFERS"
+                    ? "border-[#C02030] text-[#0F172A]"
+                    : "border-transparent text-[#64748B] hover:text-[#0F172A]"
+                }`}
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+                <span>
+                  {isEs ? "Transferencias y Saldos" : "Transfers & Balances"}
+                </span>
+              </button>
+            </div>
+
+            {/* ACCOUNT TAB 1: FULL CHRONOLOGICAL MOVEMENTS */}
+            {accountTab === "MOVEMENTS" && (
+              <div className="p-4 sm:p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="relative flex-1 max-w-sm">
+                    <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={movementSearch}
+                      onChange={(e) => setMovementSearch(e.target.value)}
+                      placeholder={
+                        isEs
+                          ? "Buscar #orden, persona, proveedor..."
+                          : "Search #order, recipient, supplier..."
+                      }
+                      className="zxz-input !pl-8 !h-9 !text-xs"
+                    />
                   </div>
 
-                  {/* Available Balance Primary Display */}
-                  <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] block">
-                      {isEs ? "Efectivo Disponible Actual" : "Current Available Cash"}
-                    </span>
-                    <div
-                      className={`text-2xl font-bold font-mono tabular-nums tracking-tight mt-0.5 ${
-                        isNegative ? "text-[#991B1B]" : "text-[#0F172A]"
-                      }`}
-                    >
-                      {isNativeUSD
-                        ? fmtUSD(acc.availableBalanceUSD)
-                        : fmtCRC(acc.availableBalanceCRC)}
-                    </div>
-                    <span className="text-[11px] font-mono tabular-nums text-[#64748B] block mt-0.5">
-                      {isNativeUSD
-                        ? `≈ ${fmtCRC(acc.availableBalanceCRC)}`
-                        : `≈ ${fmtUSD(acc.availableBalanceUSD)}`}
-                    </span>
-                  </div>
-
-                  {/* Key Metrics 2x2 Grid */}
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="p-2.5 rounded-xl bg-white border border-[#E2E8F0]">
-                      <span className="text-[10px] font-semibold uppercase text-[#64748B] block">
-                        {isEs ? "Ingresos Órdenes" : "Order Inflows"} ({acc.orderPaymentsCount})
-                      </span>
-                      <span className="font-mono font-bold text-[#065F46] tabular-nums block mt-0.5">
-                        +{isNativeUSD ? fmtUSD(acc.orderInflowsUSD) : fmtCRC(acc.orderInflowsCRC)}
-                      </span>
-                    </div>
-
-                    <div className="p-2.5 rounded-xl bg-white border border-[#E2E8F0]">
-                      <span className="text-[10px] font-semibold uppercase text-[#64748B] block">
-                        {isEs ? "Saldo Inicial / Dep." : "Opening / Dep."}
-                      </span>
-                      <span className="font-mono font-bold text-[#0F172A] tabular-nums block mt-0.5">
-                        {isNativeUSD
-                          ? fmtUSD(acc.openingBalanceUSD + acc.depositsUSD)
-                          : fmtCRC(acc.openingBalanceCRC + acc.depositsCRC)}
-                      </span>
-                    </div>
-
-                    <div className="p-2.5 rounded-xl bg-white border border-[#E2E8F0]">
-                      <span className="text-[10px] font-semibold uppercase text-[#64748B] block">
-                        {isEs ? "Costos y Gastos" : "Costs & Expenses"} (
-                        {acc.realCostsCount + acc.expensesCount})
-                      </span>
-                      <span className="font-mono font-bold text-[#991B1B] tabular-nums block mt-0.5">
-                        -{isNativeUSD ? fmtUSD(totalCostsOutUSD) : fmtCRC(totalCostsOutCRC)}
-                      </span>
-                    </div>
-
-                    <div className="p-2.5 rounded-xl bg-white border border-[#E2E8F0]">
-                      <span className="text-[10px] font-semibold uppercase text-[#64748B] block">
-                        {isEs ? "Retiros Ganancia" : "Profit Payouts"} ({acc.profitPayoutsCount})
-                      </span>
-                      <span className="font-mono font-bold text-[#B45309] tabular-nums block mt-0.5">
-                        -{isNativeUSD ? fmtUSD(acc.profitPayoutsUSD) : fmtCRC(acc.profitPayoutsCRC)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Inter-Account Transfers Net Line (shown if any transfers exist) */}
-                  {(acc.transfersInCRC > 0 || acc.transfersOutCRC > 0) && (
-                    <div className="flex items-center justify-between text-[11px] px-2.5 py-1.5 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-[#1E40AF] font-mono tabular-nums">
-                      <span className="font-sans font-semibold">
-                        {isEs ? "Transferencias:" : "Transfers:"}
-                      </span>
-                      <span>
-                        +{isNativeUSD ? fmtUSD(acc.transfersInUSD) : fmtCRC(acc.transfersInCRC)} / -
-                        {isNativeUSD ? fmtUSD(acc.transfersOutUSD) : fmtCRC(acc.transfersOutCRC)}
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Per-Account Quick Actions */}
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    {canManageCash && (
+                  <div className="inline-flex rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-1 self-start sm:self-auto">
+                    {(
+                      [
+                        { id: "ALL", es: "Todos", en: "All" },
+                        { id: "IN", es: "Entradas (+)", en: "Inflows (+)" },
+                        { id: "OUT", es: "Salidas (-)", en: "Outflows (-)" },
+                      ] as const
+                    ).map((opt) => (
                       <button
+                        key={opt.id}
                         type="button"
-                        onClick={() => openModal("EXPENSE", acc.id)}
-                        className="zxz-btn-secondary !min-h-[34px] !px-2.5 !py-1 !text-[11px] flex-1"
+                        onClick={() => setMovementDirectionFilter(opt.id)}
+                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                          movementDirectionFilter === opt.id
+                            ? "bg-[#0F172A] text-white"
+                            : "text-[#64748B] hover:text-[#0F172A]"
+                        }`}
                       >
-                        <Receipt className="w-3 h-3" />
-                        <span>{isEs ? "+ Gasto" : "+ Expense"}</span>
+                        {isEs ? opt.es : opt.en}
                       </button>
-                    )}
-                    {canRegisterPayout && (
-                      <button
-                        type="button"
-                        onClick={() => openModal("PROFIT_PAYOUT", acc.id)}
-                        className="zxz-btn-secondary !min-h-[34px] !px-2.5 !py-1 !text-[11px] flex-1"
-                      >
-                        <Coins className="w-3 h-3 text-[#C02030]" />
-                        <span>{isEs ? "+ Retiro" : "+ Payout"}</span>
-                      </button>
-                    )}
-                    {canManageCash && (
-                      <button
-                        type="button"
-                        onClick={() => openModal("OPENING_BALANCE", acc.id)}
-                        className="zxz-btn-secondary !min-h-[34px] !px-2.5 !py-1 !text-[11px]"
-                        title={isEs ? "Registrar saldo inicial" : "Record opening balance"}
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>{isEs ? "Inicial" : "Opening"}</span>
-                      </button>
-                    )}
+                    ))}
                   </div>
                 </div>
 
-                {/* Collapsible Account Movements Ledger */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setExpandedAccounts((prev) => ({ ...prev, [acc.id]: !prev[acc.id] }))
-                  }
-                  className="w-full px-4 py-2.5 bg-[#F8FAFC] hover:bg-[#F1F5F9] flex items-center justify-between text-xs font-semibold text-[#334155] transition cursor-pointer"
-                >
-                  <span>
+                {activeAccountMovements.length === 0 ? (
+                  <div className="p-10 rounded-xl border border-dashed border-[#CBD5E1] text-center text-xs text-[#64748B]">
                     {isEs
-                      ? `Movimientos de esta cuenta (${acc.movements.length})`
-                      : `Account movements (${acc.movements.length})`}
-                  </span>
-                  {isExpanded ? (
-                    <ChevronUp className="w-4 h-4 text-[#64748B]" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-[#64748B]" />
-                  )}
-                </button>
-
-                {isExpanded && (
-                  <div className="divide-y divide-[#E2E8F0] max-h-80 overflow-y-auto bg-white">
-                    {acc.movements.length === 0 ? (
-                      <div className="p-5 text-center text-xs text-[#64748B]">
-                        {isEs
-                          ? "Aún no hay movimientos registrados en esta cuenta."
-                          : "No movements recorded on this account yet."}
-                      </div>
-                    ) : (
-                      acc.movements.map((mv) => (
+                      ? "No hay movimientos registrados para esta cuenta con los filtros actuales."
+                      : "No movements recorded on this account for the current filters."}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden bg-white">
+                    {activeAccountMovements.map((mv) => {
+                      const isNativeUSD = activeAccount.nativeCurrency === "USD";
+                      return (
                         <div
                           key={mv.id}
-                          className="px-4 py-2.5 flex items-start justify-between gap-2.5 text-xs hover:bg-[#F8FAFC]"
+                          className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs hover:bg-[#F8FAFC]"
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-2">
                               {mv.direction === "IN" ? (
-                                <ArrowDownLeft className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                                <span className="w-6 h-6 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-[#059669] flex items-center justify-center shrink-0">
+                                  <ArrowDownLeft className="w-3.5 h-3.5" />
+                                </span>
                               ) : (
-                                <ArrowUpRight className="w-3.5 h-3.5 text-[#C02030] shrink-0" />
+                                <span className="w-6 h-6 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-[#C02030] flex items-center justify-center shrink-0">
+                                  <ArrowUpRight className="w-3.5 h-3.5" />
+                                </span>
                               )}
                               <span className="font-semibold text-[#0F172A] truncate">
                                 {isEs ? mv.titleEs : mv.titleEn}
                               </span>
                             </div>
-                            <div className="text-[11px] text-[#64748B] pl-5 flex flex-wrap items-center gap-x-2">
+                            <div className="text-[11px] text-[#64748B] pl-8 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                               <span className="font-mono">
                                 {new Date(mv.occurredAt).toLocaleDateString(
                                   isEs ? "es-CR" : "en-US"
                                 )}
                               </span>
-                              {mv.subtitle && <span className="truncate">{mv.subtitle}</span>}
+                              {mv.subtitle && <span>• {mv.subtitle}</span>}
+                              {mv.registeredBy && <span>• {mv.registeredBy}</span>}
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
-                            <div className="text-right font-mono tabular-nums">
+                          <div className="flex items-center justify-between sm:justify-end gap-3 pl-8 sm:pl-0 shrink-0">
+                            <div className="text-left sm:text-right font-mono tabular-nums">
                               <span
-                                className={`font-bold block ${
+                                className={`font-bold text-sm block ${
                                   mv.direction === "IN" ? "text-[#065F46]" : "text-[#991B1B]"
                                 }`}
                               >
@@ -1054,6 +1238,7 @@ export function CashOrganizationTab({
                                 {isNativeUSD ? fmtCRC(mv.amountCRC) : fmtUSD(mv.amountUSD)}
                               </span>
                             </div>
+
                             {mv.deletableLedgerId &&
                               ((mv.kind === "PROFIT_PAYOUT" && canRegisterPayout) ||
                                 (mv.kind !== "PROFIT_PAYOUT" && canManageCash)) && (
@@ -1065,7 +1250,7 @@ export function CashOrganizationTab({
                                       label: isEs ? mv.titleEs : mv.titleEn,
                                     })
                                   }
-                                  className="w-7 h-7 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-red-100 flex items-center justify-center cursor-pointer"
+                                  className="w-8 h-8 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-red-100 flex items-center justify-center cursor-pointer"
                                   title={isEs ? "Eliminar movimiento" : "Delete movement"}
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -1073,619 +1258,862 @@ export function CashOrganizationTab({
                               )}
                           </div>
                         </div>
-                      ))
-                    )}
+                      );
+                    })}
                   </div>
                 )}
-              </section>
-            );
-          })}
-        </div>
-      </div>
+              </div>
+            )}
 
-      {/* =====================================================================
-          SUB-NAVIGATION WORKSPACE (Costs & Expenses | Profit Payouts | Transfers)
-         ===================================================================== */}
-      <div className="zxz-card overflow-hidden">
-        <div className="px-4 sm:px-5 pt-3 border-b border-[#E2E8F0] bg-[#F8FAFC] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-4 sm:gap-6 overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => setActiveSubTab("COSTS")}
-              className={`pb-3 text-xs font-bold border-b-2 transition whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                activeSubTab === "COSTS"
-                  ? "border-[#C02030] text-[#0F172A]"
-                  : "border-transparent text-[#64748B] hover:text-[#0F172A]"
-              }`}
-            >
-              <Receipt className="w-3.5 h-3.5" />
-              <span>{isEs ? "Costos y Gastos por Cuenta" : "Costs & Expenses by Account"}</span>
-              {unassignedRealCosts.length > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A]">
-                  {unassignedRealCosts.length}
-                </span>
-              )}
-            </button>
+            {/* ACCOUNT TAB 2: COSTS & EXPENSES FOR THIS ACCOUNT (+ 1-click Assign Unassigned) */}
+            {accountTab === "COSTS" && (
+              <div className="p-4 sm:p-5 space-y-5">
+                {/* Quick Assign Unassigned Order Real Costs directly to THIS account */}
+                {unassignedRealCosts.length > 0 && canManageCash && (
+                  <div className="rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] p-4 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div>
+                        <h3 className="text-xs font-bold text-[#92400E] flex items-center gap-1.5">
+                          <AlertCircle className="w-4 h-4 shrink-0" />
+                          <span>
+                            {isEs
+                              ? `Costos Reales de Órdenes sin Cuenta (${unassignedRealCosts.length})`
+                              : `Unassigned Order Real Costs (${unassignedRealCosts.length})`}
+                          </span>
+                        </h3>
+                        <p className="text-[11px] text-[#92400E]/90 mt-0.5">
+                          {isEs
+                            ? `Asigna directamente a ${activeAccount.shortEs} los costos de repuestos o envíos que salieron de esta cuenta.`
+                            : `Assign parts or shipping costs paid from ${activeAccount.shortEn} directly to this account.`}
+                        </p>
+                      </div>
 
-            <button
-              type="button"
-              onClick={() => setActiveSubTab("PAYOUTS")}
-              className={`pb-3 text-xs font-bold border-b-2 transition whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                activeSubTab === "PAYOUTS"
-                  ? "border-[#C02030] text-[#0F172A]"
-                  : "border-transparent text-[#64748B] hover:text-[#0F172A]"
-              }`}
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span>{isEs ? "Retiros de Ganancias" : "Profit Payouts"}</span>
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-[#F1F5F9] text-[#334155] border border-[#E2E8F0]">
-                {payload?.payouts.length || 0}
-              </span>
-            </button>
+                      {selectedCostIds.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={assigningCosts}
+                          onClick={() =>
+                            handleAssignRealCosts(selectedCostIds, activeAccount.id)
+                          }
+                          className="zxz-btn-primary !min-h-[36px] !px-3 !text-xs shrink-0"
+                        >
+                          {assigningCosts
+                            ? isEs
+                              ? "Asignando..."
+                              : "Assigning..."
+                            : isEs
+                            ? `Asignar (${selectedCostIds.length}) a ${activeAccount.shortEs}`
+                            : `Assign (${selectedCostIds.length}) to ${activeAccount.shortEn}`}
+                        </button>
+                      )}
+                    </div>
 
-            <button
-              type="button"
-              onClick={() => setActiveSubTab("TRANSFERS")}
-              className={`pb-3 text-xs font-bold border-b-2 transition whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                activeSubTab === "TRANSFERS"
-                  ? "border-[#C02030] text-[#0F172A]"
-                  : "border-transparent text-[#64748B] hover:text-[#0F172A]"
-              }`}
-            >
-              <ArrowLeftRight className="w-3.5 h-3.5" />
-              <span>
-                {isEs ? "Transferencias y Saldos Iniciales" : "Transfers & Opening Balances"}
-              </span>
-            </button>
-          </div>
+                    <div className="space-y-2">
+                      {unassignedRealCosts.map((rc) => {
+                        const checked = selectedCostIds.includes(rc.id);
+                        return (
+                          <div
+                            key={rc.id}
+                            className="p-3 rounded-xl bg-white border border-[#FDE68A] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedCostIds((prev) =>
+                                    checked
+                                      ? prev.filter((id) => id !== rc.id)
+                                      : [...prev, rc.id]
+                                  )
+                                }
+                                className="mt-0.5 text-[#0F172A] cursor-pointer shrink-0"
+                              >
+                                {checked ? (
+                                  <CheckSquare className="w-4 h-4 text-[#C02030]" />
+                                ) : (
+                                  <Square className="w-4 h-4 text-[#94A3B8]" />
+                                )}
+                              </button>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono font-bold text-[#0F172A]">
+                                    #{rc.orderNumber}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#F1F5F9] text-[#334155]">
+                                    {rc.entryType === "SHIPPING_COST"
+                                      ? isEs
+                                        ? "ENVÍO"
+                                        : "SHIPPING"
+                                      : isEs
+                                      ? "REPUESTO"
+                                      : "PARTS"}
+                                  </span>
+                                  <span className="font-medium text-[#334155] truncate">
+                                    {rc.itemTitle || rc.supplierName || "—"}
+                                  </span>
+                                </div>
+                                <span className="text-[11px] font-mono text-[#64748B]">
+                                  {new Date(rc.paidAt).toLocaleDateString(
+                                    isEs ? "es-CR" : "en-US"
+                                  )}{" "}
+                                  • {fmtCRC(rc.amountCRC)} ({fmtUSD(rc.amountUSD)})
+                                </span>
+                              </div>
+                            </div>
 
-          {activeSubTab !== "TRANSFERS" && (
-            <div className="pb-2.5 sm:pb-2 w-full sm:w-56">
-              <BackdoorSelect
-                value={accountFilter}
-                onChange={setAccountFilter}
-                options={[
-                  { value: "ALL", label: isEs ? "Todas las cuentas" : "All accounts" },
-                  ...accountSelectOptions,
-                ]}
-              />
-            </div>
-          )}
-        </div>
+                            <button
+                              type="button"
+                              disabled={assigningCosts}
+                              onClick={() => handleAssignRealCosts([rc.id], activeAccount.id)}
+                              className="px-3 py-1.5 rounded-lg border border-[#0F172A] bg-[#0F172A] text-white hover:bg-[#1E293B] text-[11px] font-semibold transition cursor-pointer shrink-0"
+                            >
+                              {isEs
+                                ? `Asignar a ${activeAccount.shortEs}`
+                                : `Assign to ${activeAccount.shortEn}`}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
-        {/* SUB-TAB 1: COSTS & EXPENSES BY ACCOUNT */}
-        {activeSubTab === "COSTS" && (
-          <div className="p-4 sm:p-5 space-y-5">
-            {/* Unassigned Real Order Costs Queue */}
-            {unassignedRealCosts.length > 0 && (
-              <div className="rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] p-4 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div>
-                    <h3 className="text-xs font-bold text-[#92400E] flex items-center gap-1.5">
-                      <AlertCircle className="w-4 h-4 shrink-0" />
-                      <span>
-                        {isEs
-                          ? `Costos Reales de Órdenes sin Cuenta Asignada (${unassignedRealCosts.length})`
-                          : `Unassigned Order Real Costs (${unassignedRealCosts.length})`}
-                      </span>
-                    </h3>
-                    <p className="text-[11px] text-[#92400E]/90 mt-0.5">
+                    <h3 className="text-xs font-bold text-[#0F172A]">
                       {isEs
-                        ? "Selecciona de cuál cuenta bancaria o PayPal salió cada pago de repuesto/envío para descontarlo del saldo."
-                        : "Choose which bank account or PayPal funded each parts/shipping cost to deduct it from the balance."}
+                        ? `Costos y Gastos Debitados de ${activeAccount.shortEs} (${activeAccountCostsAndExpenses.length})`
+                        : `Costs & Expenses Drawn from ${activeAccount.shortEn} (${activeAccountCostsAndExpenses.length})`}
+                    </h3>
+                    <p className="text-[11px] text-[#64748B]">
+                      {isEs
+                        ? "Repuestos, envíos reales de órdenes y gastos operativos pagados desde esta cuenta."
+                        : "Order parts, real shipping costs, and operating expenses paid from this account."}
                     </p>
                   </div>
+                  {canManageCash && (
+                    <button
+                      type="button"
+                      onClick={() => openModal("EXPENSE", activeAccount.id)}
+                      className="zxz-btn-primary !min-h-[38px] !px-3.5 !text-xs w-full sm:w-auto"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{isEs ? "Registrar Gasto en Esta Cuenta" : "Record Expense Here"}</span>
+                    </button>
+                  )}
+                </div>
 
-                  {canManageCash && selectedCostIds.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <BackdoorSelect
-                        value={bulkAssignAccount}
-                        onChange={(v) => setBulkAssignAccount(v as CashAccountId)}
-                        className="w-48"
-                        options={accountSelectOptions}
-                      />
+                {activeAccountCostsAndExpenses.length === 0 ? (
+                  <div className="p-8 rounded-xl border border-dashed border-[#CBD5E1] text-center text-xs text-[#64748B]">
+                    {isEs
+                      ? "No hay costos ni gastos registrados en esta cuenta todavía."
+                      : "No costs or expenses recorded on this account yet."}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden bg-white">
+                    {activeAccountCostsAndExpenses.map((row) => {
+                      const isNativeUSD = activeAccount.nativeCurrency === "USD";
+                      return (
+                        <div
+                          key={`${row.source}_${row.id}`}
+                          className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs hover:bg-[#F8FAFC]"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                  row.source === "ORDER_REAL_COST"
+                                    ? "bg-[#EFF6FF] text-[#1E40AF] border-[#BFDBFE]"
+                                    : "bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]"
+                                }`}
+                              >
+                                {row.source === "ORDER_REAL_COST"
+                                  ? isEs
+                                    ? "COSTO ORDEN"
+                                    : "ORDER COST"
+                                  : isEs
+                                  ? "GASTO CAJA"
+                                  : "EXPENSE"}
+                              </span>
+                              <span className="font-semibold text-[#0F172A]">{row.title}</span>
+                            </div>
+                            <div className="text-[11px] text-[#64748B] flex flex-wrap items-center gap-2">
+                              <span className="font-mono">
+                                {new Date(row.occurredAt).toLocaleDateString(
+                                  isEs ? "es-CR" : "en-US"
+                                )}
+                              </span>
+                              {row.subtitle && <span>• {row.subtitle}</span>}
+                              <span>• {row.registeredBy}</span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                            <div className="text-left sm:text-right font-mono tabular-nums">
+                              <span className="font-bold text-[#991B1B] block">
+                                -{isNativeUSD ? fmtUSD(row.amountUSD) : fmtCRC(row.amountCRC)}
+                              </span>
+                              <span className="text-[10px] text-[#64748B]">
+                                {isNativeUSD ? fmtCRC(row.amountCRC) : fmtUSD(row.amountUSD)}
+                              </span>
+                            </div>
+
+                            {row.source === "MANUAL_EXPENSE" && canManageCash && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDeleteTarget({ id: row.id, label: row.title })
+                                }
+                                className="w-8 h-8 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-red-100 flex items-center justify-center cursor-pointer"
+                                title={isEs ? "Eliminar gasto" : "Delete expense"}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ACCOUNT TAB 3: PROFIT PAYOUTS FROM THIS ACCOUNT */}
+            {accountTab === "PAYOUTS" && (
+              <div className="p-4 sm:p-5 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div>
+                    <h3 className="text-xs font-bold text-[#0F172A]">
+                      {isEs
+                        ? `Retiros de Ganancias desde ${activeAccount.shortEs}`
+                        : `Profit Payouts from ${activeAccount.shortEn}`}
+                    </h3>
+                    <p className="text-[11px] text-[#64748B]">
+                      {isEs
+                        ? "Historial de retiros de utilidades pagados desde esta cuenta por beneficiario."
+                        : "History of profit payouts disbursed from this account per recipient."}
+                    </p>
+                  </div>
+                  {canRegisterPayout && (
+                    <button
+                      type="button"
+                      onClick={() => openModal("PROFIT_PAYOUT", activeAccount.id)}
+                      className="zxz-btn-primary !min-h-[38px] !px-3.5 !text-xs w-full sm:w-auto"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{isEs ? "Registrar Retiro Aquí" : "Register Payout Here"}</span>
+                    </button>
+                  )}
+                </div>
+
+                {activeAccountPayoutsByRecipient.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {activeAccountPayoutsByRecipient.map((rec) => {
+                      const isNativeUSD = activeAccount.nativeCurrency === "USD";
+                      return (
+                        <div
+                          key={rec.recipientName}
+                          className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-[#0F172A] truncate">
+                              {rec.recipientName}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-white border border-[#E2E8F0] text-[#334155]">
+                              {rec.count} {isEs ? "retiro(s)" : "payout(s)"}
+                            </span>
+                          </div>
+                          <div className="font-mono tabular-nums font-bold text-base text-[#0F172A]">
+                            {isNativeUSD ? fmtUSD(rec.totalUSD) : fmtCRC(rec.totalCRC)}
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-[#64748B] font-mono">
+                            <span>
+                              {isNativeUSD ? fmtCRC(rec.totalCRC) : fmtUSD(rec.totalUSD)}
+                            </span>
+                            <span>
+                              {new Date(rec.lastPayoutAt).toLocaleDateString(
+                                isEs ? "es-CR" : "en-US"
+                              )}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {activeAccountPayouts.length === 0 ? (
+                  <div className="p-8 rounded-xl border border-dashed border-[#CBD5E1] text-center text-xs text-[#64748B]">
+                    {isEs
+                      ? "No se han registrado retiros de ganancias desde esta cuenta."
+                      : "No profit payouts recorded from this account yet."}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden bg-white">
+                    {activeAccountPayouts.map((p) => (
+                      <div
+                        key={p.id}
+                        className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs hover:bg-[#F8FAFC]"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <span className="font-bold text-[#0F172A] block">
+                            {p.recipientName || (isEs ? "Beneficiario" : "Recipient")}
+                          </span>
+                          <div className="text-[11px] text-[#64748B] flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1 font-mono">
+                              <Calendar className="w-3 h-3" />
+                              {new Date(p.occurredAt).toLocaleDateString(
+                                isEs ? "es-CR" : "en-US"
+                              )}
+                            </span>
+                            {p.description && <span>• {p.description}</span>}
+                            <span>• {p.registeredBy}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                          <div className="text-left sm:text-right font-mono tabular-nums">
+                            <span className="font-bold text-[#0F172A] block">
+                              {p.currency === "USD"
+                                ? fmtUSD(p.amountOriginal)
+                                : fmtCRC(p.amountOriginal)}
+                            </span>
+                            <span className="text-[10px] text-[#64748B]">
+                              {p.currency === "USD"
+                                ? `≈ ${fmtCRC(p.amountCRC)}`
+                                : `≈ ${fmtUSD(p.amountUSD)}`}
+                            </span>
+                          </div>
+                          {canRegisterPayout && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteTarget({
+                                  id: p.id,
+                                  label: `${isEs ? "Retiro de" : "Payout to"} ${
+                                    p.recipientName || ""
+                                  }`,
+                                })
+                              }
+                              className="w-8 h-8 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-red-100 flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ACCOUNT TAB 4: TRANSFERS & OPENING BALANCES FOR THIS ACCOUNT */}
+            {accountTab === "TRANSFERS" && (
+              <div className="p-4 sm:p-5 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div>
+                    <h3 className="text-xs font-bold text-[#0F172A]">
+                      {isEs
+                        ? `Transferencias y Saldos Iniciales — ${activeAccount.shortEs}`
+                        : `Transfers & Opening Balances — ${activeAccount.shortEn}`}
+                    </h3>
+                    <p className="text-[11px] text-[#64748B]">
+                      {isEs
+                        ? "Entradas y salidas hacia otras cuentas corporativas y saldos de apertura."
+                        : "Transfers to/from other corporate accounts and starting balances."}
+                    </p>
+                  </div>
+                  {canManageCash && (
+                    <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        disabled={assigningCosts}
-                        onClick={() =>
-                          handleAssignRealCosts(selectedCostIds, bulkAssignAccount)
-                        }
-                        className="zxz-btn-primary !min-h-[38px] !px-3 !text-xs"
+                        onClick={() => openModal("OPENING_BALANCE", activeAccount.id)}
+                        className="zxz-btn-secondary !min-h-[38px] !px-3 !text-xs"
                       >
-                        {assigningCosts
-                          ? isEs
-                            ? "Asignando..."
-                            : "Assigning..."
-                          : isEs
-                          ? `Asignar (${selectedCostIds.length})`
-                          : `Assign (${selectedCostIds.length})`}
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{isEs ? "Saldo Inicial" : "Opening Balance"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openModal("TRANSFER", activeAccount.id)}
+                        className="zxz-btn-primary !min-h-[38px] !px-3.5 !text-xs"
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5" />
+                        <span>{isEs ? "Transferir desde Aquí" : "Transfer From Here"}</span>
                       </button>
                     </div>
                   )}
                 </div>
 
-                <div className="space-y-2">
-                  {unassignedRealCosts.map((rc) => {
-                    const checked = selectedCostIds.includes(rc.id);
-                    return (
-                      <div
-                        key={rc.id}
-                        className="p-3 rounded-xl bg-white border border-[#FDE68A] flex flex-col md:flex-row md:items-center justify-between gap-2.5 text-xs"
-                      >
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          {canManageCash && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSelectedCostIds((prev) =>
-                                  checked ? prev.filter((id) => id !== rc.id) : [...prev, rc.id]
-                                )
-                              }
-                              className="mt-0.5 text-[#0F172A] cursor-pointer shrink-0"
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {/* Transfers involving this account */}
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold text-[#0F172A]">
+                      {isEs
+                        ? `Transferencias (${activeAccountTransfers.length})`
+                        : `Transfers (${activeAccountTransfers.length})`}
+                    </h4>
+                    {activeAccountTransfers.length === 0 ? (
+                      <div className="p-6 rounded-xl border border-dashed border-[#CBD5E1] text-center text-xs text-[#64748B]">
+                        {isEs
+                          ? "Sin transferencias registradas para esta cuenta."
+                          : "No transfers recorded for this account."}
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden bg-white">
+                        {activeAccountTransfers.map((tr) => {
+                          const isOut = tr.accountId === activeAccount.id;
+                          return (
+                            <div
+                              key={tr.id}
+                              className="p-3 flex items-center justify-between gap-2.5 text-xs"
                             >
-                              {checked ? (
-                                <CheckSquare className="w-4 h-4 text-[#C02030]" />
-                              ) : (
-                                <Square className="w-4 h-4 text-[#94A3B8]" />
-                              )}
-                            </button>
-                          )}
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-mono font-bold text-[#0F172A]">
-                                #{rc.orderNumber}
+                              <div className="min-w-0">
+                                <span className="font-semibold text-[#0F172A] block truncate">
+                                  {isOut
+                                    ? `${isEs ? "Hacia" : "To"} ${getAccountLabel(tr.toAccountId)}`
+                                    : `${isEs ? "Desde" : "From"} ${getAccountLabel(tr.accountId)}`}
+                                </span>
+                                <span className="text-[11px] text-[#64748B] font-mono">
+                                  {new Date(tr.occurredAt).toLocaleDateString(
+                                    isEs ? "es-CR" : "en-US"
+                                  )}
+                                  {tr.description ? ` • ${tr.description}` : ""}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span
+                                  className={`font-mono font-bold tabular-nums ${
+                                    isOut ? "text-[#991B1B]" : "text-[#065F46]"
+                                  }`}
+                                >
+                                  {isOut ? "-" : "+"}
+                                  {tr.currency === "USD"
+                                    ? fmtUSD(tr.amountOriginal)
+                                    : fmtCRC(tr.amountOriginal)}
+                                </span>
+                                {canManageCash && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDeleteTarget({
+                                        id: tr.id,
+                                        label: isEs
+                                          ? "Transferencia entre cuentas"
+                                          : "Account transfer",
+                                      })
+                                    }
+                                    className="w-7 h-7 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] flex items-center justify-center cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Opening Balances on this account */}
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold text-[#0F172A]">
+                      {isEs
+                        ? `Saldos Iniciales (${activeAccountOpeningBalances.length})`
+                        : `Opening Balances (${activeAccountOpeningBalances.length})`}
+                    </h4>
+                    {activeAccountOpeningBalances.length === 0 ? (
+                      <div className="p-6 rounded-xl border border-dashed border-[#CBD5E1] text-center text-xs text-[#64748B]">
+                        {isEs
+                          ? "Sin saldos iniciales registrados en esta cuenta."
+                          : "No opening balances recorded on this account."}
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden bg-white">
+                        {activeAccountOpeningBalances.map((ob) => (
+                          <div
+                            key={ob.id}
+                            className="p-3 flex items-center justify-between gap-2.5 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-semibold text-[#0F172A] block truncate">
+                                {ob.description ||
+                                  (isEs ? "Saldo Inicial" : "Opening Balance")}
                               </span>
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#F1F5F9] text-[#334155]">
-                                {rc.entryType === "SHIPPING_COST"
-                                  ? isEs
-                                    ? "ENVÍO"
-                                    : "SHIPPING"
-                                  : isEs
-                                  ? "REPUESTO"
-                                  : "PARTS"}
-                              </span>
-                              <span className="font-medium text-[#334155] truncate">
-                                {rc.itemTitle || rc.supplierName || "—"}
+                              <span className="text-[11px] text-[#64748B] font-mono">
+                                {new Date(ob.occurredAt).toLocaleDateString(
+                                  isEs ? "es-CR" : "en-US"
+                                )}
                               </span>
                             </div>
-                            <span className="text-[11px] font-mono text-[#64748B]">
-                              {new Date(rc.paidAt).toLocaleDateString(
-                                isEs ? "es-CR" : "en-US"
-                              )}{" "}
-                              • {fmtCRC(rc.amountCRC)} ({fmtUSD(rc.amountUSD)})
-                            </span>
-                          </div>
-                        </div>
-
-                        {canManageCash && (
-                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                            {(["COLONES_BANK", "MERAKI_USA_BANK", "PAYPAL"] as CashAccountId[]).map(
-                              (accId) => (
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="font-mono font-bold text-[#065F46] tabular-nums">
+                                +
+                                {ob.currency === "USD"
+                                  ? fmtUSD(ob.amountOriginal)
+                                  : fmtCRC(ob.amountOriginal)}
+                              </span>
+                              {canManageCash && (
                                 <button
-                                  key={accId}
                                   type="button"
-                                  disabled={assigningCosts}
-                                  onClick={() => handleAssignRealCosts([rc.id], accId)}
-                                  className="px-2.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] hover:bg-[#0F172A] hover:text-white hover:border-[#0F172A] text-[11px] font-semibold text-[#334155] transition cursor-pointer"
+                                  onClick={() =>
+                                    setDeleteTarget({
+                                      id: ob.id,
+                                      label: isEs ? "Saldo inicial" : "Opening balance",
+                                    })
+                                  }
+                                  className="w-7 h-7 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] flex items-center justify-center cursor-pointer"
                                 >
-                                  {accId === "COLONES_BANK"
-                                    ? isEs
-                                      ? "Banco ₡"
-                                      : "Colones ₡"
-                                    : accId === "MERAKI_USA_BANK"
-                                    ? "Meraki $"
-                                    : "PayPal $"}
+                                  <Trash2 className="w-3.5 h-3.5" />
                                 </button>
-                              )
-                            )}
+                              )}
+                            </div>
                           </div>
-                        )}
+                        ))}
                       </div>
-                    );
-                  })}
+                    )}
+                  </div>
                 </div>
               </div>
             )}
-
-            {/* Assigned Costs & Manual Expenses Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div>
-                <h3 className="text-xs font-bold text-[#0F172A]">
-                  {isEs
-                    ? `Costos y Gastos Asignados a Cuentas (${filteredExpensesAndCosts.length})`
-                    : `Costs & Expenses Drawn from Accounts (${filteredExpensesAndCosts.length})`}
-                </h3>
-                <p className="text-[11px] text-[#64748B]">
-                  {isEs
-                    ? "Incluye costos reales de piezas/envíos con cuenta asignada y gastos operativos manuales."
-                    : "Includes real parts/shipping order costs linked to an account and manual operating expenses."}
-                </p>
-              </div>
-              {canManageCash && (
-                <button
-                  type="button"
-                  onClick={() => openModal("EXPENSE")}
-                  className="zxz-btn-primary !min-h-[38px] !px-3.5 !text-xs w-full sm:w-auto"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{isEs ? "Registrar Gasto / Costo" : "Register Cost / Expense"}</span>
-                </button>
-              )}
-            </div>
-
-            {filteredExpensesAndCosts.length === 0 ? (
-              <div className="p-8 rounded-xl border border-dashed border-[#CBD5E1] text-center text-xs text-[#64748B]">
-                {isEs
-                  ? "No hay costos o gastos asignados a las cuentas seleccionadas."
-                  : "No costs or expenses assigned to the selected account(s)."}
-              </div>
-            ) : (
-              <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden bg-white">
-                {filteredExpensesAndCosts.map((row) => (
-                  <div
-                    key={`${row.source}_${row.id}`}
-                    className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs hover:bg-[#F8FAFC]"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
-                            row.source === "ORDER_REAL_COST"
-                              ? "bg-[#EFF6FF] text-[#1E40AF] border-[#BFDBFE]"
-                              : "bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]"
-                          }`}
-                        >
-                          {row.source === "ORDER_REAL_COST"
-                            ? isEs
-                              ? "COSTO ORDEN"
-                              : "ORDER COST"
-                            : isEs
-                            ? "GASTO CAJA"
-                            : "EXPENSE"}
-                        </span>
-                        <span className="font-semibold text-[#0F172A]">{row.title}</span>
-                      </div>
-                      <div className="text-[11px] text-[#64748B] flex flex-wrap items-center gap-2">
-                        <span className="font-mono">
-                          {new Date(row.occurredAt).toLocaleDateString(
-                            isEs ? "es-CR" : "en-US"
-                          )}
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[#0F172A] font-semibold">
-                          {getAccountLabel(row.accountId)}
-                        </span>
-                        {row.subtitle && <span>• {row.subtitle}</span>}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                      <div className="text-left sm:text-right font-mono tabular-nums">
-                        <span className="font-bold text-[#991B1B] block">
-                          -{fmtDisplay(row.amountCRC, row.amountUSD)}
-                        </span>
-                        <span className="text-[10px] text-[#64748B]">
-                          {row.currency === "USD"
-                            ? `${fmtUSD(row.amountOriginal)} • ${fmtCRC(row.amountCRC)}`
-                            : `${fmtCRC(row.amountOriginal)} • ${fmtUSD(row.amountUSD)}`}
-                        </span>
-                      </div>
-
-                      {row.source === "MANUAL_EXPENSE" && canManageCash && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDeleteTarget({ id: row.id, label: row.title })
-                          }
-                          className="w-8 h-8 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-red-100 flex items-center justify-center cursor-pointer"
-                          title={isEs ? "Eliminar gasto" : "Delete expense"}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
-        )}
+        </div>
+      )}
 
-        {/* SUB-TAB 2: PROFIT PAYOUTS */}
-        {activeSubTab === "PAYOUTS" && (
-          <div className="p-4 sm:p-5 space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div>
-                <h3 className="text-xs font-bold text-[#0F172A]">
-                  {isEs
-                    ? "Distribución y Retiros de Ganancias"
-                    : "Profit Payouts & Distributions"}
-                </h3>
-                <p className="text-[11px] text-[#64748B]">
-                  {isEs
-                    ? "Registra pagos de ganancias por persona/socio indicando monto (₡ o $), cuenta origen y fecha."
-                    : "Record profit payouts per person/partner specifying amount (₡ or $), source account, and date."}
-                </p>
+      {/* =====================================================================
+          4TH INNER SCREEN: CONSOLIDATED GLOBAL OVERVIEW
+         ===================================================================== */}
+      {activeScreen === "GLOBAL_OVERVIEW" && (
+        <div key="GLOBAL_OVERVIEW" className="space-y-5 zxz-stage-enter">
+          {/* Top 4 Consolidated KPIs */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
+            <MetalicKpiCard
+              icon={Wallet}
+              label={isEs ? "Efectivo Total Consolidado" : "Consolidated Available Cash"}
+              value={isUSD ? totals.availableCashUSD : totals.availableCashCRC}
+              prefix={prefix}
+              decimals={decimals}
+              badgeText={isEs ? "3 Cuentas" : "3 Accounts"}
+              badgeTone={totals.availableCashCRC >= 0 ? "positive" : "negative"}
+              subtitle={
+                isUSD
+                  ? `${isEs ? "Equivalente:" : "Equivalent:"} ${fmtCRC(totals.availableCashCRC)}`
+                  : `${isEs ? "Equivalente:" : "Equivalent:"} ${fmtUSD(totals.availableCashUSD)}`
+              }
+              accentLeft
+            />
+
+            <MetalicKpiCard
+              icon={ArrowDownLeft}
+              label={isEs ? "Ingresos Confirmados (Órdenes)" : "Confirmed Order Inflows"}
+              value={isUSD ? totals.totalOrderInflowsUSD : totals.totalOrderInflowsCRC}
+              prefix={prefix}
+              decimals={decimals}
+              badgeText={isEs ? "Entradas" : "Inflows"}
+              badgeTone="info"
+              subtitle={
+                totals.cashInflowsUnbankedCount > 0
+                  ? isEs
+                    ? `+ ${fmtCRC(totals.cashInflowsUnbankedCRC)} en efectivo no bancarizado`
+                    : `+ ${fmtCRC(totals.cashInflowsUnbankedCRC)} unbanked cash inflows`
+                  : isEs
+                  ? "Pagos de órdenes ruteados a cuentas"
+                  : "Order payments routed to accounts"
+              }
+            />
+
+            <MetalicKpiCard
+              icon={Receipt}
+              label={isEs ? "Costos y Gastos Descontados" : "Costs & Expenses Drawn"}
+              value={
+                isUSD ? totals.totalCostsAndExpensesUSD : totals.totalCostsAndExpensesCRC
+              }
+              prefix={prefix}
+              decimals={decimals}
+              badgeText={
+                totals.unassignedRealCostsCount > 0
+                  ? `${totals.unassignedRealCostsCount} ${isEs ? "sin asignar" : "unassigned"}`
+                  : isEs
+                  ? "Al día"
+                  : "Assigned"
+              }
+              badgeTone={totals.unassignedRealCostsCount > 0 ? "warning" : "neutral"}
+              subtitle={
+                totals.unassignedRealCostsCount > 0
+                  ? isEs
+                    ? `Pendiente asignar: ${fmtCRC(totals.unassignedRealCostsCRC)}`
+                    : `Unassigned real costs: ${fmtCRC(totals.unassignedRealCostsCRC)}`
+                  : isEs
+                  ? "Repuestos, envíos y gastos operativos"
+                  : "Parts, shipping & operating expenses"
+              }
+            />
+
+            <MetalicKpiCard
+              icon={Users}
+              label={isEs ? "Retiros de Ganancias (Global)" : "Profit Payouts (Global)"}
+              value={isUSD ? totals.totalProfitPayoutsUSD : totals.totalProfitPayoutsCRC}
+              prefix={prefix}
+              decimals={decimals}
+              badgeText={`${payload?.payouts.length || 0}`}
+              badgeTone="neutral"
+              subtitle={
+                payoutsByRecipient.length > 0
+                  ? `${payoutsByRecipient.length} ${
+                      isEs ? "beneficiario(s) totales" : "total recipient(s)"
+                    }`
+                  : isEs
+                  ? "Sin retiros registrados aún"
+                  : "No payouts recorded yet"
+              }
+            />
+          </div>
+
+          {/* Unassigned Order Real Costs Bulk Router */}
+          {unassignedRealCosts.length > 0 && (
+            <div className="rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] p-4 sm:p-5 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-xs font-bold text-[#92400E] flex items-center gap-1.5">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isEs
+                        ? `Costos Reales de Órdenes sin Cuenta Asignada (${unassignedRealCosts.length})`
+                        : `Unassigned Order Real Costs (${unassignedRealCosts.length})`}
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-[#92400E]/90 mt-0.5">
+                    {isEs
+                      ? "Asigna cada costo a la cuenta bancaria o PayPal de donde salió el dinero."
+                      : "Assign each cost to the bank account or PayPal from which it was paid."}
+                  </p>
+                </div>
+
+                {canManageCash && selectedCostIds.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <BackdoorSelect
+                      value={bulkAssignAccount}
+                      onChange={(v) => setBulkAssignAccount(v as CashAccountId)}
+                      className="w-48"
+                      options={accountSelectOptions}
+                    />
+                    <button
+                      type="button"
+                      disabled={assigningCosts}
+                      onClick={() =>
+                        handleAssignRealCosts(selectedCostIds, bulkAssignAccount)
+                      }
+                      className="zxz-btn-primary !min-h-[38px] !px-3 !text-xs"
+                    >
+                      {assigningCosts
+                        ? isEs
+                          ? "Asignando..."
+                          : "Assigning..."
+                        : isEs
+                        ? `Asignar (${selectedCostIds.length})`
+                        : `Assign (${selectedCostIds.length})`}
+                    </button>
+                  </div>
+                )}
               </div>
-              {canRegisterPayout && (
-                <button
-                  type="button"
-                  onClick={() => openModal("PROFIT_PAYOUT")}
-                  className="zxz-btn-primary !min-h-[38px] !px-3.5 !text-xs w-full sm:w-auto"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{isEs ? "Registrar Retiro de Ganancia" : "Register Profit Payout"}</span>
-                </button>
-              )}
-            </div>
 
-            {/* Per-Recipient Summary Cards */}
-            {payoutsByRecipient.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {payoutsByRecipient.map((rec) => (
-                  <div
-                    key={rec.recipientName}
-                    className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#0F172A] truncate">
-                        {rec.recipientName}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-white border border-[#E2E8F0] text-[#334155]">
-                        {rec.count} {isEs ? "retiro(s)" : "payout(s)"}
-                      </span>
-                    </div>
-                    <div className="font-mono tabular-nums font-bold text-base text-[#0F172A]">
-                      {fmtDisplay(rec.totalCRC, rec.totalUSD)}
-                    </div>
-                    <div className="flex items-center justify-between text-[10px] text-[#64748B] font-mono">
-                      <span>
-                        {isUSD ? fmtCRC(rec.totalCRC) : fmtUSD(rec.totalUSD)}
-                      </span>
-                      <span>
-                        {isEs ? "Último:" : "Last:"}{" "}
-                        {new Date(rec.lastPayoutAt).toLocaleDateString(
-                          isEs ? "es-CR" : "en-US"
+              <div className="space-y-2">
+                {unassignedRealCosts.map((rc) => {
+                  const checked = selectedCostIds.includes(rc.id);
+                  return (
+                    <div
+                      key={rc.id}
+                      className="p-3 rounded-xl bg-white border border-[#FDE68A] flex flex-col md:flex-row md:items-center justify-between gap-2.5 text-xs"
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {canManageCash && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedCostIds((prev) =>
+                                checked ? prev.filter((id) => id !== rc.id) : [...prev, rc.id]
+                              )
+                            }
+                            className="mt-0.5 text-[#0F172A] cursor-pointer shrink-0"
+                          >
+                            {checked ? (
+                              <CheckSquare className="w-4 h-4 text-[#C02030]" />
+                            ) : (
+                              <Square className="w-4 h-4 text-[#94A3B8]" />
+                            )}
+                          </button>
                         )}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Payouts Ledger */}
-            {filteredPayouts.length === 0 ? (
-              <div className="p-8 rounded-xl border border-dashed border-[#CBD5E1] text-center text-xs text-[#64748B]">
-                {isEs
-                  ? "No hay retiros de ganancias registrados todavía."
-                  : "No profit payouts recorded yet."}
-              </div>
-            ) : (
-              <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden bg-white">
-                {filteredPayouts.map((p) => (
-                  <div
-                    key={p.id}
-                    className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs hover:bg-[#F8FAFC]"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-[#0F172A]">
-                          {p.recipientName || (isEs ? "Beneficiario" : "Recipient")}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#F1F5F9] text-[#334155] border border-[#E2E8F0]">
-                          {getAccountLabel(p.accountId)}
-                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono font-bold text-[#0F172A]">
+                              #{rc.orderNumber}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#F1F5F9] text-[#334155]">
+                              {rc.entryType === "SHIPPING_COST"
+                                ? isEs
+                                  ? "ENVÍO"
+                                  : "SHIPPING"
+                                : isEs
+                                ? "REPUESTO"
+                                : "PARTS"}
+                            </span>
+                            <span className="font-medium text-[#334155] truncate">
+                              {rc.itemTitle || rc.supplierName || "—"}
+                            </span>
+                          </div>
+                          <span className="text-[11px] font-mono text-[#64748B]">
+                            {new Date(rc.paidAt).toLocaleDateString(
+                              isEs ? "es-CR" : "en-US"
+                            )}{" "}
+                            • {fmtCRC(rc.amountCRC)} ({fmtUSD(rc.amountUSD)})
+                          </span>
+                        </div>
                       </div>
-                      <div className="text-[11px] text-[#64748B] flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1 font-mono">
-                          <Calendar className="w-3 h-3" />
-                          {new Date(p.occurredAt).toLocaleDateString(
-                            isEs ? "es-CR" : "en-US"
+
+                      {canManageCash && (
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {(["COLONES_BANK", "MERAKI_USA_BANK", "PAYPAL"] as CashAccountId[]).map(
+                            (accId) => (
+                              <button
+                                key={accId}
+                                type="button"
+                                disabled={assigningCosts}
+                                onClick={() => handleAssignRealCosts([rc.id], accId)}
+                                className="px-2.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] hover:bg-[#0F172A] hover:text-white hover:border-[#0F172A] text-[11px] font-semibold text-[#334155] transition cursor-pointer"
+                              >
+                                {accId === "COLONES_BANK"
+                                  ? isEs
+                                    ? "Banco ₡"
+                                    : "Colones ₡"
+                                  : accId === "MERAKI_USA_BANK"
+                                  ? "Meraki $"
+                                  : "PayPal $"}
+                              </button>
+                            )
                           )}
-                        </span>
-                        {p.description && <span>• {p.description}</span>}
-                        <span>• {p.registeredBy}</span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                      <div className="text-left sm:text-right font-mono tabular-nums">
-                        <span className="font-bold text-[#0F172A] block">
-                          {p.currency === "USD"
-                            ? fmtUSD(p.amountOriginal)
-                            : fmtCRC(p.amountOriginal)}
-                        </span>
-                        <span className="text-[10px] text-[#64748B]">
-                          {p.currency === "USD"
-                            ? `≈ ${fmtCRC(p.amountCRC)}`
-                            : `≈ ${fmtUSD(p.amountUSD)}`}
-                        </span>
-                      </div>
-                      {canRegisterPayout && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDeleteTarget({
-                              id: p.id,
-                              label: `${isEs ? "Retiro de" : "Payout to"} ${
-                                p.recipientName || ""
-                              }`,
-                            })
-                          }
-                          className="w-8 h-8 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-red-100 flex items-center justify-center cursor-pointer"
-                          title={isEs ? "Eliminar retiro" : "Delete payout"}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        </div>
                       )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
-            )}
-          </div>
-        )}
+            </div>
+          )}
 
-        {/* SUB-TAB 3: TRANSFERS & OPENING BALANCES */}
-        {activeSubTab === "TRANSFERS" && (
-          <div className="p-4 sm:p-5 space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div>
-                <h3 className="text-xs font-bold text-[#0F172A]">
-                  {isEs
-                    ? "Transferencias entre Cuentas y Saldos Iniciales"
-                    : "Inter-Account Transfers & Opening Balances"}
+          {/* Global Profit Payouts by Recipient + Global Transfers/Opening Balances */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="zxz-card p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F172A]">
+                  {isEs ? "Retiros Acumulados por Persona" : "Total Payouts by Recipient"}
                 </h3>
-                <p className="text-[11px] text-[#64748B]">
-                  {isEs
-                    ? "Mueve fondos entre PayPal, Meraki USA y Banco Colones, o establece saldos iniciales."
-                    : "Move funds between PayPal, Meraki USA, and Colones Bank, or record opening balances."}
-                </p>
-              </div>
-              {canManageCash && (
-                <div className="flex flex-wrap gap-2">
+                {canRegisterPayout && (
                   <button
                     type="button"
-                    onClick={() => openModal("OPENING_BALANCE")}
-                    className="zxz-btn-secondary !min-h-[38px] !px-3 !text-xs"
+                    onClick={() => openModal("PROFIT_PAYOUT")}
+                    className="text-xs font-semibold text-[#C02030] hover:underline cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{isEs ? "Saldo Inicial" : "Opening Balance"}</span>
+                    {isEs ? "+ Nuevo Retiro" : "+ New Payout"}
                   </button>
+                )}
+              </div>
+
+              {payoutsByRecipient.length === 0 ? (
+                <div className="p-6 rounded-xl border border-dashed border-[#CBD5E1] text-center text-xs text-[#64748B]">
+                  {isEs
+                    ? "Aún no se han registrado retiros de ganancias."
+                    : "No profit payouts recorded yet."}
+                </div>
+              ) : (
+                <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden bg-white">
+                  {payoutsByRecipient.map((rec) => (
+                    <div
+                      key={rec.recipientName}
+                      className="p-3 flex items-center justify-between gap-2.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-bold text-[#0F172A] block truncate">
+                          {rec.recipientName}
+                        </span>
+                        <span className="text-[11px] text-[#64748B] font-mono">
+                          {rec.count} {isEs ? "retiro(s)" : "payout(s)"} •{" "}
+                          {new Date(rec.lastPayoutAt).toLocaleDateString(
+                            isEs ? "es-CR" : "en-US"
+                          )}
+                        </span>
+                      </div>
+                      <div className="text-right font-mono tabular-nums shrink-0">
+                        <span className="font-bold text-[#0F172A] block">
+                          {fmtDisplay(rec.totalCRC, rec.totalUSD)}
+                        </span>
+                        <span className="text-[10px] text-[#64748B]">
+                          {isUSD ? fmtCRC(rec.totalCRC) : fmtUSD(rec.totalUSD)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="zxz-card p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F172A]">
+                  {isEs
+                    ? "Transferencias entre Cuentas"
+                    : "Inter-Account Transfers"}
+                </h3>
+                {canManageCash && (
                   <button
                     type="button"
                     onClick={() => openModal("TRANSFER")}
-                    className="zxz-btn-primary !min-h-[38px] !px-3.5 !text-xs"
+                    className="text-xs font-semibold text-[#0284C7] hover:underline cursor-pointer"
                   >
-                    <ArrowLeftRight className="w-3.5 h-3.5" />
-                    <span>{isEs ? "Nueva Transferencia" : "New Transfer"}</span>
+                    {isEs ? "+ Nueva Transferencia" : "+ New Transfer"}
                   </button>
+                )}
+              </div>
+
+              {transfers.length === 0 && openingBalances.length === 0 ? (
+                <div className="p-6 rounded-xl border border-dashed border-[#CBD5E1] text-center text-xs text-[#64748B]">
+                  {isEs
+                    ? "No hay transferencias ni saldos iniciales registrados."
+                    : "No inter-account transfers or opening balances recorded."}
+                </div>
+              ) : (
+                <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden bg-white">
+                  {transfers.map((tr) => (
+                    <div
+                      key={tr.id}
+                      className="p-3 flex items-center justify-between gap-2.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-semibold text-[#0F172A] block truncate">
+                          {getAccountLabel(tr.accountId)} → {getAccountLabel(tr.toAccountId)}
+                        </span>
+                        <span className="text-[11px] text-[#64748B] font-mono">
+                          {new Date(tr.occurredAt).toLocaleDateString(
+                            isEs ? "es-CR" : "en-US"
+                          )}
+                          {tr.description ? ` • ${tr.description}` : ""}
+                        </span>
+                      </div>
+                      <span className="font-mono font-bold text-[#0284C7] tabular-nums shrink-0">
+                        {tr.currency === "USD"
+                          ? fmtUSD(tr.amountOriginal)
+                          : fmtCRC(tr.amountOriginal)}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Transfers List */}
-              <div className="space-y-2">
-                <h4 className="text-xs font-bold text-[#0F172A]">
-                  {isEs
-                    ? `Transferencias Registradas (${transfers.length})`
-                    : `Recorded Transfers (${transfers.length})`}
-                </h4>
-                {transfers.length === 0 ? (
-                  <div className="p-6 rounded-xl border border-dashed border-[#CBD5E1] text-center text-xs text-[#64748B]">
-                    {isEs
-                      ? "Aún no hay transferencias entre cuentas."
-                      : "No inter-account transfers yet."}
-                  </div>
-                ) : (
-                  <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden bg-white">
-                    {transfers.map((tr) => (
-                      <div
-                        key={tr.id}
-                        className="p-3 flex items-center justify-between gap-2.5 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-semibold text-[#0F172A] block truncate">
-                            {getAccountLabel(tr.accountId)} →{" "}
-                            {getAccountLabel(tr.toAccountId)}
-                          </span>
-                          <span className="text-[11px] text-[#64748B] font-mono">
-                            {new Date(tr.occurredAt).toLocaleDateString(
-                              isEs ? "es-CR" : "en-US"
-                            )}
-                            {tr.description ? ` • ${tr.description}` : ""}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="font-mono font-bold text-[#0284C7] tabular-nums">
-                            {tr.currency === "USD"
-                              ? fmtUSD(tr.amountOriginal)
-                              : fmtCRC(tr.amountOriginal)}
-                          </span>
-                          {canManageCash && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDeleteTarget({
-                                  id: tr.id,
-                                  label: isEs ? "Transferencia entre cuentas" : "Account transfer",
-                                })
-                              }
-                              className="w-7 h-7 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] flex items-center justify-center cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Opening Balances List */}
-              <div className="space-y-2">
-                <h4 className="text-xs font-bold text-[#0F172A]">
-                  {isEs
-                    ? `Saldos Iniciales Registrados (${openingBalances.length})`
-                    : `Recorded Opening Balances (${openingBalances.length})`}
-                </h4>
-                {openingBalances.length === 0 ? (
-                  <div className="p-6 rounded-xl border border-dashed border-[#CBD5E1] text-center text-xs text-[#64748B]">
-                    {isEs
-                      ? "No se han registrado saldos iniciales aún."
-                      : "No opening balances recorded yet."}
-                  </div>
-                ) : (
-                  <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden bg-white">
-                    {openingBalances.map((ob) => (
-                      <div
-                        key={ob.id}
-                        className="p-3 flex items-center justify-between gap-2.5 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-semibold text-[#0F172A] block truncate">
-                            {getAccountLabel(ob.accountId)}
-                          </span>
-                          <span className="text-[11px] text-[#64748B] font-mono">
-                            {new Date(ob.occurredAt).toLocaleDateString(
-                              isEs ? "es-CR" : "en-US"
-                            )}
-                            {ob.description ? ` • ${ob.description}` : ""}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="font-mono font-bold text-[#065F46] tabular-nums">
-                            +
-                            {ob.currency === "USD"
-                              ? fmtUSD(ob.amountOriginal)
-                              : fmtCRC(ob.amountOriginal)}
-                          </span>
-                          {canManageCash && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDeleteTarget({
-                                  id: ob.id,
-                                  label: isEs ? "Saldo inicial" : "Opening balance",
-                                })
-                              }
-                              className="w-7 h-7 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] flex items-center justify-center cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* =====================================================================
           MODAL: CREATE EXPENSE / PROFIT PAYOUT / TRANSFER / OPENING BALANCE
