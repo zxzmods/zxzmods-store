@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireStealthSession } from "@/lib/stealthAuth";
-import { getLiveExchangeRate } from "@/lib/exchangeRate";
+import { getLiveExchangeRate, getExchangeRateForDate } from "@/lib/exchangeRate";
 import { computeProductLivePricing } from "@/lib/productPricing";
 import { parseComboItemLine, normalizeComboQuantity } from "@/lib/comboItems";
 import { recordAuditLog } from "@/lib/audit";
@@ -540,15 +540,23 @@ export async function POST(request: Request) {
       );
     }
 
-    const [ratesConfig, liveRateInfo] = await Promise.all([
+    const parsedPaidAt = paidAt ? new Date(paidAt) : new Date();
+    const safePaidAt = isNaN(parsedPaidAt.getTime()) ? new Date() : parsedPaidAt;
+
+    const [ratesConfig, dateRateInfo] = await Promise.all([
       prisma.logisticsRateConfig.findUnique({ where: { id: "rates-config" } }),
-      getLiveExchangeRate().catch(() => ({ rate: 455.21 })),
+      getExchangeRateForDate(paidAt || safePaidAt).catch(async () => {
+        const live = await getLiveExchangeRate().catch(() => ({ rate: 455.21 }));
+        return { sellRate: live.rate, buyRate: live.rate - 4, date: "", source: "fallback", retained: false, isFallback: true };
+      }),
     ]);
 
     const sellRate =
-      ratesConfig?.useManualExchangeRate && ratesConfig?.manualExchangeRateCRC
+      dateRateInfo.sellRate > 300
+        ? dateRateInfo.sellRate
+        : ratesConfig?.useManualExchangeRate && ratesConfig?.manualExchangeRateCRC
         ? ratesConfig.manualExchangeRateCRC
-        : liveRateInfo.rate || ratesConfig?.cachedExchangeRateCRC || 455.21;
+        : ratesConfig?.cachedExchangeRateCRC || 455.21;
 
     const normalizedCurrency = String(currency || "USD").toUpperCase() === "CRC" ? "CRC" : "USD";
     const parsedWeight =
@@ -609,9 +617,6 @@ export async function POST(request: Request) {
       0,
       Math.round((amountCRC - taxInFavorCRC) * 100) / 100
     );
-
-    const parsedPaidAt = paidAt ? new Date(paidAt) : new Date();
-    const safePaidAt = isNaN(parsedPaidAt.getTime()) ? new Date() : parsedPaidAt;
 
     const created = await prisma.orderRealCostEntry.create({
       data: {

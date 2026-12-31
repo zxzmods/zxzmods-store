@@ -701,3 +701,15 @@ model ProcurementItem {
   @@index([comboGroupId])
   @@index([batchGroupId])
 }
+
+model BccrExchangeRate {
+  id        String   @id @default(uuid())
+  date      String   @unique // Normalized America/Costa_Rica YYYY-MM-DD
+  buyRate   Float
+  sellRate  Float
+  source    String   @default("BCCR")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([date])
+}

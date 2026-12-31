@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireStealthPermission } from "@/lib/stealthAuth";
-import { getLiveExchangeRate } from "@/lib/exchangeRate";
+import {
+  getLiveExchangeRate,
+  getExchangeRateForDate,
+  getCostaRicaDateString,
+} from "@/lib/exchangeRate";
 import { recordAuditLog } from "@/lib/audit";
 import {
   extractSplitPayment,
@@ -119,7 +123,7 @@ export async function GET() {
   if (!auth.authorized) return auth.response;
 
   try {
-    const [sellRate, orders, schedules, realCosts, ledgerEntries] = await Promise.all([
+    const [sellRate, orders, schedules, realCosts, ledgerEntries, retainedRates] = await Promise.all([
       resolveLiveSellRate(),
       prisma.order.findMany({
         where: {
@@ -163,7 +167,15 @@ export async function GET() {
       prisma.cashLedgerEntry.findMany({
         orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
       }),
+      prisma.bccrExchangeRate.findMany({
+        select: { date: true, sellRate: true },
+      }),
     ]);
+
+    const retainedRateMap = new Map<string, number>();
+    for (const r of retainedRates) {
+      if (r.sellRate > 300) retainedRateMap.set(r.date, r.sellRate);
+    }
 
     const scheduleByOrderMap = new Map<string, (typeof schedules)[number]>();
     for (const s of schedules) {
@@ -323,7 +335,9 @@ export async function GET() {
         }
         const b = buckets.get(accId);
         if (!b) return;
-        const amtUSD = Number((amtCRC / sellRate).toFixed(2));
+        const paidDateKey = getCostaRicaDateString(paidDate || order.updatedAt);
+        const effectiveDayRate = retainedRateMap.get(paidDateKey) || sellRate;
+        const amtUSD = Number((amtCRC / effectiveDayRate).toFixed(2));
         b.orderInflowsCRC += amtCRC;
         b.orderInflowsUSD += amtUSD;
         b.orderPaymentsCount += 1;
@@ -812,10 +826,20 @@ export async function POST(request: Request) {
 
     const currency: "CRC" | "USD" =
       String(body.currency || "CRC").toUpperCase() === "USD" ? "USD" : "CRC";
-    const liveRate = await resolveLiveSellRate();
+    const occurredAt = body.occurredAt ? new Date(body.occurredAt) : new Date();
+    const safeDate = Number.isNaN(occurredAt.getTime()) ? new Date() : occurredAt;
+
     const customRate = Number(body.exchangeRate);
-    const rateUsed =
-      Number.isFinite(customRate) && customRate > 300 ? customRate : liveRate;
+    let rateUsed: number;
+    if (Number.isFinite(customRate) && customRate > 300) {
+      rateUsed = Number(customRate.toFixed(2));
+    } else {
+      const dateRateInfo = await getExchangeRateForDate(body.occurredAt || safeDate).catch(
+        async () => ({ sellRate: await resolveLiveSellRate() })
+      );
+      rateUsed =
+        dateRateInfo.sellRate > 300 ? dateRateInfo.sellRate : await resolveLiveSellRate();
+    }
 
     const amountCRC =
       currency === "USD"
@@ -825,9 +849,6 @@ export async function POST(request: Request) {
       currency === "USD"
         ? Number(amountOriginal.toFixed(2))
         : Number((amountOriginal / rateUsed).toFixed(2));
-
-    const occurredAt = body.occurredAt ? new Date(body.occurredAt) : new Date();
-    const safeDate = Number.isNaN(occurredAt.getTime()) ? new Date() : occurredAt;
 
     const created = await prisma.cashLedgerEntry.create({
       data: {

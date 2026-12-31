@@ -2,8 +2,14 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { prisma } from "@/lib/prisma";
-import { requireStealthSession } from "@/lib/stealthAuth";
+import { requireStealthPermission } from "@/lib/stealthAuth";
 import { recordAuditLog } from "@/lib/audit";
+import {
+  getExchangeRateForDate,
+  getExchangeRateHistory,
+  retainDailyExchangeRate,
+  type ExchangeRateHistoryPayload,
+} from "@/lib/exchangeRate";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -41,6 +47,9 @@ export interface ExchangeRateData {
   lastSyncAt?: string;
   diagnostics?: ProviderDiagnostic[];
   shippingRates?: ShippingRatesConfig;
+  isFallback?: boolean;
+  history?: ExchangeRateHistoryPayload;
+  retainedDaysCount?: number;
 }
 
 interface MemoryCache {
@@ -409,9 +418,55 @@ async function fetchLiveBccrRate(): Promise<{ rate: number; buyRate: number; dat
 export async function GET(request: Request) {
   const now = Date.now();
   const url = new URL(request.url);
-  const forceFresh = url.searchParams.get("fresh") === "true";
+  const requestedDate = url.searchParams.get("date");
+  const forceFresh =
+    url.searchParams.get("fresh") === "true" || url.searchParams.get("refresh") === "1";
   const forceLive = url.searchParams.get("forceLive") === "true";
   const includeDiagnostics = url.searchParams.get("diagnostics") === "true";
+  const includeHistory =
+    url.searchParams.get("includeHistory") === "1" ||
+    url.searchParams.get("includeHistory") === "true";
+  const daysParam = parseInt(url.searchParams.get("days") || "14", 10);
+
+  // 0. Historical / Retained Dollar Price Lookup for a specific payment/expense/income date
+  if (requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate.trim())) {
+    const dateRate = await getExchangeRateForDate(requestedDate.trim());
+    return NextResponse.json({
+      success: true,
+      date: dateRate.date,
+      buyRate: dateRate.buyRate,
+      sellRate: dateRate.sellRate,
+      source: dateRate.source,
+      retained: dateRate.retained,
+      isFallback: dateRate.isFallback,
+      dateRate,
+      data: {
+        rate: dateRate.sellRate,
+        buyRate: dateRate.buyRate,
+        currency: "USD",
+        baseCurrency: "CRC",
+        source: dateRate.source,
+        date: dateRate.date,
+        override: false,
+        cached: dateRate.retained,
+        isFallback: dateRate.isFallback,
+        updatedAt: new Date().toISOString(),
+      },
+    });
+  }
+
+  const attachHistoryAndCount = async (payload: ExchangeRateData) => {
+    const enriched: ExchangeRateData = { ...payload };
+    if (includeHistory) {
+      const [history, retainedDaysCount] = await Promise.all([
+        getExchangeRateHistory(daysParam),
+        prisma.bccrExchangeRate.count().catch(() => 0),
+      ]);
+      enriched.history = history;
+      enriched.retainedDaysCount = retainedDaysCount;
+    }
+    return enriched;
+  };
 
   // 1. Read persistent cache if present
   const persisted = await readPersistentCache();
@@ -422,6 +477,7 @@ export async function GET(request: Request) {
     const overrideData: ExchangeRateData = {
       ...persisted,
       cached: true,
+      isFallback: false,
       source: persisted.source || "Manual (Backdoor Admin)",
     };
 
@@ -435,9 +491,17 @@ export async function GET(request: Request) {
       fetchedAt: now,
     };
 
+    const enriched = await attachHistoryAndCount(overrideData);
     return NextResponse.json({
       success: true,
-      data: overrideData,
+      date: enriched.date,
+      buyRate: enriched.buyRate,
+      sellRate: enriched.rate,
+      source: enriched.source,
+      updatedAt: enriched.updatedAt,
+      isFallback: false,
+      history: enriched.history,
+      data: enriched,
     });
   }
 
@@ -449,14 +513,22 @@ export async function GET(request: Request) {
     now - memoryCache.fetchedAt < CACHE_TTL_MS &&
     memoryCache.data.date === getCostaRicaDateString()
   ) {
-    let resultData = { ...memoryCache.data, cached: true };
+    const resultData: ExchangeRateData = { ...memoryCache.data, cached: true, isFallback: false };
     if (includeDiagnostics && !resultData.diagnostics) {
       const { diagnostics } = await queryProvidersDiagnostics();
       resultData.diagnostics = diagnostics;
     }
+    const enriched = await attachHistoryAndCount(resultData);
     return NextResponse.json({
       success: true,
-      data: resultData,
+      date: enriched.date,
+      buyRate: enriched.buyRate,
+      sellRate: enriched.rate,
+      source: enriched.source,
+      updatedAt: enriched.updatedAt,
+      isFallback: false,
+      history: enriched.history,
+      data: enriched,
     });
   }
 
@@ -464,15 +536,24 @@ export async function GET(request: Request) {
   const live = await fetchLiveBccrRate();
 
   if (live) {
+    const crToday = getCostaRicaDateString();
+    await retainDailyExchangeRate({
+      date: crToday,
+      buyRate: live.buyRate,
+      sellRate: live.rate,
+      source: live.source,
+    });
+
     const exchangeData: ExchangeRateData = {
       rate: live.rate,
       buyRate: live.buyRate,
       currency: "USD",
       baseCurrency: "CRC",
-      source: "Banco Central de Costa Rica (BCCR)",
-      date: live.date,
+      source: "Ministerio de Hacienda (BCCR)",
+      date: crToday,
       override: false,
       cached: false,
+      isFallback: false,
       updatedAt: new Date().toISOString(),
       lastSyncAt: new Date().toISOString(),
       diagnostics: live.diagnostics,
@@ -491,9 +572,17 @@ export async function GET(request: Request) {
     };
     await writePersistentCache(exchangeData);
 
+    const enriched = await attachHistoryAndCount(exchangeData);
     return NextResponse.json({
       success: true,
-      data: exchangeData,
+      date: enriched.date,
+      buyRate: enriched.buyRate,
+      sellRate: enriched.rate,
+      source: enriched.source,
+      updatedAt: enriched.updatedAt,
+      isFallback: false,
+      history: enriched.history,
+      data: enriched,
     });
   }
 
@@ -502,6 +591,7 @@ export async function GET(request: Request) {
     const fallbackData: ExchangeRateData = {
       ...persisted,
       cached: true,
+      isFallback: true,
       source: persisted.source || "Banco Central de Costa Rica (BCCR)",
       shippingRates: persisted.shippingRates || {
         ratePerLbUSD: 4.50,
@@ -522,9 +612,17 @@ export async function GET(request: Request) {
       fetchedAt: now,
     };
 
+    const enriched = await attachHistoryAndCount(fallbackData);
     return NextResponse.json({
       success: true,
-      data: fallbackData,
+      date: enriched.date,
+      buyRate: enriched.buyRate,
+      sellRate: enriched.rate,
+      source: enriched.source,
+      updatedAt: enriched.updatedAt,
+      isFallback: true,
+      history: enriched.history,
+      data: enriched,
     });
   }
 
@@ -539,6 +637,7 @@ export async function GET(request: Request) {
     date: getCostaRicaDateString(),
     override: false,
     cached: false,
+    isFallback: true,
     updatedAt: new Date().toISOString(),
     lastSyncAt: new Date().toISOString(),
     shippingRates: {
@@ -550,16 +649,24 @@ export async function GET(request: Request) {
     },
   };
 
+  const enriched = await attachHistoryAndCount(baselineData);
   const response = NextResponse.json({
     success: true,
-    data: baselineData,
+    date: enriched.date,
+    buyRate: enriched.buyRate,
+    sellRate: enriched.rate,
+    source: enriched.source,
+    updatedAt: enriched.updatedAt,
+    isFallback: true,
+    history: enriched.history,
+    data: enriched,
   });
   response.headers.set("Cache-Control", "public, s-maxage=60, stale-while-revalidate=120");
   return response;
 }
 
 export async function POST(request: Request) {
-  const auth = await requireStealthSession("MASTER");
+  const auth = await requireStealthPermission({ screen: "exchange_rate" });
   if (!auth.authorized) return auth.response;
 
   try {
@@ -663,7 +770,15 @@ export async function POST(request: Request) {
         diagnostics: live.diagnostics,
       };
 
-      await writePersistentCache(syncedData);
+      await Promise.all([
+        writePersistentCache(syncedData),
+        retainDailyExchangeRate({
+          date: getCostaRicaDateString(),
+          buyRate: live.buyRate,
+          sellRate: live.rate,
+          source: live.source,
+        }),
+      ]);
       memoryCache = {
         data: syncedData,
         fetchedAt: Date.now(),

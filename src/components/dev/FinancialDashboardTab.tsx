@@ -250,7 +250,13 @@ export function FinancialDashboardTab({
     description: "",
     incurredBy: defaultIncurredBy,
     onlyVatCredit: false,
+    currency: "CRC" as "CRC" | "USD",
   });
+  const [modalDateRate, setModalDateRate] = useState<{
+    sellRate: number;
+    date: string;
+    loading: boolean;
+  } | null>(null);
 
   // Delete expense confirmation
   const [deleteTxTarget, setDeleteTxTarget] = useState<TransactionItem | null>(null);
@@ -303,6 +309,38 @@ export function FinancialDashboardTab({
   }, [fetchFinancialStatus]);
 
   const rate = data?.exchangeRate || 455.21;
+  const effectiveExpenseRate = modalDateRate?.sellRate || rate;
+
+  useEffect(() => {
+    if (!modalOpen || !modalForm.date || !/^\d{4}-\d{2}-\d{2}$/.test(modalForm.date)) {
+      return;
+    }
+    let cancelled = false;
+    setModalDateRate((prev) => ({
+      sellRate: prev?.sellRate || rate,
+      date: modalForm.date,
+      loading: true,
+    }));
+    fetch(`/api/exchange-rate?date=${encodeURIComponent(modalForm.date)}`, {
+      cache: "no-store",
+    })
+      .then((r) => r.json())
+      .then((json) => {
+        if (cancelled) return;
+        const val = Number(json?.sellRate || json?.data?.rate);
+        if (Number.isFinite(val) && val > 300) {
+          setModalDateRate({ sellRate: val, date: json?.date || modalForm.date, loading: false });
+        } else {
+          setModalDateRate({ sellRate: rate, date: modalForm.date, loading: false });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setModalDateRate({ sellRate: rate, date: modalForm.date, loading: false });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modalOpen, modalForm.date, rate]);
   const isUSD = currency === "USD";
   const prefix = isUSD ? "$" : "₡";
   const decimals = isUSD ? 2 : 0;
@@ -1331,20 +1369,63 @@ export function FinancialDashboardTab({
             </div>
 
             <div>
-              <label className="zxz-label">
-                {isEs ? "Monto Total con IVA (₡):" : "Total Amount incl. VAT (₡):"}
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="zxz-label !mb-0">
+                  {modalForm.currency === "USD"
+                    ? isEs
+                      ? "Monto Total con IVA ($ USD):"
+                      : "Total Amount incl. VAT ($ USD):"
+                    : isEs
+                    ? "Monto Total con IVA (₡):"
+                    : "Total Amount incl. VAT (₡):"}
+                </label>
+                <div className="inline-flex rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-0.5 text-[10px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setModalForm((prev) => ({ ...prev, currency: "CRC" }))}
+                    className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                      modalForm.currency === "CRC"
+                        ? "bg-[#0F172A] text-white"
+                        : "text-[#64748B]"
+                    }`}
+                  >
+                    ₡ CRC
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModalForm((prev) => ({ ...prev, currency: "USD" }))}
+                    className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                      modalForm.currency === "USD"
+                        ? "bg-[#0F172A] text-white"
+                        : "text-[#64748B]"
+                    }`}
+                  >
+                    $ USD
+                  </button>
+                </div>
+              </div>
               <input
                 type="number"
-                min="1"
-                step="1"
+                min="0.01"
+                step={modalForm.currency === "USD" ? "0.01" : "1"}
                 value={modalForm.totalAmount}
                 onChange={(e) =>
                   setModalForm((prev) => ({ ...prev, totalAmount: e.target.value }))
                 }
-                placeholder="ej. 45000"
-                className="zxz-input"
+                placeholder={modalForm.currency === "USD" ? "ej. 85.00" : "ej. 45000"}
+                className="zxz-input font-mono"
               />
+              {modalForm.currency === "USD" && (
+                <span className="text-[10px] font-mono text-[#0284C7] font-semibold block mt-1">
+                  {modalDateRate?.loading
+                    ? isEs
+                      ? "Consultando T.C. de esa fecha..."
+                      : "Fetching date rate..."
+                    : `T.C. (${modalForm.date}): ₡${effectiveExpenseRate.toFixed(2)}/$ • ≈ ₡${Math.round(
+                        (parseFloat(modalForm.totalAmount) || 0) * effectiveExpenseRate
+                      ).toLocaleString("en-US")}`}
+                </span>
+              )}
             </div>
 
             <div>

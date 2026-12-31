@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireStealthSession } from "@/lib/stealthAuth";
-import { getLiveExchangeRate } from "@/lib/exchangeRate";
+import { getLiveExchangeRate, getExchangeRateForDate } from "@/lib/exchangeRate";
 import { recordAuditLog } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
@@ -33,17 +33,34 @@ export async function PATCH(
     }
 
     const body = await request.json();
-    const [ratesConfig, liveRateInfo] = await Promise.all([
+    const nextPaidAt =
+      body.paidAt !== undefined
+        ? (() => {
+            const d = new Date(body.paidAt);
+            return isNaN(d.getTime()) ? existing.paidAt : d;
+          })()
+        : existing.paidAt;
+
+    const paidDateChanged =
+      body.paidAt !== undefined &&
+      nextPaidAt.toISOString().slice(0, 10) !== existing.paidAt.toISOString().slice(0, 10);
+
+    const [ratesConfig, dateRateInfo] = await Promise.all([
       prisma.logisticsRateConfig.findUnique({ where: { id: "rates-config" } }),
-      getLiveExchangeRate().catch(() => ({ rate: 455.21 })),
+      paidDateChanged || !(existing.exchangeRateUsed > 300)
+        ? getExchangeRateForDate(body.paidAt || nextPaidAt).catch(async () => {
+            const live = await getLiveExchangeRate().catch(() => ({ rate: 455.21 }));
+            return { sellRate: live.rate };
+          })
+        : Promise.resolve({ sellRate: existing.exchangeRateUsed }),
     ]);
 
     const sellRate =
-      existing.exchangeRateUsed > 300
+      dateRateInfo.sellRate > 300
+        ? dateRateInfo.sellRate
+        : existing.exchangeRateUsed > 300
         ? existing.exchangeRateUsed
-        : ratesConfig?.useManualExchangeRate && ratesConfig?.manualExchangeRateCRC
-        ? ratesConfig.manualExchangeRateCRC
-        : liveRateInfo.rate || ratesConfig?.cachedExchangeRateCRC || 455.21;
+        : ratesConfig?.cachedExchangeRateCRC || 455.21;
 
     const normalizedType =
       body.entryType !== undefined
@@ -122,19 +139,12 @@ export async function PATCH(
       Math.round((amountCRC - taxInFavorCRC) * 100) / 100
     );
 
-    const nextPaidAt =
-      body.paidAt !== undefined
-        ? (() => {
-            const d = new Date(body.paidAt);
-            return isNaN(d.getTime()) ? existing.paidAt : d;
-          })()
-        : existing.paidAt;
-
     const updated = await prisma.orderRealCostEntry.update({
       where: { id: existing.id },
       data: {
         entryType: normalizedType,
         currency: normalizedCurrency,
+        exchangeRateUsed: sellRate,
         amountOriginal: Math.round(rawAmount * 100) / 100,
         amountCRC,
         amountUSD,

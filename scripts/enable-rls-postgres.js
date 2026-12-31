@@ -22,6 +22,7 @@ async function main() {
     "OrderRealCostEntry",
     "ProcurementItem",
     "CashLedgerEntry",
+    "BccrExchangeRate",
   ];
   try {
     for (const tbl of protectedTables) {

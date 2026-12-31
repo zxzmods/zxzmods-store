@@ -279,6 +279,12 @@ export function CashOrganizationTab({
   const [formOccurredAt, setFormOccurredAt] = useState<string>(() =>
     new Date().toISOString().slice(0, 10)
   );
+  const [modalDateRate, setModalDateRate] = useState<{
+    sellRate: number;
+    date: string;
+    loading: boolean;
+    isFallback: boolean;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Delete Confirmation Dialog
@@ -326,9 +332,60 @@ export function CashOrganizationTab({
   }, [loadData]);
 
   const rate = payload?.sellRate || 500;
+  const effectiveModalRate = modalDateRate?.sellRate || rate;
   const isUSD = currency === "USD";
   const prefix = isUSD ? "$" : "₡";
   const decimals = isUSD ? 2 : 0;
+
+  // Dollar Price Retention: fetch exact historical BCCR rate whenever modal payment date changes
+  useEffect(() => {
+    if (!modalMode || !formOccurredAt || !/^\d{4}-\d{2}-\d{2}$/.test(formOccurredAt)) {
+      return;
+    }
+    let cancelled = false;
+    setModalDateRate((prev) => ({
+      sellRate: prev?.sellRate || rate,
+      date: formOccurredAt,
+      loading: true,
+      isFallback: false,
+    }));
+    fetch(`/api/exchange-rate?date=${encodeURIComponent(formOccurredAt)}`, {
+      cache: "no-store",
+    })
+      .then((r) => r.json())
+      .then((json) => {
+        if (cancelled) return;
+        const rVal = Number(json?.sellRate || json?.data?.rate);
+        if (Number.isFinite(rVal) && rVal > 300) {
+          setModalDateRate({
+            sellRate: rVal,
+            date: json?.date || formOccurredAt,
+            loading: false,
+            isFallback: Boolean(json?.isFallback),
+          });
+        } else {
+          setModalDateRate({
+            sellRate: rate,
+            date: formOccurredAt,
+            loading: false,
+            isFallback: true,
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setModalDateRate({
+            sellRate: rate,
+            date: formOccurredAt,
+            loading: false,
+            isFallback: true,
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modalMode, formOccurredAt, rate]);
 
   const fmtCRC = (v: number) => `₡${Math.round(v).toLocaleString("en-US")}`;
   const fmtUSD = (v: number) =>
@@ -390,10 +447,13 @@ export function CashOrganizationTab({
     const num = parseFloat(formAmount);
     if (!Number.isFinite(num) || num <= 0) return null;
     if (formCurrency === "USD") {
-      return { usd: num, crc: Math.round(num * rate) };
+      return { usd: num, crc: Math.round(num * effectiveModalRate) };
     }
-    return { crc: Math.round(num), usd: Number((num / rate).toFixed(2)) };
-  }, [formAmount, formCurrency, rate]);
+    return {
+      crc: Math.round(num),
+      usd: Number((num / effectiveModalRate).toFixed(2)),
+    };
+  }, [formAmount, formCurrency, effectiveModalRate]);
 
   const handleSubmitModal = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2313,16 +2373,32 @@ export function CashOrganizationTab({
             )}
           </div>
 
-          {livePreview && (
-            <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-between text-xs font-mono tabular-nums">
-              <span className="font-sans text-[#64748B]">
-                {isEs ? "Conversión en tiempo real:" : "Live conversion:"}
+          <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-1.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[#64748B] font-medium">
+                {isEs
+                  ? `T.C. retenido (${formOccurredAt}):`
+                  : `Retained USD rate (${formOccurredAt}):`}
               </span>
-              <span className="font-bold text-[#0F172A]">
-                {fmtCRC(livePreview.crc)} • {fmtUSD(livePreview.usd)}
+              <span className="font-mono font-bold text-[#0F172A] tabular-nums">
+                {modalDateRate?.loading
+                  ? isEs
+                    ? "Consultando BCCR..."
+                    : "Fetching BCCR..."
+                  : `₡${effectiveModalRate.toFixed(2)} / $1`}
               </span>
             </div>
-          )}
+            {livePreview && (
+              <div className="pt-1.5 border-t border-[#E2E8F0] flex items-center justify-between font-mono tabular-nums">
+                <span className="font-sans text-[#64748B]">
+                  {isEs ? "Conversión con tasa de ese día:" : "Converted at that day's rate:"}
+                </span>
+                <span className="font-bold text-[#0F172A]">
+                  {fmtCRC(livePreview.crc)} • {fmtUSD(livePreview.usd)}
+                </span>
+              </div>
+            )}
+          </div>
 
           {modalMode === "EXPENSE" && (
             <div>

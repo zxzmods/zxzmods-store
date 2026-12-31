@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireStealthSession } from "@/lib/stealthAuth";
+import { getExchangeRateForDate } from "@/lib/exchangeRate";
 import {
   calculateReverseVat,
   syncMonthlyClosure,
@@ -117,6 +118,7 @@ export async function POST(request: Request) {
     const {
       type,
       totalAmount,
+      currency = "CRC",
       date,
       electronicInvoiceKey,
       description,
@@ -140,7 +142,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid transaction date" }, { status: 400 });
     }
 
-    const vat = calculateReverseVat(numAmount);
+    const normalizedCurrency = String(currency || "CRC").toUpperCase() === "USD" ? "USD" : "CRC";
+    let finalAmountCRC = numAmount;
+    let exchangeNote = "";
+    if (normalizedCurrency === "USD") {
+      const dateRate = await getExchangeRateForDate(date || txDate);
+      finalAmountCRC = Math.round(numAmount * dateRate.sellRate);
+      exchangeNote = ` [$${numAmount.toFixed(2)} USD @ ₡${dateRate.sellRate.toFixed(2)} (${dateRate.date})]`;
+    }
+
+    const vat = calculateReverseVat(finalAmountCRC);
 
     const createdTx = await prisma.transaction.create({
       data: {
@@ -150,7 +161,7 @@ export async function POST(request: Request) {
         subtotal: vat.subtotal,
         ivaAmount: vat.ivaAmount,
         electronicInvoiceKey: electronicInvoiceKey?.trim() || null,
-        description: description?.trim() || null,
+        description: `${description?.trim() || ""}${exchangeNote}`.trim() || null,
         incurredBy:
           incurredBy?.trim() ||
           auth.session.displayName ||

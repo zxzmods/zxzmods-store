@@ -230,6 +230,11 @@ export function OrdersRealCostTab({
   const [paidAtInput, setPaidAtInput] = useState<string>(() =>
     new Date().toISOString().slice(0, 10)
   );
+  const [paidDateRate, setPaidDateRate] = useState<{
+    sellRate: number;
+    date: string;
+    loading: boolean;
+  } | null>(null);
   const [supplierInput, setSupplierInput] = useState<string>("");
   const [referenceInput, setReferenceInput] = useState<string>("");
   const [sourceAccountInput, setSourceAccountInput] = useState<string>("");
@@ -271,9 +276,44 @@ export function OrdersRealCostTab({
   }, [loadData]);
 
   const rate = payload?.exchangeRate || 455.21;
+  const effectiveFormRate = paidDateRate?.sellRate || rate;
   const isUSD = currency === "USD";
   const prefix = isUSD ? "$" : "₡";
   const decimals = isUSD ? 2 : 0;
+
+  // Dollar Price Retention: load historical BCCR dollar price whenever selected payment date changes
+  useEffect(() => {
+    if (!selectedOrderId || !paidAtInput || !/^\d{4}-\d{2}-\d{2}$/.test(paidAtInput)) {
+      return;
+    }
+    let cancelled = false;
+    setPaidDateRate((prev) => ({
+      sellRate: prev?.sellRate || rate,
+      date: paidAtInput,
+      loading: true,
+    }));
+    fetch(`/api/exchange-rate?date=${encodeURIComponent(paidAtInput)}`, {
+      cache: "no-store",
+    })
+      .then((r) => r.json())
+      .then((json) => {
+        if (cancelled) return;
+        const val = Number(json?.sellRate || json?.data?.rate);
+        if (Number.isFinite(val) && val > 300) {
+          setPaidDateRate({ sellRate: val, date: json?.date || paidAtInput, loading: false });
+        } else {
+          setPaidDateRate({ sellRate: rate, date: paidAtInput, loading: false });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPaidDateRate({ sellRate: rate, date: paidAtInput, loading: false });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedOrderId, paidAtInput, rate]);
 
   const toDisplayVal = useCallback(
     (crc: number) => {
@@ -383,16 +423,16 @@ export function OrdersRealCostTab({
       if (entryCurrency === "USD") {
         setAmountInput(usd.toFixed(2));
       } else {
-        setAmountInput(String(Math.round(usd * rate)));
+        setAmountInput(String(Math.round(usd * effectiveFormRate)));
       }
     }
   };
 
-  // Live preview of CRC, Net Cost, and 13% Tax in Favor for current form values
+  // Live preview of CRC, Net Cost, and 13% Tax in Favor for current form values (using payment date's retained rate)
   const liveCalc = useMemo(() => {
     const raw = parseFloat(amountInput) || 0;
-    const grossCRC = entryCurrency === "CRC" ? raw : raw * rate;
-    const grossUSD = entryCurrency === "USD" ? raw : raw / rate;
+    const grossCRC = entryCurrency === "CRC" ? raw : raw * effectiveFormRate;
+    const grossUSD = entryCurrency === "USD" ? raw : raw / effectiveFormRate;
     let taxCRC = 0;
     if (useCustomTax && customTaxCRCInput.trim() !== "") {
       taxCRC = Math.min(grossCRC, Math.max(0, parseFloat(customTaxCRCInput) || 0));
@@ -406,7 +446,7 @@ export function OrdersRealCostTab({
       taxCRC: Math.round(taxCRC),
       netCRC: Math.round(netCRC),
     };
-  }, [amountInput, entryCurrency, rate, includesTaxInput, useCustomTax, customTaxCRCInput]);
+  }, [amountInput, entryCurrency, effectiveFormRate, includesTaxInput, useCustomTax, customTaxCRCInput]);
 
   const handleSubmitEntry = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1357,6 +1397,15 @@ export function OrdersRealCostTab({
                       onChange={(e) => setPaidAtInput(e.target.value)}
                       className="zxz-input"
                     />
+                    <span className="text-[10px] font-mono text-[#0284C7] font-semibold block mt-1">
+                      {paidDateRate?.loading
+                        ? isEs
+                          ? "Consultando T.C. de esa fecha..."
+                          : "Fetching USD rate for date..."
+                        : isEs
+                        ? `T.C. retenido (${paidAtInput}): ₡${effectiveFormRate.toFixed(2)}/$`
+                        : `Retained rate (${paidAtInput}): ₡${effectiveFormRate.toFixed(2)}/$`}
+                    </span>
                   </div>
 
                   <div>
